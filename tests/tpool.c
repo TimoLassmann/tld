@@ -1,58 +1,20 @@
 #include "tld.h"
 
 #include "tpool_internal.h"
-
 #include <unistd.h>
+
+#include "tpool_sig.h"
 
 #define TPOOL_IMPORT
 #include "tpool.h"
+
 
 static void *pool_worker(void *data);
 static int pool_get_tid(tld_thread_pool *p);
 
 static int test_runtime(time_t internal_time,time_t* stop_watch,double maxtime,int* run);
 
-void sleepy_job(void *data,int thread_id);
-
-int tld_thread_pool_start (tld_thread_pool *p)
-{
-        for(long t = 0; t < p->n_threads; t++){
-                int rc = pthread_create(&p->threads[t], &p->attr, pool_worker,  (void *)p);
-
-                if(rc){
-                        ERROR_MSG("ERROR; return code from pthread_create() is %d\n", rc);
-                }
-                LOG_MSG("created thread %d  %ld", t , (uint64_t)p->threads[t]) ;
-        }
-        return OK;
-ERROR:
-        return FAIL;
-}
-
-int tld_thread_pool_stop(tld_thread_pool *p)
-{
-        pthread_mutex_lock(&p->lock);
-        p->stop = 1;
-        /* p->n_work = 1; */
-        /* pthread_cond_broadcast(&p->cond); */
-        pthread_mutex_unlock(&p->lock);
-
-        for(long t = 0; t < p->n_threads; t++) {
-                void *status;
-                LOG_MSG("Cancelling thread %d  %ld", t , (uint64_t)p->threads[t]) ;
-                int rc = pthread_join(p->threads[t], &status);
-                if(rc){
-                        ERROR_MSG("ERROR::::: return code from pthread_join() is %d status: %d\n", rc, status );
-                }
-                if(status == PTHREAD_CANCELED){
-                        fprintf(stdout,"Main: completed join with thread %ld having a status of %ld (cancelled)\n",t,(long)status);
-                }
-        }
-        return OK;
-ERROR:
-        return FAIL;
-}
-
+void sleepy_job(tld_thread_pool*p , void *data,int thread_id);
 
 int pool_get_tid(tld_thread_pool *p)
 {
@@ -77,19 +39,18 @@ int pool_get_tid(tld_thread_pool *p)
         return ID;
 }
 
-
-
-int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(void *,int), void *data)
+int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int), void *data)
 {
         /* LOG_MSG("Adding work"); */
         pthread_mutex_lock(&p->lock);
-        LOG_MSG("Adding work");
-        RUN(work_queue_push(p->work, func_ptr, data));
-
-
-        /* p->n_work = p->work->n; */
-        /* LOG_MSG("Adding %d", p->n_work); */
-        pthread_cond_broadcast(&p->work_cond);
+        if(global_stop_run == 1){
+                p->stop = 1;
+        }
+        if(!p->stop){
+                /* LOG_MSG("Adding work"); */
+                RUN(work_queue_push(p->work, func_ptr, data));
+                pthread_cond_broadcast(&p->work_cond);
+        }
         pthread_mutex_unlock(&p->lock);
         return OK;
 ERROR:
@@ -99,7 +60,7 @@ ERROR:
 void *pool_worker(void *data)
 {
         tld_thread_pool*  p = (tld_thread_pool*) data;
-        void (*func_ptr)(void *, int ) = NULL;
+        void (*func_ptr)(tld_thread_pool*, void *, int ) = NULL;
         void* fun_data = NULL;
         const int thread_id = pool_get_tid(p);
 
@@ -111,40 +72,34 @@ void *pool_worker(void *data)
                         pthread_cond_wait(&p->work_cond, &p->lock);
                 }
                 /* LOG_MSG("Unlocked %5d -> stop %d", thread_id, p->stop); */
+                if(global_stop_run == 1){
+                        p->stop = 1;
+                }
+
                 if(p->stop){
                         break;
                 }
                 work_queue_pop(p->work,  &func_ptr, &fun_data);
-                /* p->n_work = p->work->n; */
-                /* LOG_MSG("work left: %d",p->n_work); */
-                /* p->n_threads_runningworking++; */
                 pthread_mutex_unlock(&p->lock);
 
-                /* LOG_MSG("Running stuff: workign : %d", p->n_working); */
-                func_ptr(fun_data,thread_id);
-                /* LOG_MSG("Done"); */
+
+                func_ptr(p,fun_data,thread_id);
+
                 pthread_mutex_lock(&p->lock);
-                /* LOG_MSG("DONE one job; work %d running %d", p->n_work, p->n_working); */
-                /* LOG_MSG("Done after lock "); */
-                /* p->n_working--; */
-                /* LOG_MSG("Done with work status : stop %d n_working %d n_work %d", p->stop,p->n_working,p->n_work); */
-                /* LOG_MSG("Running stuff (done?) : %d", p->n_working); */
+                p->n_jobs_processed++;
 
-                /* if(p->maxtime){ */
-                /*         test_runtime(p->internal_time, &p->stop_watch, p->maxtime, &p->stop); */
-                /*         if (p->stop){ */
-                /*                 pthread_cond_signal(&p->working_cond); */
-                /*         } */
-                /* }else{ */
-
+                if(p->maxtime && !p->stop){
+                        test_runtime(p->internal_time, &p->stop_watch, p->maxtime, &p->stop);
+                        if(p->stop == 1){
+                                pthread_cond_broadcast(&p->work_cond);
+                        }
+                }
                 if (!p->stop && !work_queue_haswork(p->work)){
-                        /* LOG_MSG("Signalling end of work!!!! : %d %d %d ", p->stop,p->n_working, p->n_work); */
                         pthread_cond_signal(&p->working_cond);
                 }
-                /* } */
                 pthread_mutex_unlock(&p->lock);
         }
-
+        /* LOG_MSG("Done with threads"); */
         p->n_active_threads--;
 
         pthread_cond_signal(&p->working_cond);
@@ -156,8 +111,6 @@ ERROR:
         pthread_exit(0);
         return NULL;
 }
-
-
 
 
 int tld_thread_pool_create(tld_thread_pool **pool, double max_time, int n_threads)
@@ -172,7 +125,7 @@ int tld_thread_pool_create(tld_thread_pool **pool, double max_time, int n_thread
         p->work = NULL;
         p->n_threads = n_threads;
         p->n_active_threads = n_threads;
-
+        p->n_jobs_processed = 0;
         p->maxtime = max_time;
 
         /* p->n_working = 0; */
@@ -204,10 +157,10 @@ int tld_thread_pool_create(tld_thread_pool **pool, double max_time, int n_thread
         RUN(work_queue_alloc(&p->work, 1024));
 
         /* if(p->maxtime){ */
-                /* tld_thread_pool_add(p, sleepy_job,p); */
+        /* tld_thread_pool_add(p, sleepy_job,p); */
         /* } */
 
-         for(long t = 0; t < p->n_threads; t++){
+        for(long t = 0; t < p->n_threads; t++){
                 int rc = pthread_create(&p->threads[t], &p->attr, pool_worker,  (void *)p);
 
                 if(rc){
@@ -215,39 +168,43 @@ int tld_thread_pool_create(tld_thread_pool **pool, double max_time, int n_thread
                 }
                 LOG_MSG("created thread %d  %ld", t , (uint64_t)p->threads[t]) ;
         }
+        LOG_MSG("Setting up comms");
+        setup_signals_and_thread_comms();
+
+
         *pool = p;
+
+
+
         return OK;
 ERROR:
         return FAIL;
 }
 
-void  tld_thread_pool_wait(tld_thread_pool *p)
+void tld_thread_pool_wait(tld_thread_pool *p)
 {
         /* static struct timespec time_to_wait = {0, 0}; */
         if(p){
                 pthread_mutex_lock(&p->lock);
                 while (1) {
-                        /* LOG_MSG("Waiting:"); */
+                        LOG_MSG("Waiting:");
 
-                        /* LOG_MSG("Condition one: !stop && p->n_working: %d %d : %d",!p->stop, p->n_working, (!p->stop && p->n_working != 0)); */
-                        /* LOG_MSG("Condition two:  stop && p->n_threads: %d %d : %d",p->stop, p->n_threads, (p->stop && p->n_threads != 0)); */
-
+                        LOG_MSG("Condition one: !stop && p->n_working: %d %d : %d",!p->stop, work_queue_haswork(p->work), (!p->stop && p->n_active_threads != 0));
+                        LOG_MSG("Condition two:  stop && p->n_threads: %d %d : %d",p->stop, p->n_threads, (p->stop && p->n_threads != 0));
 
                         if((!p->stop && work_queue_haswork(p->work) != 0) || (p->stop && p->n_active_threads != 0)) {
-                                /* LOG_MSG("Waiting #################################!!!"); */
+                                LOG_MSG("Waiting #################################!!!");
                                 /* time_to_wait.tv_sec = time(NULL) + 1L; */
                                 /* pthread_cond_timedwait(&p->working_cond, &p->lock, &time_to_wait); */
                                 pthread_cond_wait(&p->working_cond, &p->lock);
                         }else{
                                 break;
                         }
+                        /* if(global_stop_run == 1){ */
+                                /* p->stop = 1; */
+                        /* } */
 
-                        if(p->maxtime){
-                                test_runtime(p->internal_time, &p->stop_watch, p->maxtime, &p->stop);
-                        }
                 }
-
-                /* LOG_MSG("Done waiting:  %d %d threads %d work %d running",p->stop, p->n_threads, p->n_work, p->n_working); */
                 pthread_mutex_unlock(&p->lock);
         }
 }
@@ -257,7 +214,7 @@ void tld_thread_pool_free(tld_thread_pool *p)
 
         if(p){
                 pthread_mutex_lock(&p->lock);
-
+                LOG_MSG("Did %d jobs", p->n_jobs_processed);
                 /* p->n_work = 0; */
                 p->stop = 1;
 
@@ -307,22 +264,22 @@ int test_runtime(time_t internal_time,time_t* stop_watch,double maxtime,int* run
 
         if(diff_t > 1.0){
                 diff_t = difftime(cur_time , internal_time) / 60.0;
-                LOG_MSG("%f minutes have elapsed", diff_t);
+                /* LOG_MSG("%f minutes have elapsed", diff_t); */
                 time(stop_watch);
         }
 
         diff_t = difftime(cur_time , internal_time) / 60.0;
-        LOG_MSG("Diff time : %f", diff_t);
+        /* LOG_MSG("Diff time : %f", diff_t); */
         if(diff_t > maxtime){
-                LOG_MSG("Allocated time has elapsed!");
+                /* LOG_MSG("Allocated time has elapsed!"); */
                 *run = 1;
         }
         return OK;
 }
 
-void sleepy_job(void *data,int thread_id)
+void sleepy_job(tld_thread_pool* p ,void *data,int thread_id)
 {
-        tld_thread_pool*  p = (tld_thread_pool*) data;
+        tld_thread_pool*  pool = (tld_thread_pool*) data;
 
         LOG_MSG("Snoozing");
         sleep(1);

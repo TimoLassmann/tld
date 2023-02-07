@@ -17,7 +17,8 @@
 
 
 struct work_item {
-        void (*func_ptr)(void*,int);
+        struct work_item* next;
+        void (*func_ptr)(tld_thread_pool*, void*,int);
         void* data;
         int status;
 };
@@ -25,14 +26,20 @@ struct work_item {
 
 struct work_queue {
         struct work_item** l;
+
+
+        struct work_item* store;
+        struct work_item* head;
+        struct work_item* tail;
+
         int n_alloc;
         int n;
 };
 
 EXTERN int work_queue_haswork(struct work_queue *q);
-EXTERN int work_queue_push(struct work_queue *q, void (*func_ptr)(void *,int),
+EXTERN int work_queue_push(struct work_queue *q, void (*func_ptr)(tld_thread_pool*, void *,int),
                            void *data);
-EXTERN int work_queue_pop(struct work_queue *q, void (**func_ptr)(void *,int), void **data);
+EXTERN int work_queue_pop(struct work_queue *q, void (**func_ptr)(tld_thread_pool*, void *,int), void **data);
 
 
 EXTERN int work_queue_alloc(struct work_queue **queue, int size);
