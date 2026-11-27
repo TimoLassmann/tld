@@ -145,11 +145,9 @@ The rules, as in the comment above the search code in tld_doc.h:
 
 1. Words: ASCII letters, digits and `_`; every other byte separates words. At most 16
    distinct words, each cut to 32 bytes; the head names the first 8 words left out
-   ("Not searched: ..."). An identifier contains `_` or is exactly, with case, a corpus
-   name (`MMALLOC`, `galloc`, `OK`). Other words are lower-cased; a stopword (a fixed list
-   of about 100 English function words) or a word under 3 bytes is dropped. When a word
-   comes twice, once as an identifier (`MMALLOC`) and once not (`mmalloc`), the
-   identifier is kept, whichever comes first.
+   ("Not searched: ..."). An identifier contains `_`, as every name of the manuals does.
+   Other words are lower-cased; a stopword (a fixed list of about 100 English function
+   words) or a word under 3 bytes is dropped.
 2. Stems: a plain word loses one suffix (`ation`, `ing`, `ies`, `ed`, `es` if 4 bytes
    remain, `s` if 3 remain and not after `s`, `u`, `i`), then a final `e` if 4 remain.
    Identifiers are searched whole.
@@ -208,7 +206,7 @@ fits: the declaration is never cut; the doc text is whole, cut after its last se
 that fits (" ..."), or "not shown (byte budget)"; the example only with the whole doc
 text. The first entry whose declaration does not fit, and every entry after it, is
 listed under "Not shown (byte budget)". See also lists names from the doc text only (the
-examples name RUN, ASSERT, MFREE everywhere).
+examples name the common calls, tld_strbuf_alloc and the like, everywhere).
 
 ## 9. Evaluation
 
@@ -260,10 +258,9 @@ Of the ten, eight have their section at rank 1, one at rank 2, and one is a mark
   edit rewrites the outputs whole and keeps the file mode, and a failed write leaves the
   old file and no temporary file.
 - `unit-doc`: the corpus against the manuals and headers (section 5), the corpus API, the
-  search on fixed questions (identifiers exact, with a typo, without `_`, `OK` against
-  `ok`; typos through the stem and as written, and their nearest forms; a word repeated
-  in two spellings; found and not found; no words; no match; top_n; the same text
-  twice), every text
+  search on fixed questions (identifiers exact, with a typo, `TLD_OK` against `ok`;
+  typos through the stem and as written, and their nearest forms; found and not found;
+  no words; no match; top_n; the same text twice), every text
   checked for the rules of section 8 (budget, head, entries a prefix of the hits with
   the rest under Not shown, whole declarations and examples, cut doc text, See also
   from the doc text, the module description once per module) over 738 budgets, and

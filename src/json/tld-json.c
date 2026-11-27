@@ -72,7 +72,7 @@ int tld__jp_fail(tld__json_parser *p, const char *msg)
         if(p->err == NULL){
                 p->err = msg;
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__jp_ws(tld__json_parser *p)
@@ -93,36 +93,36 @@ int tld__jp_push(tld__json_parser *p, uint8_t c)
 {
         if(p->b_len + 1 >= p->b_alloc){
                 int new_alloc = p->b_alloc + p->b_alloc / 2 + 16;
-                MREALLOC(p->buf, new_alloc);
+                TLD__MREALLOC(p->buf, new_alloc);
                 p->b_alloc = new_alloc;
         }
         p->buf[p->b_len] = (char)c;
         p->b_len++;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_push_utf8(tld__json_parser *p, uint32_t cp)
 {
         if(cp < 0x80){
-                RUN(tld__jp_push(p, (uint8_t)cp));
+                TLD__RUN(tld__jp_push(p, (uint8_t)cp));
         }else if(cp < 0x800){
-                RUN(tld__jp_push(p, (uint8_t)(0xC0 | (cp >> 6))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xC0 | (cp >> 6))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }else if(cp < 0x10000){
-                RUN(tld__jp_push(p, (uint8_t)(0xE0 | (cp >> 12))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xE0 | (cp >> 12))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }else{
-                RUN(tld__jp_push(p, (uint8_t)(0xF0 | (cp >> 18))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 12) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xF0 | (cp >> 18))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 12) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_hex4(tld__json_parser *p, uint32_t *cp)
@@ -146,7 +146,7 @@ int tld__jp_hex4(tld__json_parser *p, uint32_t *cp)
         }
         p->pos += 4;
         *cp = v;
-        return OK;
+        return TLD_OK;
 }
 
 /* The length (2 to 4) of the well-formed UTF-8 sequence at s, which starts with a byte
@@ -211,18 +211,18 @@ int tld__jp_string(tld__json_parser *p)
                         e = p->s[p->pos];
                         p->pos++;
                         switch(e){
-                        case '"':  if(tld__jp_push(p, '"'))  return FAIL; break;
-                        case '\\': if(tld__jp_push(p, '\\')) return FAIL; break;
-                        case '/':  if(tld__jp_push(p, '/'))  return FAIL; break;
-                        case 'b':  if(tld__jp_push(p, '\b')) return FAIL; break;
-                        case 'f':  if(tld__jp_push(p, '\f')) return FAIL; break;
-                        case 'n':  if(tld__jp_push(p, '\n')) return FAIL; break;
-                        case 'r':  if(tld__jp_push(p, '\r')) return FAIL; break;
-                        case 't':  if(tld__jp_push(p, '\t')) return FAIL; break;
+                        case '"':  if(tld__jp_push(p, '"'))  return TLD_FAIL; break;
+                        case '\\': if(tld__jp_push(p, '\\')) return TLD_FAIL; break;
+                        case '/':  if(tld__jp_push(p, '/'))  return TLD_FAIL; break;
+                        case 'b':  if(tld__jp_push(p, '\b')) return TLD_FAIL; break;
+                        case 'f':  if(tld__jp_push(p, '\f')) return TLD_FAIL; break;
+                        case 'n':  if(tld__jp_push(p, '\n')) return TLD_FAIL; break;
+                        case 'r':  if(tld__jp_push(p, '\r')) return TLD_FAIL; break;
+                        case 't':  if(tld__jp_push(p, '\t')) return TLD_FAIL; break;
                         case 'u':{
                                 uint32_t cp = 0;
-                                if(tld__jp_hex4(p, &cp) != OK){
-                                        return FAIL;
+                                if(tld__jp_hex4(p, &cp) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                                 if(cp >= 0xD800 && cp <= 0xDBFF){
                                         /* high surrogate: needs a following low surrogate */
@@ -232,8 +232,8 @@ int tld__jp_string(tld__json_parser *p)
                                            p->s[p->pos+1] == 'u'){
                                                 int save = p->pos;
                                                 p->pos += 2;
-                                                if(tld__jp_hex4(p, &lo) != OK){
-                                                        return FAIL;
+                                                if(tld__jp_hex4(p, &lo) != TLD_OK){
+                                                        return TLD_FAIL;
                                                 }
                                                 if(lo >= 0xDC00 && lo <= 0xDFFF){
                                                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
@@ -252,8 +252,8 @@ int tld__jp_string(tld__json_parser *p)
                                 if(cp == 0){
                                         return tld__jp_fail(p, "\\u0000 is not supported in strings");
                                 }
-                                if(tld__jp_push_utf8(p, cp) != OK){
-                                        return FAIL;
+                                if(tld__jp_push_utf8(p, cp) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                                 break;
                         }
@@ -265,8 +265,8 @@ int tld__jp_string(tld__json_parser *p)
                 }else if(c < 0x20){
                         return tld__jp_fail(p, "control character in string (escape it, e.g. \\n or \\u0001)");
                 }else if(c < 0x80){
-                        if(tld__jp_push(p, c) != OK){
-                                return FAIL;
+                        if(tld__jp_push(p, c) != TLD_OK){
+                                return TLD_FAIL;
                         }
                 }else{
                         /* a UTF-8 sequence: copied through once it is well formed */
@@ -276,15 +276,15 @@ int tld__jp_string(tld__json_parser *p)
                                 return tld__jp_fail(p, "invalid UTF-8 in string");
                         }
                         for(int k = 0; k < n; k++){
-                                if(tld__jp_push(p, p->s[p->pos - 1 + k]) != OK){
-                                        return FAIL;
+                                if(tld__jp_push(p, p->s[p->pos - 1 + k]) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                         }
                         p->pos += n - 1;
                 }
         }
         p->buf[p->b_len] = 0;
-        return OK;
+        return TLD_OK;
 }
 
 int tld__jp_number(tld__json_parser *p, tld_json_val *v)
@@ -338,7 +338,7 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
 
         len = p->pos - start;
         if(len >= (int)sizeof(tmp)){
-                MMALLOC(heap, len + 1);
+                TLD__MMALLOC(heap, len + 1);
                 num = heap;
         }
         memcpy(num, p->s + start, len);
@@ -359,14 +359,14 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
                 v->value.d_num = strtod(num, NULL);
         }
         if(heap){
-                MFREE(heap);
+                TLD__MFREE(heap);
         }
         if(v->type == TLD_JSON_DBL && isinf(v->value.d_num)){
                 /* a value a double cannot hold; underflow to 0 is accepted */
                 p->pos = start;
                 return tld__jp_fail(p, "number out of range");
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         return tld__jp_fail(p, "out of memory");
 }
@@ -378,7 +378,7 @@ int tld__jp_literal(tld__json_parser *p, const char *lit)
                 return tld__jp_fail(p, "invalid literal");
         }
         p->pos += l;
-        return OK;
+        return TLD_OK;
 }
 
 /* Parse one value into the empty slot v. On failure v is left untouched
@@ -394,8 +394,8 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
         switch(c){
         case '{':{
                 tld_json_obj* o = NULL;
-                if(tld__jp_obj(p, &o) != OK){
-                        return FAIL;
+                if(tld__jp_obj(p, &o) != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_OBJ;
                 v->value.obj = o;
@@ -403,38 +403,38 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
         }
         case '[':{
                 tld_json_arr* a = NULL;
-                if(tld__jp_arr(p, &a) != OK){
-                        return FAIL;
+                if(tld__jp_arr(p, &a) != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_ARR;
                 v->value.arr = a;
                 break;
         }
         case '"':
-                if(tld__jp_string(p) != OK){
-                        return FAIL;
+                if(tld__jp_string(p) != TLD_OK){
+                        return TLD_FAIL;
                 }
-                if(tld__json_val_set_str(v, p->buf, p->b_len) != OK){
+                if(tld__json_val_set_str(v, p->buf, p->b_len) != TLD_OK){
                         return tld__jp_fail(p, "out of memory");
                 }
                 break;
         case 't':
-                if(tld__jp_literal(p, "true") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "true") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_BOOL_TRUE;
                 v->value.b_num = 1;
                 break;
         case 'f':
-                if(tld__jp_literal(p, "false") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "false") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_BOOL_FALSE;
                 v->value.b_num = 0;
                 break;
         case 'n':
-                if(tld__jp_literal(p, "null") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "null") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_NULL;
                 break;
@@ -444,7 +444,7 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
                 }
                 return tld__jp_fail(p, "unexpected character");
         }
-        return OK;
+        return TLD_OK;
 }
 
 int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
@@ -457,7 +457,7 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
         p->depth++;
         p->pos++;               /* '{' */
 
-        if(tld_json_obj_alloc(&n) != OK){
+        if(tld_json_obj_alloc(&n) != TLD_OK){
                 tld__jp_fail(p, "out of memory");
                 goto FAIL_OBJ;
         }
@@ -476,10 +476,10 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
                         tld__jp_fail(p, "expected string as object key");
                         goto FAIL_OBJ;
                 }
-                if(tld__jp_string(p) != OK){
+                if(tld__jp_string(p) != TLD_OK){
                         goto FAIL_OBJ;
                 }
-                if(tld_strbuf_append(n->key[n->n], p->buf) != OK){
+                if(tld_strbuf_append(n->key[n->n], p->buf) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_OBJ;
                 }
@@ -489,11 +489,11 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
                         goto FAIL_OBJ;
                 }
                 p->pos++;
-                if(tld__jp_value(p, n->v[n->n]) != OK){
+                if(tld__jp_value(p, n->v[n->n]) != TLD_OK){
                         goto FAIL_OBJ;
                 }
                 n->n++;
-                if(tld__json_obj_chk_space(n) != OK){
+                if(tld__json_obj_chk_space(n) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_OBJ;
                 }
@@ -515,13 +515,13 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
 DONE:
         p->depth--;
         *out = n;
-        return OK;
+        return TLD_OK;
 FAIL_OBJ:
         p->depth--;
         if(n){
                 tld_json_obj_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
@@ -534,7 +534,7 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
         p->depth++;
         p->pos++;               /* '[' */
 
-        if(tld_json_arr_alloc(&n) != OK){
+        if(tld_json_arr_alloc(&n) != TLD_OK){
                 tld__jp_fail(p, "out of memory");
                 goto FAIL_ARR;
         }
@@ -544,11 +544,11 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
                 goto DONE;
         }
         while(1){
-                if(tld__jp_value(p, n->v[n->n]) != OK){
+                if(tld__jp_value(p, n->v[n->n]) != TLD_OK){
                         goto FAIL_ARR;
                 }
                 n->n++;
-                if(tld__json_arr_chk_space(n) != OK){
+                if(tld__json_arr_chk_space(n) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_ARR;
                 }
@@ -570,13 +570,13 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
 DONE:
         p->depth--;
         *out = n;
-        return OK;
+        return TLD_OK;
 FAIL_ARR:
         p->depth--;
         if(n){
                 tld_json_arr_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -587,14 +587,14 @@ FAIL_ARR:
 int tld__json_val_set_str(tld_json_val *v, const char *s, int len)
 {
         tld_strbuf* b = NULL;
-        RUN(tld_strbuf_alloc(&b, len + 1));
-        RUN(tld_strbuf_append_n(b, s, (size_t) len));
+        TLD__RUN(tld_strbuf_alloc(&b, len + 1));
+        TLD__RUN(tld_strbuf_append_n(b, s, (size_t) len));
         v->type = TLD_JSON_STR;
         v->value.str = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Integers that fit in int32_t are stored as TLD_JSON_INT, larger ones as
@@ -612,10 +612,10 @@ void tld__json_val_set_int64(tld_json_val *v, long long x)
 
 int tld_json_parse(const char *text, tld_json_obj **out)
 {
-        ASSERT(text != NULL, "No input");
+        TLD__ASSERT(text != NULL, "No input");
         return tld_json_parse_n(text, strlen(text), out);
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
@@ -633,15 +633,15 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
         p.b_alloc = 0;
         p.err = NULL;
 
-        ASSERT(text != NULL, "No input");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(len <= (size_t) INT32_MAX, "JSON text of %zu bytes is too long", len);
+        TLD__ASSERT(text != NULL, "No input");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(len <= (size_t) INT32_MAX, "JSON text of %zu bytes is too long", len);
 
         p.s = (const uint8_t *) text;
         p.len = (int) len;
 
         p.b_alloc = 256;
-        MMALLOC(p.buf, p.b_alloc);
+        TLD__MMALLOC(p.buf, p.b_alloc);
 
         tld__jp_ws(&p);
         if(p.pos >= p.len){
@@ -649,21 +649,21 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
                 goto PARSE_ERROR;
         }
         if(p.s[p.pos] == '{'){
-                if(tld__jp_obj(&p, &n) != OK){
+                if(tld__jp_obj(&p, &n) != TLD_OK){
                         goto PARSE_ERROR;
                 }
         }else if(p.s[p.pos] == '['){
-                if(tld__jp_arr(&p, &a) != OK){
+                if(tld__jp_arr(&p, &a) != TLD_OK){
                         goto PARSE_ERROR;
                 }
-                RUN(tld_json_obj_alloc(&n));
-                RUN(tld_strbuf_append(n->key[0], TLD__JSON_TOP_LEVEL_ARR));
+                TLD__RUN(tld_json_obj_alloc(&n));
+                TLD__RUN(tld_strbuf_append(n->key[0], TLD__JSON_TOP_LEVEL_ARR));
                 n->v[0]->type = TLD_JSON_ARR;
                 n->v[0]->value.arr = a;
                 a = NULL;
                 n->n++;
                 n->top_level_arr = 1;
-                RUN(tld__json_obj_chk_space(n));
+                TLD__RUN(tld__json_obj_chk_space(n));
         }else{
                 tld__jp_fail(&p, "text does not start with { or [");
                 goto PARSE_ERROR;
@@ -674,11 +674,11 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
                 goto PARSE_ERROR;
         }
 
-        MFREE(p.buf);
+        TLD__MFREE(p.buf);
         *out = n;
-        return OK;
+        return TLD_OK;
 PARSE_ERROR:
-        ERROR_MSG("JSON parse error at byte %d: %s", p.pos, p.err ? p.err : "unknown error");
+        TLD__ERROR_MSG("JSON parse error at byte %d: %s", p.pos, p.err ? p.err : "unknown error");
 ERROR:
         if(a){
                 tld_json_arr_free(a);
@@ -687,9 +687,9 @@ ERROR:
                 tld_json_obj_free(n);
         }
         if(p.buf){
-                MFREE(p.buf);
+                TLD__MFREE(p.buf);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_search(tld_json_obj *n, char *key, tld_json_obj* r)
@@ -697,26 +697,26 @@ int tld__json_search(tld_json_obj *n, char *key, tld_json_obj* r)
         if(n){
                 for(int i = 0; i < n->n;i++){
                         if(strcmp(TLD_STR(n->key[i]), key) == 0){
-                                RUN(tld_strbuf_append(r->key[r->n], TLD_STR(n->key[i])));
-                                RUN(tld_json_val_copy(r->v[r->n], n->v[i]));
+                                TLD__RUN(tld_strbuf_append(r->key[r->n], TLD_STR(n->key[i])));
+                                TLD__RUN(tld_json_val_copy(r->v[r->n], n->v[i]));
                                 r->n++;
-                                RUN(tld__json_obj_chk_space(r));
+                                TLD__RUN(tld__json_obj_chk_space(r));
                                 /* a match is not searched inside; later
                                    siblings still are */
                                 continue;
                         }
 
                         if(n->v[i]->type == TLD_JSON_ARR){
-                                RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,r));
+                                TLD__RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,r));
                         }else if(n->v[i]->type == TLD_JSON_OBJ){
-                                RUN(tld__json_search(n->v[i]->value.obj, key,r));
+                                TLD__RUN(tld__json_search(n->v[i]->value.obj, key,r));
                         }
                 }
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_get_arr_str(tld_json_arr *n, char *key, tld_json_obj* res)
@@ -724,32 +724,32 @@ int tld__json_get_arr_str(tld_json_arr *n, char *key, tld_json_obj* res)
         if(n){
                 for(int i = 0; i < n->n;i++){
                         if(n->v[i]->type == TLD_JSON_ARR){
-                                RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,res));
+                                TLD__RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,res));
                         }else if(n->v[i]->type == TLD_JSON_OBJ){
-                                RUN(tld__json_search(n->v[i]->value.obj, key,res));
+                                TLD__RUN(tld__json_search(n->v[i]->value.obj, key,res));
                         }
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret)
 {
         tld_json_obj* r = NULL;
-        ASSERT(n != NULL, "No object");
-        ASSERT(key != NULL, "No key");
-        ASSERT(ret != NULL, "No output pointer");
-        RUN(tld_json_obj_alloc(&r));
-        RUN(tld__json_search(n, key, r));
+        TLD__ASSERT(n != NULL, "No object");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(ret != NULL, "No output pointer");
+        TLD__RUN(tld_json_obj_alloc(&r));
+        TLD__RUN(tld__json_search(n, key, r));
         *ret = r;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(r){
                 tld_json_obj_free(r);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -768,7 +768,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
         int first = 1;
 
         if(root == NULL || path == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
 
         if(*p == '['){
@@ -781,7 +781,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         }
                 }
                 if(v == NULL || v->type != TLD_JSON_ARR){
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 o = NULL;
                 a = v->value.arr;
@@ -795,18 +795,18 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         p++;
                         while(*p >= '0' && *p <= '9'){
                                 if(digits >= 9){
-                                        return FAIL;
+                                        return TLD_FAIL;
                                 }
                                 idx = idx * 10 + (*p - '0');
                                 digits++;
                                 p++;
                         }
                         if(!digits || *p != ']'){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         p++;
                         if(a == NULL || idx >= a->n){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         v = a->v[idx];
                 }else{
@@ -815,7 +815,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         tld_json_val* found = NULL;
                         if(!first){
                                 if(*p != '.'){
-                                        return FAIL;
+                                        return TLD_FAIL;
                                 }
                                 p++;
                         }
@@ -825,7 +825,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         }
                         klen = (int)(p - k);
                         if(klen == 0 || o == NULL){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         for(int i = 0; i < o->n; i++){
                                 if(o->key[i]->len == klen &&
@@ -835,7 +835,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                                 }
                         }
                         if(found == NULL){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         v = found;
                 }
@@ -849,35 +849,35 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                 }
         }
         *out = v;
-        return OK;
+        return TLD_OK;
 }
 
 int tld_json_get_str(tld_json_obj *obj, const char *path, const char **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type != TLD_JSON_STR || v->value.str == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = TLD_STR(v->value.str);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_num(tld_json_obj *obj, const char *path, double *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_DBL){
                 if(out){
@@ -888,20 +888,20 @@ int tld_json_get_num(tld_json_obj *obj, const char *path, double *out)
                         *out = (double)v->value.i_num;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_int(tld_json_obj *obj, const char *path, int64_t *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_INT){
                 if(out){
@@ -912,26 +912,26 @@ int tld_json_get_int(tld_json_obj *obj, const char *path, int64_t *out)
                 /* only integral values inside the int64_t range */
                 if(!isfinite(d) || d != floor(d) ||
                    d < -9223372036854775808.0 || d >= 9223372036854775808.0){
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 if(out){
                         *out = (int64_t)d;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_bool(tld_json_obj *obj, const char *path, int *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_BOOL_TRUE){
                 if(out){
@@ -942,56 +942,56 @@ int tld_json_get_bool(tld_json_obj *obj, const char *path, int *out)
                         *out = 0;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_obj(tld_json_obj *obj, const char *path, tld_json_obj **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK){
+                return TLD_FAIL;
         }
         if(v == NULL){
                 /* empty path: the object itself */
                 if(out){
                         *out = obj;
                 }
-                return OK;
+                return TLD_OK;
         }
         if(v->type != TLD_JSON_OBJ || v->value.obj == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = v->value.obj;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_arr(tld_json_obj *obj, const char *path, tld_json_arr **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type != TLD_JSON_ARR || v->value.arr == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = v->value.arr;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Make sure obj (allocated here when NULL) has a free slot at index n BEFORE anything is
@@ -1000,38 +1000,38 @@ static int tld__json_obj_slot(tld_json_obj *obj, tld_json_obj **np)
 {
         tld_json_obj *n = obj;
         if(n == NULL){
-                RUN(tld_json_obj_alloc(&n));
+                TLD__RUN(tld_json_obj_alloc(&n));
         }
         if(n->n >= n->n_alloc){
-                RUN(tld__json_obj_realloc(n));
+                TLD__RUN(tld__json_obj_realloc(n));
         }
         *np = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(obj == NULL && n){
                 tld_json_obj_free(n);
         }
         *np = NULL;
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int tld__json_arr_slot(tld_json_arr *arr, tld_json_arr **np)
 {
         tld_json_arr *n = arr;
         if(n == NULL){
-                RUN(tld_json_arr_alloc(&n));
+                TLD__RUN(tld_json_arr_alloc(&n));
         }
         if(n->n >= n->n_alloc){
-                RUN(tld__json_arr_realloc(n));
+                TLD__RUN(tld__json_arr_realloc(n));
         }
         *np = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(arr == NULL && n){
                 tld_json_arr_free(n);
         }
         *np = NULL;
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Set the value at path (same syntax as the tld_json_get_* getters) to a deep copy of v.
@@ -1046,9 +1046,9 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
         char* prefix = NULL;
         size_t plen;
 
-        ASSERT(n != NULL, "No JSON object");
-        ASSERT(path != NULL && *path, "No path");
-        ASSERT(v != NULL, "No value");
+        TLD__ASSERT(n != NULL, "No JSON object");
+        TLD__ASSERT(path != NULL && *path, "No path");
+        TLD__ASSERT(v != NULL, "No value");
 
         /* the last step starts at the last '.' or '[' (keys contain neither) */
         for(const char* c = path; *c; c++){
@@ -1070,24 +1070,24 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                         }
                 }
                 if(pv == NULL || pv->type != TLD_JSON_ARR){
-                        ERROR_MSG("Path %s: no top-level array", path);
+                        TLD__ERROR_MSG("Path %s: no top-level array", path);
                 }
                 pa = pv->value.arr;
         }else if(plen == 0){
                 po = n;
         }else{
-                MMALLOC(prefix, plen + 1);
+                TLD__MMALLOC(prefix, plen + 1);
                 memcpy(prefix, path, plen);
                 prefix[plen] = 0;
-                if(tld__json_path_resolve(n, prefix, &pv) != OK || pv == NULL){
-                        ERROR_MSG("Path %s: %s does not exist", path, prefix);
+                if(tld__json_path_resolve(n, prefix, &pv) != TLD_OK || pv == NULL){
+                        TLD__ERROR_MSG("Path %s: %s does not exist", path, prefix);
                 }
                 if(pv->type == TLD_JSON_OBJ){
                         po = pv->value.obj;
                 }else if(pv->type == TLD_JSON_ARR){
                         pa = pv->value.arr;
                 }
-                MFREE(prefix);
+                TLD__MFREE(prefix);
         }
 
         if(*last == '['){
@@ -1100,22 +1100,22 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                         c++;
                 }
                 if(!digits || *c != ']' || c[1] != 0){
-                        ERROR_MSG("Path %s: bad array index", path);
+                        TLD__ERROR_MSG("Path %s: bad array index", path);
                 }
                 if(pa == NULL){
-                        ERROR_MSG("Path %s: not an array", path);
+                        TLD__ERROR_MSG("Path %s: not an array", path);
                 }
                 if(idx < pa->n){
-                        RUN(tld_json_val_copy(pa->v[idx], v));
+                        TLD__RUN(tld_json_val_copy(pa->v[idx], v));
                 }else if(idx == pa->n){
                         tld_json_arr* r = NULL;
-                        RUN(tld__json_arr_slot(pa, &r));
-                        RUN(tld_json_val_copy(pa->v[pa->n], v));
+                        TLD__RUN(tld__json_arr_slot(pa, &r));
+                        TLD__RUN(tld_json_val_copy(pa->v[pa->n], v));
                         pa->n++;
                 }else{
-                        ERROR_MSG("Path %s: index %ld is past the end (%d entries)", path, idx, pa->n);
+                        TLD__ERROR_MSG("Path %s: index %ld is past the end (%d entries)", path, idx, pa->n);
                 }
-                return OK;
+                return TLD_OK;
         }
 
         {
@@ -1123,27 +1123,27 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                 int klen = (int)strlen(k);
                 tld_json_obj* r = NULL;
                 if(klen == 0){
-                        ERROR_MSG("Path %s: empty key", path);
+                        TLD__ERROR_MSG("Path %s: empty key", path);
                 }
                 if(po == NULL){
-                        ERROR_MSG("Path %s: not an object", path);
+                        TLD__ERROR_MSG("Path %s: not an object", path);
                 }
                 for(int i = 0; i < po->n; i++){
                         if(po->key[i]->len == klen && memcmp(po->key[i]->str, k, klen) == 0){
-                                RUN(tld_json_val_copy(po->v[i], v));
-                                return OK;
+                                TLD__RUN(tld_json_val_copy(po->v[i], v));
+                                return TLD_OK;
                         }
                 }
-                RUN(tld__json_obj_slot(po, &r));
+                TLD__RUN(tld__json_obj_slot(po, &r));
                 tld_strbuf_clear(po->key[po->n]);
-                RUN(tld_strbuf_append(po->key[po->n], k));
-                RUN(tld_json_val_copy(po->v[po->n], v));
+                TLD__RUN(tld_strbuf_append(po->key[po->n], k));
+                TLD__RUN(tld_json_val_copy(po->v[po->n], v));
                 po->n++;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(prefix);
-        return FAIL;
+        TLD__MFREE(prefix);
+        return TLD_FAIL;
 }
 
 static void tld__json_free_unattached(tld_json_decoration *kvs, int from, int count)
@@ -1166,10 +1166,10 @@ static void tld__json_free_unattached(tld_json_decoration *kvs, int from, int co
 tld_json_obj *tld__json_obj_add_entry(tld_json_obj *obj, tld_json_decoration *d)
 {
         tld_json_obj* n = NULL;
-        RUN(tld__json_obj_slot(obj, &n));
+        TLD__RUN(tld__json_obj_slot(obj, &n));
         tld_strbuf_clear(n->key[n->n]);
-        RUN(tld_strbuf_append(n->key[n->n], d->key ? d->key : ""));
-        RUN(tld__json_val_from_decoration(n->v[n->n], d));
+        TLD__RUN(tld_strbuf_append(n->key[n->n], d->key ? d->key : ""));
+        TLD__RUN(tld__json_val_from_decoration(n->v[n->n], d));
         n->n++;
         return n;
 ERROR:
@@ -1183,8 +1183,8 @@ ERROR:
 tld_json_arr *tld__json_arr_add_entry(tld_json_arr *arr, tld_json_decoration *d)
 {
         tld_json_arr* n = NULL;
-        RUN(tld__json_arr_slot(arr, &n));
-        RUN(tld__json_val_from_decoration(n->v[n->n], d));
+        TLD__RUN(tld__json_arr_slot(arr, &n));
+        TLD__RUN(tld__json_val_from_decoration(n->v[n->n], d));
         n->n++;
         return n;
 ERROR:
@@ -1228,17 +1228,17 @@ int tld__json_add_val(char *buf, int len, tld_json_val *val)
                 val->value.b_num = 0;
                 break;
         case TLD_JSON_STR:
-                RUN(tld__json_val_set_str(val, buf, len));
+                TLD__RUN(tld__json_val_set_str(val, buf, len));
                 break;
         case TLD_JSON_ARR:
         case TLD_JSON_OBJ:
         case TLD_JSON_NULL:
-                ERROR_MSG("This should never happen!!@");
+                TLD__ERROR_MSG("This should never happen!!@");
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Fill an empty (TLD_JSON_NULL) slot from a decoration of any kind. An object or
@@ -1248,7 +1248,7 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
         switch(d->type){
         case TLD__JVAL_AUTO:{
                 char* s = (char*)d->value;
-                RUN(tld__json_add_val(s, (int)strlen(s), v));
+                TLD__RUN(tld__json_add_val(s, (int)strlen(s), v));
                 break;
         }
         case TLD__JVAL_OBJ:
@@ -1261,7 +1261,7 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
                 break;
         case TLD__JVAL_STR:{
                 const char* s = (const char*)d->value;
-                RUN(tld__json_val_set_str(v, s, (int)strlen(s)));
+                TLD__RUN(tld__json_val_set_str(v, s, (int)strlen(s)));
                 break;
         }
         case TLD__JVAL_NUM:
@@ -1284,12 +1284,12 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
                 v->type = TLD_JSON_NULL;
                 break;
         default:
-                ERROR_MSG("Unexpected decoration type %d", (int)d->type);
+                TLD__ERROR_MSG("Unexpected decoration type %d", (int)d->type);
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* TLD_JSON_OBJECT / TLD_JSON_ARRAY back ends. They stop at the first entry that cannot be added and
@@ -1305,13 +1305,13 @@ tld_json_obj *tld__json_obj_build(tld_json_obj *obj, tld_json_decoration *kvs, i
                 int before = obj ? obj->n : 0;
                 if(kvs[i].value == NULL){
                         if(kvs[i].type == TLD__JVAL_OBJ || kvs[i].type == TLD__JVAL_ARR){
-                                ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
+                                TLD__ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
                         }
                         continue;
                 }
                 obj = tld__json_obj_add_entry(obj, &kvs[i]);
                 if(obj == NULL || obj->n != before + 1){
-                        ERROR_MSG("Could not add entry %d", i + 1);
+                        TLD__ERROR_MSG("Could not add entry %d", i + 1);
                 }
         }
         return obj;
@@ -1331,13 +1331,13 @@ tld_json_arr *tld__json_arr_build(tld_json_arr *arr, tld_json_decoration *kvs, i
                 int before = arr ? arr->n : 0;
                 if(kvs[i].value == NULL){
                         if(kvs[i].type == TLD__JVAL_OBJ || kvs[i].type == TLD__JVAL_ARR){
-                                ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
+                                TLD__ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
                         }
                         continue;
                 }
                 arr = tld__json_arr_add_entry(arr, &kvs[i]);
                 if(arr == NULL || arr->n != before + 1){
-                        ERROR_MSG("Could not add entry %d", i + 1);
+                        TLD__ERROR_MSG("Could not add entry %d", i + 1);
                 }
         }
         return arr;
@@ -1358,7 +1358,7 @@ int tld__json_dump_str(tld_strbuf *b, const uint8_t *s, int len)
         char* out = NULL;
         int o = 0;
 
-        MMALLOC(out, (size_t)len * 6 + 3);
+        TLD__MMALLOC(out, (size_t)len * 6 + 3);
         out[o++] = '"';
         for(int i = 0; i < len; i++){
                 uint8_t c = s[i];
@@ -1396,14 +1396,14 @@ int tld__json_dump_str(tld_strbuf *b, const uint8_t *s, int len)
         }
         out[o++] = '"';
         out[o] = 0;
-        RUN(tld_strbuf_append(b, out));
-        MFREE(out);
-        return OK;
+        TLD__RUN(tld_strbuf_append(b, out));
+        TLD__MFREE(out);
+        return TLD_OK;
 ERROR:
         if(out){
-                MFREE(out);
+                TLD__MFREE(out);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
@@ -1411,18 +1411,18 @@ int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
         char buf[40];
         if(val->type == TLD_JSON_STR){
                 if(val->value.str){
-                        RUN(tld__json_dump_str(b, val->value.str->str, val->value.str->len));
+                        TLD__RUN(tld__json_dump_str(b, val->value.str->str, val->value.str->len));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else if(val->type == TLD_JSON_INT) {
                 snprintf(buf, sizeof(buf), "%d", val->value.i_num);
-                RUN(tld_strbuf_append(b, buf));
+                TLD__RUN(tld_strbuf_append(b, buf));
         }else if(val->type == TLD_JSON_DBL){
                 double d = val->value.d_num;
                 if(!isfinite(d)){
                         /* inf / nan are not valid JSON */
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }else{
                         /* shortest of %.15g .. %.17g that reads back exactly */
                         for(int prec = 15; prec <= 17; prec++){
@@ -1431,18 +1431,18 @@ int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
                                         break;
                                 }
                         }
-                        RUN(tld_strbuf_append(b, buf));
+                        TLD__RUN(tld_strbuf_append(b, buf));
                 }
         }else if(val->type == TLD_JSON_BOOL_TRUE){
-                RUN(tld_strbuf_append(b, "true"));
+                TLD__RUN(tld_strbuf_append(b, "true"));
         }else if(val->type == TLD_JSON_BOOL_FALSE){
-                RUN(tld_strbuf_append(b, "false"));
+                TLD__RUN(tld_strbuf_append(b, "false"));
         }else{
-                RUN(tld_strbuf_append(b, "null"));
+                TLD__RUN(tld_strbuf_append(b, "null"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_add_indent(tld_strbuf *b, int indent)
@@ -1451,12 +1451,12 @@ int tld__json_add_indent(tld_strbuf *b, int indent)
         const int n_spaces = (int) sizeof spaces - 1;
         while(indent > 0){
                 int k = indent < n_spaces ? indent : n_spaces;
-                RUN(tld_strbuf_append(b, spaces + n_spaces - k));
+                TLD__RUN(tld_strbuf_append(b, spaces + n_spaces - k));
                 indent -= k;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1469,112 +1469,112 @@ static int tld__json_dump_any(tld_json_val *v, tld_strbuf *b, int indent)
 {
         if(v->type == TLD_JSON_ARR){
                 if(v->value.arr){
-                        RUN(tld_json_dump_arr(v->value.arr, b, indent));
+                        TLD__RUN(tld_json_dump_arr(v->value.arr, b, indent));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else if(v->type == TLD_JSON_OBJ){
                 if(v->value.obj){
-                        RUN(tld_json_dump(v->value.obj, b, indent));
+                        TLD__RUN(tld_json_dump(v->value.obj, b, indent));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else{
-                RUN(tld__json_dump_val(v, b));
+                TLD__RUN(tld__json_dump_val(v, b));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_dump(tld_json_obj *n, tld_strbuf *b,int indent)
 {
         const int compact = indent < 0;
         const int inner = compact ? TLD_JSON_COMPACT : indent + 4;
-        ASSERT(b != NULL, "No output buffer");
+        TLD__ASSERT(b != NULL, "No output buffer");
         if(n && n->top_level_arr && n->n == 1 && n->v[0]->type == TLD_JSON_ARR && n->v[0]->value.arr){
                 /* a parsed top-level array goes back out as the array */
                 return tld_json_dump_arr(n->v[0]->value.arr, b, indent);
         }
         if(n){
-                RUN(tld_strbuf_append(b, compact ? "{" : "{\n"));
+                TLD__RUN(tld_strbuf_append(b, compact ? "{" : "{\n"));
                 for(int i = 0; i < n->n;i++){
-                        RUN(tld__json_add_indent(b, inner));
-                        RUN(tld__json_dump_str(b, n->key[i]->str, n->key[i]->len));
-                        RUN(tld_strbuf_append(b, compact ? ":" : ": "));
-                        RUN(tld__json_dump_any(n->v[i], b, inner));
+                        TLD__RUN(tld__json_add_indent(b, inner));
+                        TLD__RUN(tld__json_dump_str(b, n->key[i]->str, n->key[i]->len));
+                        TLD__RUN(tld_strbuf_append(b, compact ? ":" : ": "));
+                        TLD__RUN(tld__json_dump_any(n->v[i], b, inner));
                         if (i < n->n - 1) {
-                                RUN(tld_strbuf_append(b, ","));
+                                TLD__RUN(tld_strbuf_append(b, ","));
                         }
                         if(!compact){
-                                RUN(tld_strbuf_append(b, "\n"));
+                                TLD__RUN(tld_strbuf_append(b, "\n"));
                         }
                 }
-                RUN(tld__json_add_indent(b, indent));
-                RUN(tld_strbuf_append(b, "}"));
+                TLD__RUN(tld__json_add_indent(b, indent));
+                TLD__RUN(tld_strbuf_append(b, "}"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_dump_arr(tld_json_arr *n, tld_strbuf *b,int indent)
 {
         const int compact = indent < 0;
         const int inner = compact ? TLD_JSON_COMPACT : indent + 4;
-        ASSERT(b != NULL, "No output buffer");
+        TLD__ASSERT(b != NULL, "No output buffer");
         if(n){
-                RUN(tld_strbuf_append(b, compact ? "[" : "[\n"));
+                TLD__RUN(tld_strbuf_append(b, compact ? "[" : "[\n"));
                 for (int i = 0; i < n->n; i++) {
-                        RUN(tld__json_add_indent(b, inner));
-                        RUN(tld__json_dump_any(n->v[i], b, inner));
+                        TLD__RUN(tld__json_add_indent(b, inner));
+                        TLD__RUN(tld__json_dump_any(n->v[i], b, inner));
                         if (i < n->n - 1) {
-                                RUN(tld_strbuf_append(b, ","));
+                                TLD__RUN(tld_strbuf_append(b, ","));
                         }
                         if(!compact){
-                                RUN(tld_strbuf_append(b, "\n"));
+                                TLD__RUN(tld_strbuf_append(b, "\n"));
                         }
                 }
-                RUN(tld__json_add_indent(b, indent));
-                RUN(tld_strbuf_append(b, "]"));
+                TLD__RUN(tld__json_add_indent(b, indent));
+                TLD__RUN(tld_strbuf_append(b, "]"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_obj_add(tld_json_obj **obj, tld_json_decoration entry)
 {
         tld_json_obj *r = NULL;
-        ASSERT(obj != NULL, "No object pointer");
+        TLD__ASSERT(obj != NULL, "No object pointer");
         if(entry.value == NULL && (entry.type == TLD__JVAL_AUTO || entry.type == TLD__JVAL_STR)){
-                return OK;      /* skipped, as in a build */
+                return TLD_OK;      /* skipped, as in a build */
         }
         r = tld__json_obj_build(*obj, &entry, 1);
         if(r == NULL){
-                ERROR_MSG("Could not add an entry to the object");
+                TLD__ERROR_MSG("Could not add an entry to the object");
         }
         *obj = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_arr_add(tld_json_arr **arr, tld_json_decoration entry)
 {
         tld_json_arr *r = NULL;
-        ASSERT(arr != NULL, "No array pointer");
+        TLD__ASSERT(arr != NULL, "No array pointer");
         if(entry.value == NULL && (entry.type == TLD__JVAL_AUTO || entry.type == TLD__JVAL_STR)){
-                return OK;      /* skipped, as in a build */
+                return TLD_OK;      /* skipped, as in a build */
         }
         r = tld__json_arr_build(*arr, &entry, 1);
         if(r == NULL){
-                ERROR_MSG("Could not add a value to the array");
+                TLD__ERROR_MSG("Could not add a value to the array");
         }
         *arr = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef TLD__JSON_MAX_DEPTH

@@ -15,11 +15,10 @@
  *   - the corpus API: tld_doc_n_entries, tld_doc_entry_at in and out of range.
  *
  * The search and the answer text (tld_doc_ask):
- *   - fixed questions: identifiers (exact, with a typo, without '_', written as a name
- *     with its case: OK but not ok), the order and number of hits, the words found and
- *     not found ("the weather in paris"), typos searched again with edits through the
- *     stem ("alocations") or as written ("alocation", "sortting") and their nearest
- *     forms, a repeated word in two spellings in either order, no words, no match, the
+ *   - fixed questions: identifiers (exact, with a typo, among other words: TLD_OK but
+ *     not ok), the order and number of hits, the words found and not found ("the weather
+ *     in paris"), typos searched again with edits through the stem ("alocations") or as
+ *     written ("alocation", "sortting") and their nearest forms, no words, no match, the
  *     same text twice;
  *   - every text: at most max_bytes or its head, the head at most 2300 bytes, the
  *     entries a prefix of the hits in rank order with the rest listed under "Not shown",
@@ -57,11 +56,11 @@
 static int failed = 0;
 static int failed_before = 0; /* failed when the section began */
 
-/* The OK line of a section, when none of its checks failed. */
+/* The TLD_OK line of a section, when none of its checks failed. */
 static void section_ok(const char *what)
 {
         if(failed == failed_before){
-                OK_MSG("%s", what);
+                tld_success("%s", what);
         }
         failed_before = failed;
 }
@@ -78,10 +77,10 @@ static int read_root_file(const char *root, const char *name, tld_strbuf **out)
 {
         char path[4096];
         snprintf(path, sizeof path, "%s/%s", root, name);
-        RUN(tld_path_read(path, out));
-        return OK;
+        TEST_RUN(tld_path_read(path, out));
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The ### headings of a manual, in order, each as its names joined with ", " (the
@@ -125,7 +124,7 @@ static int read_headings(const char *text, const char *header, heading *h, int m
                         heading *x;
                         size_t o = 0;
                         int k = 0;
-                        ASSERT(*n < max, "More than %d headings", max);
+                        TEST_ASSERT(*n < max, "More than %d headings", max);
                         x = &h[(*n)++];
                         x->header = header;
                         x->generic = 0;
@@ -138,7 +137,7 @@ static int read_headings(const char *text, const char *header, heading *h, int m
                                         while(j < len && s[j] != '`'){
                                                 j++;
                                         }
-                                        ASSERT(o + (j - i) + 3 < sizeof x->names, "Heading too long");
+                                        TEST_ASSERT(o + (j - i) + 3 < sizeof x->names, "Heading too long");
                                         if(k++){
                                                 memcpy(x->names + o, ", ", 2);
                                                 o += 2;
@@ -153,9 +152,9 @@ static int read_headings(const char *text, const char *header, heading *h, int m
                 }
                 s += len + (nl ? 1 : 0);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Is every line of decl in the header text src? See the top comment for the macro
@@ -333,16 +332,16 @@ static int test_corpus(const char *root)
         const char *id = tld_doc_corpus_id();
 
         for(int f = 0; f < 2; f++){
-                RUN(read_root_file(root, mds[f], &man[f]));
-                RUN(read_root_file(root, hdr[f], &src[f]));
-                RUN(read_headings(TLD_STR(man[f]), hdr[f], h, 1024, &n_h));
+                TEST_RUN(read_root_file(root, mds[f], &man[f]));
+                TEST_RUN(read_root_file(root, hdr[f], &src[f]));
+                TEST_RUN(read_headings(TLD_STR(man[f]), hdr[f], h, 1024, &n_h));
         }
 
-        SECTION_MSG("records versus the manuals");
+        tld_section("records versus the manuals");
         n_s = count_sections(TLD_STR(man[0])) + count_sections(TLD_STR(man[1]));
         CHECK(n == n_h + n_s, "%d records, but docs/tld.md and docs/tld_ai.md have %d ### entries and %d general "
               "sections", n, n_h, n_s);
-        KV_MSG("records", "%d (### entries: %d, general sections: %d)", n, n_h, n_s);
+        tld_kv("records", "%d (### entries: %d, general sections: %d)", n, n_h, n_s);
         for(int i = n_h; i < n; i++){   /* the sections: after the entries */
                 const tld_doc_entry *e = tld_doc_entry_at(i);
                 char want_head[256];
@@ -392,11 +391,11 @@ static int test_corpus(const char *root)
                 with_example += e->example != NULL;
                 CHECK(e->example == NULL || e->example[0], "record %d (%s): empty example", i, e->names);
         }
-        KV_MSG("examples", "%d records have one", with_example);
+        tld_kv("examples", "%d records have one", with_example);
         CHECK(with_example > 0, "no record has a code example");
 
         section_ok("every record has its ### entry");
-        SECTION_MSG("declarations versus the headers");
+        tld_section("declarations versus the headers");
         for(int i = 0; i < n; i++){
                 const tld_doc_entry *e = tld_doc_entry_at(i);
                 if(e == NULL || e->decl == NULL || e->header == NULL){
@@ -409,25 +408,24 @@ static int test_corpus(const char *root)
                 }
                 check_decl(e, TLD_STR(src[strcmp(e->header, "tld.h") == 0 ? 0 : 1]), i, &sigs,
                            &expanded);
-                /* a macro that jumps to ERROR says that the function needs the label */
+                /* no documented macro jumps: error handling is the program's own code */
                 {
                         static char flat[16384];
                         one_line(e->doc, flat, sizeof flat);
                         if(strstr(flat, "goto ERROR") ||
                            macro_jumps(e, TLD_STR(src[strcmp(e->header, "tld.h") == 0 ? 0 : 1]))){
                                 jumping++;
-                                CHECK(strstr(flat, "needs an ERROR: label") != NULL, "record %d (%s) jumps to ERROR, "
-                                      "but its doc text does not say \"needs an ERROR: label\"", i, e->names);
+                                CHECK(0, "record %d (%s) jumps to ERROR: a documented macro must not jump", i,
+                                      e->names);
                         }
                 }
         }
-        KV_MSG("macros", "%d signatures (macros longer than 7 lines)", sigs);
-        KV_MSG("expanded", "%d lines (from macro invocations)", expanded);
-        KV_MSG("jumping", "%d entries goto ERROR and say that the label is needed", jumping);
-        CHECK(jumping >= 7, "only %d entries found that goto ERROR", jumping);
+        tld_kv("macros", "%d signatures (macros longer than 7 lines)", sigs);
+        tld_kv("expanded", "%d lines (from macro invocations)", expanded);
+        tld_kv("jumping", "%d entries goto ERROR", jumping);
 
         section_ok("every declaration is in its header");
-        SECTION_MSG("corpus identifier");
+        tld_section("corpus identifier");
         for(int i = 0; i < n; i++){
                 const tld_doc_entry *e = tld_doc_entry_at(i);
                 const char *f[7];
@@ -454,13 +452,13 @@ static int test_corpus(const char *root)
                 CHECK(q != NULL, "no #define AI_VERSION line in tld_ai.h");
                 snprintf(want, sizeof want, "%016" PRIx64 "-%.*s", hash, q ? (int)(q - v - 21) : 0, v ? v + 21 : "");
         }
-        KV_MSG("id", "%s", id ? id : "(NULL)");
+        tld_kv("id", "%s", id ? id : "(NULL)");
         CHECK(id != NULL && strcmp(id, want) == 0, "tld_doc_corpus_id() is %s, the records give %s",
               id ? id : "(NULL)", want);
         CHECK(tld_doc_corpus_id() == id, "tld_doc_corpus_id() changes between calls");
 
         section_ok("the identifier is the hash of the corpus and the version");
-        SECTION_MSG("corpus API");
+        tld_section("corpus API");
         test_expect_errors();
         CHECK(tld_doc_entry_at(-1) == NULL, "tld_doc_entry_at(-1) is not NULL");
         CHECK(tld_doc_entry_at(n) == NULL, "tld_doc_entry_at(n) is not NULL");
@@ -474,13 +472,13 @@ static int test_corpus(const char *root)
                 tld_strbuf_free(man[f]);
                 tld_strbuf_free(src[f]);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         for(int f = 0; f < 2; f++){
                 tld_strbuf_free(man[f]);
                 tld_strbuf_free(src[f]);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ---- the search and the answer text (PRD sections 7, 8, 10) ------------------ */
@@ -722,13 +720,13 @@ static int test_search(void)
                 {"string", "string"}, {"values", "valu"}
         };
 
-        SECTION_MSG("search");
+        tld_section("search");
         for(size_t i = 0; i < sizeof stems / sizeof stems[0]; i++){
                 tld__doc_stem(stems[i][0], stem);
                 CHECK(strcmp(stem, stems[i][1]) == 0, "stem of %s is %s, not %s", stems[i][0], stem, stems[i][1]);
         }
 
-        RUN(ask("tld_json_parse", 0, 0, &a));
+        TEST_RUN(ask("tld_json_parse", 0, 0, &a));
         CHECK(first_is(a, "tld_json_parse, tld_json_parse_n"), "tld_json_parse is not the first hit");
         CHECK(strstr(a->text, "\nMatched: name \"tld_json_parse\"") != NULL, "no name match line for tld_json_parse");
         for(int i = 0; i < a->n_hits; i++){
@@ -739,26 +737,26 @@ static int test_search(void)
         tld_doc_answer_free(a);
         a = NULL;
 
-        RUN(ask("tld_jsn_get_str", 0, 0, &a));
+        TEST_RUN(ask("tld_jsn_get_str", 0, 0, &a));
         CHECK(first_is(a, "tld_json_get_str, tld_json_get_num, tld_json_get_int, tld_json_get_bool, "
                        "tld_json_get_obj, tld_json_get_arr"), "the typo tld_jsn_get_str does not find the getters first");
         CHECK(strstr(a->text, "\nMatched: close to name \"tld_jsn_get_str\"") != NULL, "no close-name match line");
         tld_doc_answer_free(a);
         a = NULL;
 
-        RUN(ask("how do I resize memory I allocated with MMALLOC", 0, 0, &a));
-        CHECK(first_is(a, "MMALLOC"), "MMALLOC (an identifier without '_') is not the first hit");
+        TEST_RUN(ask("how do I free memory I allocated with tld_galloc", 0, 0, &a));
+        CHECK(first_is(a, "tld_galloc"), "tld_galloc (an identifier) is not the first hit");
         tld_doc_answer_free(a);
         a = NULL;
 
-        RUN(ask("levenshtein distance between two strings", 0, 3, &a));
+        TEST_RUN(ask("levenshtein distance between two strings", 0, 3, &a));
         CHECK(first_is(a, "tld_bpm_distance"), "levenshtein: tld_bpm_distance is not the first hit");
         CHECK(a->n_hits == 3, "top_n 3 gives %d hits", a->n_hits);
         tld_doc_answer_free(a);
         a = NULL;
 
         /* a word of 6 or more letters found nowhere: searched again with an edit */
-        RUN(ask("levenstein distance between two strings", 0, 0, &a));
+        TEST_RUN(ask("levenstein distance between two strings", 0, 0, &a));
         CHECK(first_is(a, "tld_bpm_distance"), "levenstein: tld_bpm_distance is not the first hit");
         CHECK(strstr(a->text, " Not found: levenstein (nearest: \"Levenshtein\", 1 edit).\n") != NULL,
               "levenstein: the head does not name the nearest form");
@@ -768,58 +766,38 @@ static int test_search(void)
 
         /* the near search falls back to the word as written: the stem of "alocation" is
            "aloc", too short for a near search */
-        RUN(ask("memory alocation", 0, 0, &a));
-        check_text(a, 0, "memory alocation");
-        CHECK(strstr(a->text, "\nWords found in the manuals: memory. Not found: alocation (nearest: \"allocation\", "
-                     "1 edit).\n") != NULL, "memory alocation: the head does not name the nearest form allocation");
-        CHECK(first_is(a, "MFREE"), "memory alocation: MFREE is not the first hit");
-        {
-                int mmalloc = 0;
-                for(int i = 0; i < a->n_hits; i++){
-                        mmalloc |= strcmp(a->hits[i].entry->names, "MMALLOC") == 0;
-                }
-                CHECK(mmalloc, "memory alocation: MMALLOC is not among the hits");
-        }
-        CHECK(strstr(a->text, "\nENTRY 3: MMALLOC\n") != NULL &&
-              strstr(strstr(a->text, "\nENTRY 3: MMALLOC\n"), "\nMatched: words memory; near alocation\n") != NULL,
-              "memory alocation: MMALLOC is not entry 3 with a near match");
+        TEST_RUN(ask("pointer alocation", 0, 0, &a));
+        check_text(a, 0, "pointer alocation");
+        CHECK(strstr(a->text, "\nWords found in the manuals: pointer. Not found: alocation (nearest: \"allocation\", "
+                     "1 edit).\n") != NULL, "pointer alocation: the head does not name the nearest form allocation");
+        CHECK(first_is(a, "tld.h: Errors"), "pointer alocation: the Errors section of tld.h is not the first hit");
+        CHECK(strstr(a->text, "\nSECTION 1: tld.h: Errors\n") != NULL &&
+              strstr(a->text, "\nMatched: words pointer; near alocation\n") != NULL,
+              "pointer alocation: the Errors section is not entry 1 with a near match");
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("sortting", 0, 0, &a));
+        TEST_RUN(ask("sortting", 0, 0, &a));
         CHECK(strstr(a->text, "\nWords found in the manuals: none. Not found: sortting (nearest: \"sorting\", "
                      "1 edit).\n") != NULL && a->n_hits > 0 && strstr(a->text, "\nMatched: near sortting\n") != NULL,
               "sortting (stem sortt): no near search");
         tld_doc_answer_free(a);
         a = NULL;
 
-        /* a later identifier spelling of a repeated word wins, whatever the order */
-        RUN(ask("mmalloc MMALLOC", 0, 0, &a));
-        RUN(ask("MMALLOC mmalloc", 0, 0, &b));
-        CHECK(first_is(a, "MMALLOC") && first_is(b, "MMALLOC"), "mmalloc MMALLOC: MMALLOC is not the first hit");
-        CHECK(strstr(a->text, "\nENTRY 1: MMALLOC\n") != NULL &&
-              strstr(a->text, "\nMatched: name \"MMALLOC\"\n") != NULL, "mmalloc MMALLOC: no name match");
-        CHECK(a->n_hits == b->n_hits && a->hits[0].score == b->hits[0].score && strchr(a->text, '\n') &&
-              strchr(b->text, '\n') && strcmp(strchr(a->text + 25, '\n'), strchr(b->text + 25, '\n')) == 0,
-              "mmalloc MMALLOC and MMALLOC mmalloc give different answers");
-        tld_doc_answer_free(a);
-        tld_doc_answer_free(b);
-        a = b = NULL;
-
-        /* a word written as a name with its case is an identifier, even of 2 letters: "OK"
-           puts OK, FAIL first and "ok" (shorter than 3 letters) is dropped */
-        RUN(ask("OK parse json", 0, 0, &a));
-        RUN(ask("ok parse json", 0, 0, &b));
-        CHECK(first_is(a, "OK, FAIL") && strstr(a->text, "\nMatched: name \"OK\"") != NULL,
-              "OK parse json: OK, FAIL is not the first hit with a name match");
-        CHECK(!first_is(b, "OK, FAIL") && strstr(b->text, "\nWords found in the manuals: parse, json. ") != NULL,
-              "ok parse json: OK, FAIL is the first hit, or ok is searched");
+        /* an identifier puts its entry first whatever else is asked; "ok" (shorter than 3
+           letters, no '_') is dropped */
+        TEST_RUN(ask("TLD_OK parse json", 0, 0, &a));
+        TEST_RUN(ask("ok parse json", 0, 0, &b));
+        CHECK(first_is(a, "TLD_OK, TLD_FAIL") && strstr(a->text, "\nMatched: name \"TLD_OK\"") != NULL,
+              "TLD_OK parse json: TLD_OK, TLD_FAIL is not the first hit with a name match");
+        CHECK(!first_is(b, "TLD_OK, TLD_FAIL") && strstr(b->text, "\nWords found in the manuals: parse, json. ") != NULL,
+              "ok parse json: TLD_OK, TLD_FAIL is the first hit, or ok is searched");
         tld_doc_answer_free(a);
         tld_doc_answer_free(b);
         a = b = NULL;
 
         /* the nearest form is trimmed to word bytes: the near match of tld_json_get_strx
            runs over the ", " after tld_json_get_str in the names */
-        RUN(ask("tld_json_get_strx", 0, 0, &a));
+        TEST_RUN(ask("tld_json_get_strx", 0, 0, &a));
         check_text(a, 0, "tld_json_get_strx");
         CHECK(strstr(a->text, " Not found: tld_json_get_strx (nearest: \"tld_json_get_str\", 1 edit).\n") != NULL,
               "tld_json_get_strx: the nearest form is not tld_json_get_str");
@@ -827,7 +805,7 @@ static int test_search(void)
         a = NULL;
         /* a match whose first word is more than k edits away (the span "tld_json_get_str(tld",
            its word tld_json_get_str 3 edits from tld_json_get_strtld) gives no nearest form */
-        RUN(ask("tld_json_get_strtld", 0, 0, &a));
+        TEST_RUN(ask("tld_json_get_strtld", 0, 0, &a));
         check_text(a, 0, "tld_json_get_strtld");
         CHECK(strstr(a->text, " Not found: tld_json_get_strtld.\n") != NULL,
               "tld_json_get_strtld: a nearest form with a non-word byte inside");
@@ -836,35 +814,35 @@ static int test_search(void)
 
         /* the stem comes first: "alocations" stems to "alocation", 1 edit from allocation,
            while the word as written is 2 edits away; the same for "aligments" */
-        RUN(ask("memory alocations", 0, 0, &a));
-        check_text(a, 0, "memory alocations");
-        CHECK(strstr(a->text, "\nWords found in the manuals: memory. Not found: alocations (nearest: \"allocation\", "
-                     "1 edit).\n") != NULL && first_is(a, "MFREE") &&
-              strstr(a->text, "\nMatched: words memory; near alocations\n") != NULL,
-              "memory alocations: no near match through the stem, or MFREE not first");
+        TEST_RUN(ask("pointer alocations", 0, 0, &a));
+        check_text(a, 0, "pointer alocations");
+        CHECK(strstr(a->text, "\nWords found in the manuals: pointer. Not found: alocations (nearest: \"allocation\", "
+                     "1 edit).\n") != NULL && first_is(a, "tld.h: Errors") &&
+              strstr(a->text, "\nMatched: words pointer; near alocations\n") != NULL,
+              "pointer alocations: no near match through the stem, or the Errors section not first");
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("aligments", 0, 0, &a));
+        TEST_RUN(ask("aligments", 0, 0, &a));
         CHECK(strstr(a->text, " Not found: aligments (nearest: \"alignment\", 1 edit).\n") != NULL &&
-              first_is(a, "MMALLOC_ALIGNED"), "aligments: no near match through the stem");
+              first_is(a, "tld_galloc"), "aligments: no near match through the stem");
         tld_doc_answer_free(a);
         a = NULL;
         /* a match that runs into the next word ("Approximate s") gives its first word, with
            that word's own distance */
-        RUN(ask("approximately", 0, 0, &a));
+        TEST_RUN(ask("approximately", 0, 0, &a));
         check_text(a, 0, "approximately");
         CHECK(strstr(a->text, " Not found: approximately (nearest: \"Approximate\", 2 edits).\n") != NULL &&
               a->n_hits > 0, "approximately: the nearest form is not Approximate, 2 edits");
         tld_doc_answer_free(a);
         a = NULL;
 
-        RUN(ask("how do I find out the weather in paris?", 0, 0, &a));
+        TEST_RUN(ask("how do I find out the weather in paris?", 0, 0, &a));
         CHECK(strstr(a->text, "\nWords found in the manuals: find. Not found: weather, paris.\n") != NULL,
               "weather in paris: the head does not say which words are found");
         tld_doc_answer_free(a);
         a = NULL;
 
-        RUN(ask("zzzzqqqx", 0, 0, &a));
+        TEST_RUN(ask("zzzzqqqx", 0, 0, &a));
         CHECK(a->n_hits == 0 && strstr(a->text, "\nWords found in the manuals: none. Not found: zzzzqqqx.\n"
                                        "No entry of the tld manuals matches these words.\n") != NULL,
               "a word found nowhere: %d hits, or not said", a->n_hits);
@@ -872,26 +850,26 @@ static int test_search(void)
         a = NULL;
 
         /* the same question gives the same answer; o NULL is max_bytes 4096, top_n 8 */
-        RUN(ask("how do I read a JSON string?", 4096, 8, &a));
-        RUN(tld_doc_ask("how do I read a JSON string?", NULL, &b));
+        TEST_RUN(ask("how do I read a JSON string?", 4096, 8, &a));
+        TEST_RUN(tld_doc_ask("how do I read a JSON string?", NULL, &b));
         CHECK(strcmp(a->text, b->text) == 0, "the same question gives two texts");
         CHECK(strstr(a->text, "\nSee also: tld_json_dump\n") != NULL, "JSON: no See also line for TLD_JSON_COMPACT");
         tld_doc_answer_free(a);
         tld_doc_answer_free(b);
         a = b = NULL;
 
-        RUN(ask("a b c", 0, 1000, &a));
+        TEST_RUN(ask("a b c", 0, 1000, &a));
         CHECK(a->n_hits == 0 && strstr(a->text, "\nThe question has no words to search for") != NULL,
               "short words only: %d hits", a->n_hits);
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("json", 0, 1000, &a));
+        TEST_RUN(ask("json", 0, 1000, &a));
         CHECK(a->n_hits > 8 && a->n_hits <= tld_doc_n_entries(), "top_n 1000: %d hits", a->n_hits);
         tld_doc_answer_free(a);
         a = NULL;
 
         /* more than 16 distinct words: the head names the words that were not searched */
-        RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
+        TEST_RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
                 "papa quebec read a json string romeo sierra tango uniform victor whiskey", 0, 0, &a));
         CHECK(strstr(a->text, "\nNot searched: quebec, read, json, string, romeo, sierra, tango, uniform and more "
                      "(only the first 16 distinct words of a question are searched).\n") != NULL &&
@@ -899,22 +877,22 @@ static int test_search(void)
               "17 or more words: no Not searched line in the head naming the words left out");
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
+        TEST_RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
                 "papa Alpha the of quebec PAPA json", 0, 0, &a));
         CHECK(strstr(a->text, "\nNot searched: quebec, json (only the first 16") != NULL,
               "words left out: repeated words, stopwords or the last two not named as expected");
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
+        TEST_RUN(ask("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar "
                 "papa alpha", 0, 0, &a));
         CHECK(strstr(a->text, "Not searched") == NULL, "16 distinct words: a Not searched line");
         tld_doc_answer_free(a);
         section_ok("ranking, stems, typos and missing words as expected");
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_doc_answer_free(a);
         tld_doc_answer_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The budget for many max_bytes values, on questions with long declarations (the sort
@@ -931,32 +909,32 @@ static int test_budget(void)
         };
         tld_doc_answer *a = NULL;
         int runs = 0;
-        SECTION_MSG("text budget");
+        tld_section("text budget");
         for(size_t i = 0; i < sizeof qs / sizeof qs[0]; i++){
                 for(int mb = 1; mb <= 7000; mb += mb < 400 ? 13 : mb < 3000 ? 37 : 211){
-                        RUN(ask(qs[i], mb, 8, &a));
+                        TEST_RUN(ask(qs[i], mb, 8, &a));
                         check_text(a, mb, qs[i]);
                         tld_doc_answer_free(a);
                         a = NULL;
                         runs++;
                 }
-                RUN(ask(qs[i], 0, 8, &a));
+                TEST_RUN(ask(qs[i], 0, 8, &a));
                 check_text(a, 0, qs[i]);
                 tld_doc_answer_free(a);
                 a = NULL;
-                RUN(ask(qs[i], 100000, 171, &a));
+                TEST_RUN(ask(qs[i], 100000, 171, &a));
                 check_text(a, 100000, qs[i]);
                 CHECK(strstr(a->text, "Not shown") == NULL, "%s: entries not shown with a budget of 100000", qs[i]);
                 tld_doc_answer_free(a);
                 a = NULL;
                 runs += 2;
         }
-        KV_MSG("budgets", "%d texts checked", runs);
+        tld_kv("budgets", "%d texts checked", runs);
         section_ok("every text is within its budget and cut where allowed");
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_doc_answer_free(a);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_edges(void)
@@ -981,9 +959,9 @@ static int test_edges(void)
                 /* cut short, and a lead byte followed by ASCII */
                 {"json \xf0\x9f\x98", "json ???"}, {"json \xe2\x82x", "json ??x"}
         };
-        SECTION_MSG("edge cases");
+        tld_section("edge cases");
         for(size_t i = 0; i < sizeof odd / sizeof odd[0]; i++){
-                RUN(ask(odd[i], 0, 0, &a));
+                TEST_RUN(ask(odd[i], 0, 0, &a));
                 check_text(a, 0, "odd input");
                 for(const unsigned char *p = (const unsigned char *)a->text; *p; p++){
                         CHECK(*p >= 0x20 || *p == '\n', "control byte 0x%02x in the text for odd input %zu", *p, i);
@@ -991,16 +969,16 @@ static int test_edges(void)
                 tld_doc_answer_free(a);
                 a = NULL;
         }
-        RUN(ask("", 0, 0, &a));
+        TEST_RUN(ask("", 0, 0, &a));
         CHECK(a->n_hits == 0 && strstr(a->text, "no words to search for") != NULL, "empty question: not no words");
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("how do I do it", 0, 0, &a));
+        TEST_RUN(ask("how do I do it", 0, 0, &a));
         CHECK(a->n_hits == 0 && strstr(a->text, "no words to search for") != NULL, "only stopwords: %d hits",
               a->n_hits);
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(ask("TLD_JSON_PARSE", 0, 0, &a));
+        TEST_RUN(ask("TLD_JSON_PARSE", 0, 0, &a));
         CHECK(first_is(a, "tld_json_parse, tld_json_parse_n"), "an identifier in capitals does not find its entry");
         tld_doc_answer_free(a);
         a = NULL;
@@ -1010,7 +988,7 @@ static int test_edges(void)
         for(size_t i = 0; i < sizeof utf8 / sizeof utf8[0]; i++){
                 char want[256];
                 snprintf(want, sizeof want, "\nQuestion: %s\n", utf8[i][1]);
-                RUN(ask(utf8[i][0], 0, 0, &a));
+                TEST_RUN(ask(utf8[i][0], 0, 0, &a));
                 CHECK(strstr(a->text, want) != NULL, "UTF-8 case %zu: the Question line is not \"%s\"", i, utf8[i][1]);
                 tld_doc_answer_free(a);
                 a = NULL;
@@ -1024,7 +1002,7 @@ static int test_edges(void)
                         qs[i] = i % 2 ? ' ' : 'x';
                 }
                 qs[len] = 0;
-                RUN(ask(qs, 0, 0, &a));
+                TEST_RUN(ask(qs, 0, 0, &a));
                 line = strstr(a->text, "\nQuestion: ");
                 nl = line ? strchr(line + 11, '\n') : NULL;
                 CHECK(nl && (len <= 200 ? nl - (line + 11) == len :
@@ -1039,7 +1017,7 @@ static int test_edges(void)
         while(n + 40 < sizeof big){
                 n += (size_t)snprintf(big + n, sizeof big - n, "parse json string number %zu ", n);
         }
-        RUN(ask(big, 0, 0, &a));
+        TEST_RUN(ask(big, 0, 0, &a));
         check_text(a, 0, "a very long question");
         CHECK(strstr(a->text, " ...\nWords found in the manuals: ") != NULL, "a long question is not cut with \" ...\"");
         tld_doc_answer_free(a);
@@ -1055,10 +1033,10 @@ static int test_edges(void)
                  "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu tttttttttttttttttttttttttttttttttttt "
                  "ssssssssssssssssssssssssssssssssssss rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr "
                  "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq");
-        RUN(ask(big, 0, 0, &a));
+        TEST_RUN(ask(big, 0, 0, &a));
         check_text(a, 0, "16 missing words");
         CHECK(strstr(a->text, " and more (only the first 16 distinct words") != NULL, "no Not searched line");
-        KV_MSG("head", "%zu bytes with 16 missing words", head_len(a->text));
+        tld_kv("head", "%zu bytes with 16 missing words", head_len(a->text));
         tld_doc_answer_free(a);
         a = NULL;
         /* the longest head this corpus gives: 16 distinct words of 26 bytes that each have
@@ -1080,7 +1058,7 @@ static int test_edges(void)
                         big[n++] = ' ';
                 }
                 big[n] = 0;
-                RUN(ask(big, 1, 0, &a));
+                TEST_RUN(ask(big, 1, 0, &a));
                 check_text(a, 1, "the longest head");
                 for(p = a->text; (p = strstr(p, " (nearest: \"tld_thread_pool_stop_all\", 2 edits)")) != NULL; p++){
                         n_near += p < a->text + head_len(a->text);
@@ -1089,29 +1067,29 @@ static int test_edges(void)
                       strstr(a->text, " and more (only the first 16 distinct words") != NULL,
                       "the longest head: %d of 16 nearest forms, or the question not cut, or no Not searched line",
                       n_near);
-                KV_MSG("head", "%zu bytes at the longest (at most 2300)", head_len(a->text));
+                tld_kv("head", "%zu bytes at the longest (at most 2300)", head_len(a->text));
                 tld_doc_answer_free(a);
                 a = NULL;
         }
 
-        /* bad arguments: FAIL with *out NULL */
+        /* bad arguments: TLD_FAIL with *out NULL */
         test_expect_errors();
-        CHECK(tld_doc_ask(NULL, NULL, &a) == FAIL && a == NULL, "a NULL question is not FAIL");
-        CHECK(tld_doc_ask("json", NULL, NULL) == FAIL, "a NULL out is not FAIL");
+        CHECK(tld_doc_ask(NULL, NULL, &a) == TLD_FAIL && a == NULL, "a NULL question is not FAIL");
+        CHECK(tld_doc_ask("json", NULL, NULL) == TLD_FAIL, "a NULL out is not FAIL");
         o.max_bytes = -1;
-        CHECK(tld_doc_ask("json", &o, &a) == FAIL && a == NULL, "max_bytes -1 is not FAIL");
+        CHECK(tld_doc_ask("json", &o, &a) == TLD_FAIL && a == NULL, "max_bytes -1 is not FAIL");
         o.max_bytes = 0;
         o.top_n = -1;
-        CHECK(tld_doc_ask("json", &o, &a) == FAIL && a == NULL, "top_n -1 is not FAIL");
+        CHECK(tld_doc_ask("json", &o, &a) == TLD_FAIL && a == NULL, "top_n -1 is not FAIL");
         test_expect_errors_end();
-        RUN(tld_doc_ask("json", NULL, &a));
+        TEST_RUN(tld_doc_ask("json", NULL, &a));
         CHECK(a != NULL && a->text != NULL, "o NULL gives no answer");
         tld_doc_answer_free(a);
         section_ok("edge cases and bad arguments handled");
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_doc_answer_free(a);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The start of the next block at or after s (the '\n' before "ENTRY: ", "SECTION: " or
@@ -1147,17 +1125,17 @@ static int manual_want(const tld_doc_entry *e, int desc, tld_strbuf **out)
         if(e->kind == TLD_DOC_ENTRY && strchr(q, ',')){
                 *strchr(q, ',') = 0;
         }
-        RUN(ask(q, 1 << 20, 8, &a));
+        TEST_RUN(ask(q, 1 << 20, 8, &a));
         while(h < a->n_hits && a->hits[h].entry != e){
                 h++;
         }
         if(h == a->n_hits){
                 tld_doc_answer_free(a);
-                return OK;
+                return TLD_OK;
         }
         snprintf(mark, sizeof mark, "\n%s %d: ", e->kind == TLD_DOC_SECTION ? "SECTION" : "ENTRY", h + 1);
         st = strstr(a->text, mark);
-        ASSERT(st != NULL, "'%s': hit %d is not in the answer", q, h + 1);
+        TEST_ASSERT(st != NULL, "'%s': hit %d is not in the answer", q, h + 1);
         end = a->text + strlen(a->text);
         for(int k = 0; k < 2; k++){
                 const char *p;
@@ -1167,34 +1145,34 @@ static int manual_want(const tld_doc_entry *e, int desc, tld_strbuf **out)
                         end = p;
                 }
         }
-        RUN(tld_strbuf_alloc(&b, 1024));
+        TEST_RUN(tld_strbuf_alloc(&b, 1024));
         /* the first line without " N" */
-        RUN(tld_strbuf_append(b, e->kind == TLD_DOC_SECTION ? "\nSECTION" : "\nENTRY"));
+        TEST_RUN(tld_strbuf_append(b, e->kind == TLD_DOC_SECTION ? "\nSECTION" : "\nENTRY"));
         st = strchr(st + 1, ':');
         nl = strchr(st, '\n');
-        RUN(tld_strbuf_append_n(b, st, (size_t)(nl - st) + 1));
+        TEST_RUN(tld_strbuf_append_n(b, st, (size_t)(nl - st) + 1));
         st = nl + 1;
         if(e->kind == TLD_DOC_ENTRY){   /* the Header line */
                 nl = strchr(st, '\n');
                 if(!desc && e->module_desc[0]){
                         size_t cut = (size_t)(nl - st) - strlen(e->module_desc) - 3;
-                        RUN(tld_strbuf_append_n(b, st, cut));
-                        RUN(tld_strbuf_append(b, "\n"));
+                        TEST_RUN(tld_strbuf_append_n(b, st, cut));
+                        TEST_RUN(tld_strbuf_append(b, "\n"));
                 }else{
-                        RUN(tld_strbuf_append_n(b, st, (size_t)(nl - st) + 1));
+                        TEST_RUN(tld_strbuf_append_n(b, st, (size_t)(nl - st) + 1));
                 }
                 st = nl + 1;
         }
-        ASSERT(strncmp(st, "Matched:", 8) == 0, "'%s': no Matched line where expected", q);
+        TEST_ASSERT(strncmp(st, "Matched:", 8) == 0, "'%s': no Matched line where expected", q);
         st = strchr(st, '\n') + 1;
-        RUN(tld_strbuf_append_n(b, st, (size_t)(end - st)));
+        TEST_RUN(tld_strbuf_append_n(b, st, (size_t)(end - st)));
         *out = b;
         tld_doc_answer_free(a);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_doc_answer_free(a);
         tld_strbuf_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_manual(void)
@@ -1208,14 +1186,14 @@ static int test_manual(void)
         int n = tld_doc_n_entries();
         int n_blocks = 0;
         int n_same = 0;
-        SECTION_MSG("the whole manual");
+        tld_section("the whole manual");
         all = tld_doc_manual(NULL);
-        ASSERT(all != NULL, "no manual of NULL");
+        TEST_ASSERT(all != NULL, "no manual of NULL");
         for(int k = 0; k < 2; k++){
                 one[k] = tld_doc_manual(headers[k]);
-                ASSERT(one[k] != NULL, "no manual of %s", headers[k]);
+                TEST_ASSERT(one[k] != NULL, "no manual of %s", headers[k]);
                 len[k] = strlen(one[k]);
-                KV_MSG(headers[k], "%zu bytes", len[k]);
+                tld_kv(headers[k], "%zu bytes", len[k]);
         }
         CHECK(strlen(all) == len[0] + 1 + len[1] &&
               strncmp(all, one[0], len[0]) == 0 &&
@@ -1247,7 +1225,7 @@ static int test_manual(void)
                                 }
                                 end = manual_next(p + 1);
                                 n_blocks++;
-                                RUN(manual_want(e, desc, &want));
+                                TEST_RUN(manual_want(e, desc, &want));
                                 if(want){
                                         n_same++;
                                         CHECK((size_t)(end - p) == (size_t)TLD_STRLEN(want) &&
@@ -1269,7 +1247,7 @@ static int test_manual(void)
         CHECK(*p == 0, "the manual has text after its last record");
         CHECK(n_blocks == n, "%d blocks for %d records", n_blocks, n);
         CHECK(n_same >= n * 9 / 10, "only %d of %d blocks could be compared with an answer", n_same, n);
-        KV_MSG("blocks", "%d, %d compared byte for byte with an answer", n_blocks, n_same);
+        tld_kv("blocks", "%d, %d compared byte for byte with an answer", n_blocks, n_same);
 
         test_expect_errors();
         CHECK(tld_doc_manual("tld_doc.h") == NULL, "a header without a manual in the corpus is not NULL");
@@ -1278,13 +1256,13 @@ static int test_manual(void)
         free(one[0]);
         free(one[1]);
         section_ok("every record once, in manual order, as an answer shows it");
-        return OK;
+        return TLD_OK;
 ERROR:
         free(all);
         free(one[0]);
         free(one[1]);
         tld_strbuf_free(want);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -1298,16 +1276,16 @@ int main(int argc, char *argv[])
         if(argc > 1){
                 root = argv[1];
         }
-        if(test_corpus(root) != OK){
+        if(test_corpus(root) != TLD_OK){
                 failed++;
         }
-        if(test_search() != OK || test_budget() != OK || test_edges() != OK || test_manual() != OK){
+        if(test_search() != TLD_OK || test_budget() != TLD_OK || test_edges() != TLD_OK || test_manual() != TLD_OK){
                 failed++;
         }
         if(failed){
                 fprintf(stderr, "unit-doc: %d check%s failed\n", failed, failed == 1 ? "" : "s");
                 return EXIT_FAILURE;
         }
-        OK_MSG("unit-doc: all checks passed");
+        tld_success("unit-doc: all checks passed");
         return EXIT_SUCCESS;
 }

@@ -42,20 +42,20 @@ int main(int argc, char **argv) {
     const char *prompt = optind < argc ? argv[optind]
                                        : "Reply with one short sentence: what is the C programming language?";
 
-    SECTION_MSG("tld_ai hello");
-    KV_MSG("prompt", "%s", prompt);
+    tld_section("tld_ai hello");
+    tld_kv("prompt", "%s", prompt);
     const char *s = ai_text("%s", prompt);
     const ai_info *in = ai_last();
-    KV_MSG("host", "%s", in->host ? in->host : "?");
-    KV_MSG("model", "%s", in->model ? in->model : "?");
+    tld_kv("host", "%s", in->host ? in->host : "?");
+    tld_kv("model", "%s", in->model ? in->model : "?");
     if (!s) {
         fprintf(stderr, "hello: %s\n", ai_error());
         return 1;
     }
     if (in->from_cache)
-        OK_MSG("answered from the cache");
+        tld_success("answered from the cache");
     else
-        OK_MSG("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
+        tld_success("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
                in->prompt_tokens, in->output_tokens);
     printf("%s\n", s);
     return 0;

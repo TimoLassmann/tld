@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
                    "the mock and compares the answers; bad descriptions must fail with AI_EARG.\n"
                    "Example: TLD_AI_HOST=http://127.0.0.1:PORT ai-dyn");
 
-    SECTION_MSG("ai_fill_dyn");
+    tld_section("ai_fill_dyn");
     ai_field f[] = {{.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
                     {.name = "risk", .kind = AI_T_num, .desc = "Risk 0 to 1"},
                     {.name = "steps", .kind = AI_T_int, .desc = "Number of steps"},
@@ -55,9 +55,9 @@ int main(int argc, char **argv) {
     double d = 0;
     int64_t v = 0;
     int b = 0;
-    int typed = j && tld_json_parse(j, &o) == OK && tld_json_get_str(o, "title", &s) == OK &&
-                tld_json_get_num(o, "risk", &d) == OK && tld_json_get_int(o, "steps", &v) == OK &&
-                tld_json_get_bool(o, "db", &b) == OK;
+    int typed = j && tld_json_parse(j, &o) == TLD_OK && tld_json_get_str(o, "title", &s) == TLD_OK &&
+                tld_json_get_num(o, "risk", &d) == TLD_OK && tld_json_get_int(o, "steps", &v) == TLD_OK &&
+                tld_json_get_bool(o, "db", &b) == TLD_OK;
     expect("ai_fill_dyn: every member, typed", typed, j);
     expect("ai_fill_dyn: members in order, nothing else",
            j && !strcmp(j, "{\"title\":\"mock title\",\"risk\":0.5,\"steps\":1,\"db\":true}"), j);
@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
                                       "%s", TICKET);
     expect("ai_fill_dyn_with", j2 != NULL, NULL);
 
-    SECTION_MSG("ai_choose_dyn and ai_rate_dyn");
+    tld_section("ai_choose_dyn and ai_rate_dyn");
     ai_label tl[] = {{"bug", "A software defect"}, {"billing", "Payments and refunds"}};
     ai_labels tc = {.name = "team", .question = "Which team should handle this ticket?",
                     .labels = tl, .n = 2};
@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
     expect("ai_rate_dyn: a count the model rejects is AI_EHTTP",
            !r5.ok && ai_status() == AI_EHTTP && strstr(ai_error(), "exactly 6"), ai_error());
 
-    SECTION_MSG("bad descriptions fail with AI_EARG");
+    tld_section("bad descriptions fail with AI_EARG");
     ai_field dup[] = {{.name = "a", .kind = AI_T_str}, {.name = "a", .kind = AI_T_num}};
     ai_field dot[] = {{.name = "a.b", .kind = AI_T_str}};
     ai_field kind[] = {{.name = "a", .kind = (ai_kind)9}};

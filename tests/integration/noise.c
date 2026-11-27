@@ -14,19 +14,19 @@ static int run(uint64_t seed, int n, int print)
         double var = 0.0;
         double mu = 0.0;
 
-        RUN(tld_rng_alloc(&rng, seed));
+        TEST_RUN(tld_rng_alloc(&rng, seed));
 
-        galloc(&vec,n);
-        galloc(&noise,n);
+        TEST_RUN(tld_galloc(&vec,n));
+        TEST_RUN(tld_galloc(&noise,n));
 
-        SECTION_MSG("noise on %d uniform draws", n);
-        KV_MSG("seed", "%llu", (unsigned long long) seed);
+        tld_section("noise on %d uniform draws", n);
+        tld_kv("seed", "%llu", (unsigned long long) seed);
         for(int i = 0; i < n;i++){
                 vec[i] = tld_rng_double(rng)+10.0;
         }
 
-        RUN(tld_sample_variance(vec, n, &var));
-        KV_MSG("data", "variance %f", var);
+        TEST_RUN(tld_sample_variance(vec, n, &var));
+        tld_kv("data", "variance %f", var);
         if(print){
                 fprintf(stdout, "data variance:    %f\n", var);
         }
@@ -35,8 +35,8 @@ static int run(uint64_t seed, int n, int print)
         for(int i = 0; i < n;i++){
                 noise[i] = tld_rng_gaussian(rng, 0.0 , mu);
         }
-        RUN(tld_sample_variance(noise, n, &var));
-        KV_MSG("noise", "variance %f (sd %f)", var, mu);
+        TEST_RUN(tld_sample_variance(noise, n, &var));
+        tld_kv("noise", "variance %f (sd %f)", var, mu);
         if(print){
                 fprintf(stdout, "noise variance:   %f\n", var);
         }
@@ -45,27 +45,27 @@ static int run(uint64_t seed, int n, int print)
         for(int i = 0; i < n;i++){
                 noise[i] = tld_rng_gaussian(rng, 0.0 ,0.5 *  mu);
         }
-        RUN(tld_sample_variance(noise, n, &var));
-        KV_MSG("noise/2", "variance %f (sd %f)", var, 0.5 * mu);
+        TEST_RUN(tld_sample_variance(noise, n, &var));
+        tld_kv("noise/2", "variance %f (sd %f)", var, 0.5 * mu);
         if(print){
                 fprintf(stdout, "noise/2 variance: %f\n", var);
         }
-        OK_MSG("done");
+        tld_success("done");
         tld_rng_free(rng);
-        gfree(noise);
-        gfree(vec);
-        return OK;
+        tld_gfree(noise);
+        tld_gfree(vec);
+        return TLD_OK;
 ERROR:
         if(rng){
                 tld_rng_free(rng);
         }
         if(noise){
-                gfree(noise);
+                tld_gfree(noise);
         }
         if(vec){
-                gfree(vec);
+                tld_gfree(vec);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -88,10 +88,10 @@ int main(int argc, char *argv[])
         if(argc > 2){
                 n = atoi(argv[2]);
                 if(n < 2){
-                        ERROR_MSG("N must be at least 2, got %s", argv[2]);
+                        TEST_FAIL("N must be at least 2, got %s", argv[2]);
                 }
         }
-        RUN(run(seed, n, argc > 1));
+        TEST_RUN(run(seed, n, argc > 1));
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;

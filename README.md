@@ -35,10 +35,11 @@ Copy `tld.h` into your project. In exactly one `.c` file, before any other `#inc
 Every other file uses a plain `#include "tld.h"`. Build with
 `cc -std=c11 prog.c -lm -lpthread`.
 
-A function that can fail returns `OK` or `FAIL` and passes its results through pointer
-arguments. `RUN`, `ASSERT`, `ERROR_MSG` and the allocation macros print an ERROR line
-(time, message, file and line) and jump to a label named `ERROR`, where the function
-frees what it holds. Initialise every pointer to NULL; every free function accepts NULL.
+A function that can fail returns `TLD_OK` or `TLD_FAIL` and passes its results through
+pointer arguments; it prints an ERROR line (time, message, file and line) when it fails.
+Error handling is plain C: check each call and write what happens next. No macro of
+`tld.h` returns, jumps or exits. Initialise every pointer to NULL; every free function
+accepts NULL, so one cleanup path serves every failure.
 
 ```c
 #define TLD_IMPLEMENTATION
@@ -50,71 +51,70 @@ static int report(const char *path)
         tld_strbuf *text = NULL;
         tld_strbuf *out = NULL;
         tld_json_obj *j = NULL;
+        int rc = TLD_FAIL;
         int lines = 0;
 
-        ASSERT(path != NULL, "No path");
-        RUN(tld_path_read(path, &text));
+        if(tld_path_read(path, &text) != TLD_OK) goto done;
         for(int i = 0; i < TLD_STRLEN(text); i++){
                 lines += TLD_STR(text)[i] == '\n';
         }
         j = TLD_JSON_OBJECT(TLD_JSTR("file", path), TLD_JINT("lines", lines));
-        ASSERT(j != NULL, "Could not build the report");
-        RUN(tld_strbuf_alloc(&out, 64));
-        RUN(tld_json_dump(j, out, 0));
+        if(j == NULL) goto done;
+        if(tld_strbuf_alloc(&out, 64) != TLD_OK) goto done;
+        if(tld_json_dump(j, out, 0) != TLD_OK) goto done;
         printf("%s\n", TLD_STR(out));
+        rc = TLD_OK;
+done:
         tld_json_obj_free(j);
         tld_strbuf_free(out);
         tld_strbuf_free(text);
-        return OK;
-ERROR:
-        tld_json_obj_free(j);
-        tld_strbuf_free(out);
-        tld_strbuf_free(text);
-        return FAIL;
+        return rc;
 }
 
 int main(int argc, char *argv[])
 {
-        RUN(report(argc > 1 ? argv[1] : NULL));
-        return EXIT_SUCCESS;
-ERROR:
-        return EXIT_FAILURE;
+        if(argc != 2){
+                tld_error("usage: %s FILE", argv[0]);
+                return EXIT_FAILURE;
+        }
+        return report(argv[1]) == TLD_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 ```
 
-`galloc` allocates a zeroed array or matrix of any arithmetic type, and `gfree` frees
-it:
+`tld_galloc` allocates a zeroed array or matrix of any element type, and `tld_gfree`
+frees it:
 
 ```c
 double *v = NULL;
 uint32_t **m = NULL;
-galloc(&v, 100);        /* 100 doubles */
-galloc(&m, 10, 20);     /* a 10 x 20 matrix: m[i][j] */
+if(tld_galloc(&v, 100) != TLD_OK) goto done;        /* 100 doubles */
+if(tld_galloc(&m, 10, 20) != TLD_OK) goto done;     /* a 10 x 20 matrix: m[i][j] */
 ...
-gfree(v);
-gfree(m);
+tld_gfree(v);
+tld_gfree(m);
 ```
 
-Like the other allocation macros, `galloc` jumps to `ERROR` on failure. It is meant
-for a pointer that is still NULL.
+`tld_galloc` returns `TLD_OK` or `TLD_FAIL` like a function, and the compiler warns
+when the result is not checked. It is meant for a pointer that is still NULL. For any
+other memory use `malloc`, `calloc`, `realloc` and `free`.
 
 ### Terminal output
 
 Messages go to stderr, so stdout holds only a program's results. Colour and symbols
 appear only when stderr is a terminal and `NO_COLOR` is unset. `TLD_VERBOSE` sets how
-much is shown: `0` errors only, `1` normal (the default), `2` also `DEBUG_MSG`.
+much is shown: `0` errors only, `1` normal (the default), `2` also `tld_debug`.
 
 ```c
-SECTION_MSG("Aligning %d sequences", n);   /* ── Aligning 40 sequences ────── */
-KV_MSG("model", "%s", name);               /*    model     inkling-2-mini     */
-OK_MSG("done in %.1f s", t);               /*  ✓ done in 1.9 s                */
-DEBUG_MSG("seed %u", seed);                /*  · seed 42   (TLD_VERBOSE=2)    */
+tld_section("Aligning %d sequences", n);   /* ── Aligning 40 sequences ────── */
+tld_kv("model", "%s", name);               /*    model     inkling-2-mini     */
+tld_success("done in %.1f s", t);          /*  ✓ done in 1.9 s                */
+tld_debug("seed %u", seed);                /*  · seed 42   (TLD_VERBOSE=2)    */
 for (long i = 0; i < n; i++) { work(i); tld_progress(i + 1, n, "aligning"); }
-LOG_MSG(...); WARNING_MSG(...); ERROR_MSG(...);   /* timestamped lines         */
+tld_log(...); tld_warn(...); tld_error(...);   /* timestamped lines            */
 ```
 
-The formats are printf formats checked by the compiler; print text from users or files
-with `"%s"`: `LOG_MSG("%s", line)`, not `LOG_MSG(line)`.
+All of them only print. The formats are printf formats checked by the compiler; print
+text from users or files with `"%s"`: `tld_log("%s", line)`, not `tld_log(line)`.
 
 ## Using tld_ai.h
 

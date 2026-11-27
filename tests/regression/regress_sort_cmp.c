@@ -3,7 +3,7 @@
  * cmp(a, b) == -cmp(b, a)); qsort's behaviour is then undefined.
  *
  * The comparators are static, so this test compiles tld-sort.c into itself.
- * It uses nothing else from tld (no RUN/ASSERT, no message functions), so the
+ * It uses nothing else from tld (none of the checks of test.h, no message functions), so the
  * tld-dev archive member is never pulled in and no symbol is defined twice. */
 #include "test.h"
 #include <stdio.h>
@@ -14,10 +14,10 @@
 static int failures = 0;
 
 /* tld's message functions sit in the same tld-dev object as the sort code, so -v
- * output is printed here, in the plain format of SECTION_MSG, OK_MSG and DEBUG_MSG. */
-#undef SECTION_MSG
-#undef OK_MSG
-#undef DEBUG_MSG
+ * output is printed here, in the plain format of tld_section, tld_success and tld_debug. */
+#undef tld_section
+#undef tld_success
+#undef tld_debug
 static int level(void)
 {
         const char *v = getenv("TLD_VERBOSE");
@@ -30,9 +30,9 @@ static int level(void)
                         fprintf(stderr, POST);                          \
                 }                                                       \
         } while (0)
-#define SECTION_MSG(...) SAY_(1, "== ", " ==\n", __VA_ARGS__)
-#define OK_MSG(...) SAY_(1, " OK ", "\n", __VA_ARGS__)
-#define DEBUG_MSG(...) SAY_(2, " . ", "\n", __VA_ARGS__)
+#define tld_section(...) SAY_(1, "== ", " ==\n", __VA_ARGS__)
+#define tld_success(...) SAY_(1, " OK ", "\n", __VA_ARGS__)
+#define tld_debug(...) SAY_(2, " . ", "\n", __VA_ARGS__)
 
 #define CHECK(cond)                                                     \
         do {                                                            \
@@ -69,7 +69,7 @@ static int test_cmp(void)
         CHECK_CMP(uint64_t, 0, UINT64_MAX);
         CHECK_CMP(float, -1.5f, 2.5f);
         CHECK_CMP(double, -1e300, 1e300);
-        DEBUG_MSG("11 types, 6 comparisons each");
+        tld_debug("11 types, 6 comparisons each");
         return failures == before ? 0 : 1;
 }
 
@@ -133,11 +133,11 @@ int main(int argc, char *argv[])
                 if(!want){
                         continue;
                 }
-                SECTION_MSG("%s: %s", checks[k].name, checks[k].about);
+                tld_section("%s: %s", checks[k].name, checks[k].about);
                 if(checks[k].fn() != 0){
                         goto ERROR;
                 }
-                OK_MSG("%s passed", checks[k].name);
+                tld_success("%s passed", checks[k].name);
         }
         return EXIT_SUCCESS;
 ERROR:

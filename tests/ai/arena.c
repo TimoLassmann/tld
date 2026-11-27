@@ -40,10 +40,10 @@ int main(int argc, char *argv[])
                        "Checks the MEMORY warning of tld_ai.h: one warning when 100000\n"
                        "results are kept, none before, and a fresh count after ai_reset().");
         int w = warnings_during(99999);
-        KV_MSG("warnings for 99999 kept", "%d", w);
+        tld_kv("warnings for 99999 kept", "%d", w);
         if (w != 0) { fprintf(stderr, "ai-arena: %d warnings before the limit\n", w); return 1; }
         w = warnings_during(2);
-        KV_MSG("warnings at 100000", "%d", w);
+        tld_kv("warnings at 100000", "%d", w);
         if (w != 1) { fprintf(stderr, "ai-arena: %d warnings at the limit, want 1\n", w); return 1; }
         w = warnings_during(50000);
         if (w != 0) { fprintf(stderr, "ai-arena: warned again without a reset\n"); return 1; }
@@ -51,6 +51,6 @@ int main(int argc, char *argv[])
         w = warnings_during(100000);
         if (w != 1) { fprintf(stderr, "ai-arena: %d warnings after ai_reset, want 1\n", w); return 1; }
         ai_reset();
-        OK_MSG("one warning per 100000 results kept without ai_reset()");
+        tld_success("one warning per 100000 results kept without ai_reset()");
         return 0;
 }

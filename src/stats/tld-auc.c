@@ -44,18 +44,18 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         int total_positive = 0;
         int total_negative = 0;
 
-        ASSERT(n > 0, "TLD auc needs more than 0 datapoints");
-        ASSERT(Y != NULL, "No labels");
-        ASSERT(Y_hat != NULL, "No predictions");
+        TLD__ASSERT(n > 0, "TLD auc needs more than 0 datapoints");
+        TLD__ASSERT(Y != NULL, "No labels");
+        TLD__ASSERT(Y_hat != NULL, "No predictions");
 
-        MMALLOC(l, sizeof(struct tld__auc_pt) * (size_t) n);
+        TLD__MMALLOC(l, sizeof(struct tld__auc_pt) * (size_t) n);
 
         for(int i = 0; i < n; i++) {
                 if(!(Y[i] >= 0.0 && Y[i] <= 1.0)) {
-                        ERROR_MSG("label %d out of range: %f", i, Y[i]);
+                        TLD__ERROR_MSG("label %d out of range: %f", i, Y[i]);
                 }
                 if(isnan(Y_hat[i])) {
-                        ERROR_MSG("prediction %d is NaN", i);
+                        TLD__ERROR_MSG("prediction %d is NaN", i);
                 }
                 l[i].Y = Y[i];
                 l[i].Y_hat = Y_hat[i];
@@ -67,7 +67,7 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         }
 
         if(total_positive == 0 || total_negative == 0) {
-                ERROR_MSG("AUC needs both classes (%d positive, %d negative)", total_positive, total_negative);
+                TLD__ERROR_MSG("AUC needs both classes (%d positive, %d negative)", total_positive, total_negative);
         }
 
         qsort(l, (size_t) n, sizeof(struct tld__auc_pt), tld__auc_pt_sort);
@@ -99,13 +99,13 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         *auc_out = auc;
         *thres_out = thres;
 
-        MFREE(l);
-        return OK;
+        TLD__MFREE(l);
+        return TLD_OK;
 ERROR:
         if(l){
-                MFREE(l);
+                TLD__MFREE(l);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The best threshold is the score closest to the (0,1) corner of the ROC curve;
@@ -114,14 +114,14 @@ int tld_auc(double *Y, double *Y_hat, int n, double *t, double *auc)
 {
         double thres = 0.0;
         double area = 0.0;
-        RUN(tld__auc_sweep(Y, Y_hat, n, &area, &thres));
+        TLD__RUN(tld__auc_sweep(Y, Y_hat, n, &area, &thres));
         if(t){
                 *t = thres;
         }
         if(auc){
                 *auc = area;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }

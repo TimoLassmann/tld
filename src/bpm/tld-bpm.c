@@ -98,11 +98,11 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
         tld_bpm *b = NULL;
         const uint8_t *p = (const uint8_t *)pattern;
         size_t words = 0;
-        ASSERT(bpm != NULL, "No output pointer");
-        ASSERT(pattern != NULL, "No pattern");
-        ASSERT(len > 0, "Pattern length must be positive (got %d)", len);
-        ASSERT((flags & ~(TLD_BPM_NOCASE | TLD_BPM_PLAIN)) == 0, "Unknown flags 0x%x", (unsigned)flags);
-        MMALLOC(b, sizeof(tld_bpm));
+        TLD__ASSERT(bpm != NULL, "No output pointer");
+        TLD__ASSERT(pattern != NULL, "No pattern");
+        TLD__ASSERT(len > 0, "Pattern length must be positive (got %d)", len);
+        TLD__ASSERT((flags & ~(TLD_BPM_NOCASE | TLD_BPM_PLAIN)) == 0, "Unknown flags 0x%x", (unsigned)flags);
+        TLD__MMALLOC(b, sizeof(tld_bpm));
         b->m = len;
         b->nw = (int)(((int64_t)len + 63) / 64);
         b->nwp = (b->nw + 3) & ~3;
@@ -123,8 +123,8 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
                 b->n_class++;
         }
         words = (size_t)b->n_class * (size_t)b->nwp;
-        MMALLOC(b->peq, words * sizeof(uint64_t));
-        MMALLOC(b->rpeq, words * sizeof(uint64_t));
+        TLD__MMALLOC(b->peq, words * sizeof(uint64_t));
+        TLD__MMALLOC(b->rpeq, words * sizeof(uint64_t));
         for(int i = 0; i < len; i++){
                 const size_t row = (size_t)b->map[p[i]] * (size_t)b->nwp;
                 const int ri = len - 1 - i;
@@ -144,24 +144,24 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
 #endif
         }
         *bpm = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_bpm_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_bpm_free(tld_bpm *b)
 {
         if(b){
-                MFREE(b->peq);
-                MFREE(b->rpeq);
-                MFREE(b);
+                TLD__MFREE(b->peq);
+                TLD__MFREE(b->rpeq);
+                TLD__MFREE(b);
         }
 }
 
 const char *tld_bpm_kernel(const tld_bpm *b)
 {
-        ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(b != NULL, "No pattern");
         switch(b->kernel){
         case TLD__BPM_WORD: return "word";
         case TLD__BPM_BLOCK: return "block";
@@ -647,19 +647,19 @@ static int tld__bpm_work_alloc(const tld_bpm *b, struct tld__bpm_work *w)
         w->ws_fwd = NULL;
         w->ws_rev = NULL;
         w->rbuf = NULL;
-        MMALLOC(w->ws_fwd, 2 * words * sizeof(uint64_t));
+        TLD__MMALLOC(w->ws_fwd, 2 * words * sizeof(uint64_t));
         w->ws_rev = w->ws_fwd + words;
-        MMALLOC(w->rbuf, 2 * (size_t)b->m);
-        return OK;
+        TLD__MMALLOC(w->rbuf, 2 * (size_t)b->m);
+        return TLD_OK;
 ERROR:
-        MFREE(w->ws_fwd);
-        return FAIL;
+        TLD__MFREE(w->ws_fwd);
+        return TLD_FAIL;
 }
 
 static void tld__bpm_work_free(struct tld__bpm_work *w)
 {
-        MFREE(w->ws_fwd);
-        MFREE(w->rbuf);
+        TLD__MFREE(w->ws_fwd);
+        TLD__MFREE(w->rbuf);
 }
 
 struct tld__bpm_start_ctx {
@@ -696,13 +696,13 @@ static int tld__bpm_start(const tld_bpm *b, const uint8_t *t, int64_t e, int32_t
         }
         c.d = d;
         c.j = d == b->m ? 0 : -1;       /* j = 0, the empty stretch, has distance m */
-        RUN(tld__bpm_scan(b, 1, w->rbuf, len, 1, 0, w->ws_rev, tld__bpm_start_sink, &c) == 0 ? OK : FAIL);
-        ASSERT(c.j >= 0, "Internal error: no start for the match ending at %lld (distance %d)",
+        TLD__RUN(tld__bpm_scan(b, 1, w->rbuf, len, 1, 0, w->ws_rev, tld__bpm_start_sink, &c) == 0 ? TLD_OK : TLD_FAIL);
+        TLD__ASSERT(c.j >= 0, "Internal error: no start for the match ending at %lld (distance %d)",
                (long long)e, (int)d);
         *start = e - c.j;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The candidate test for the end positions of one stretch of text: an end in [lo, hi)
@@ -760,25 +760,25 @@ static int tld__bpm_candidate(struct tld__bpm_find_ctx *c, int64_t e, int32_t d)
         int64_t j;
         h.end = e;
         h.dist = (int)d;
-        RUN(tld__bpm_start(c->b, c->t, e, d, c->w, &h.start));
+        TLD__RUN(tld__bpm_start(c->b, c->t, e, d, c->w, &h.start));
         /* kept matches end in order, so the ones overlapping h are the last few */
         j = c->n_hits;
         while(j > 0 && c->hits[j - 1].end > h.start){
                 if(!tld__bpm_better(&h, &c->hits[j - 1])){
-                        return OK;
+                        return TLD_OK;
                 }
                 j--;
         }
         c->n_hits = j;
         if(c->n_hits == c->n_alloc){
                 int64_t na = c->n_alloc ? c->n_alloc * 2 : 16;
-                MREALLOC(c->hits, (size_t)na * sizeof(tld_bpm_hit));
+                TLD__MREALLOC(c->hits, (size_t)na * sizeof(tld_bpm_hit));
                 c->n_alloc = na;
         }
         c->hits[c->n_hits++] = h;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static void tld__bpm_det_init(struct tld__bpm_det *s, int64_t lo, int64_t hi, int32_t m)
@@ -800,23 +800,23 @@ static int tld__bpm_det_step(struct tld__bpm_det *s, int64_t e, int32_t d, struc
                         if(out){
                                 if(out->n == out->n_alloc){
                                         int64_t na = out->n_alloc ? out->n_alloc * 2 : 64;
-                                        MREALLOC(out->x, (size_t)na * sizeof(struct tld__bpm_cand));
+                                        TLD__MREALLOC(out->x, (size_t)na * sizeof(struct tld__bpm_cand));
                                         out->n_alloc = na;
                                 }
                                 out->x[out->n].e = s->ep;
                                 out->x[out->n].d = s->dp;
                                 out->n++;
                         }else{
-                                RUN(tld__bpm_candidate(c, s->ep, s->dp));
+                                TLD__RUN(tld__bpm_candidate(c, s->ep, s->dp));
                         }
                 }
                 s->dl = s->dp;
         }
         s->ep = e;
         s->dp = d;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Feed a chunk. When every distance in it is above k no position in it is a candidate:
@@ -827,20 +827,20 @@ static int tld__bpm_det_chunk(struct tld__bpm_det *s, const int32_t *d, int64_t 
                               struct tld__bpm_find_ctx *c, struct tld__bpm_cands *out)
 {
         if(dmin > c->k){
-                RUN(tld__bpm_det_step(s, e0, d[0], c, out));
+                TLD__RUN(tld__bpm_det_step(s, e0, d[0], c, out));
                 if(cnt > 1){
                         s->dl = d[cnt - 2];
                         s->ep = e0 + cnt - 1;
                         s->dp = d[cnt - 1];
                 }
-                return OK;
+                return TLD_OK;
         }
         for(int i = 0; i < cnt; i++){
-                RUN(tld__bpm_det_step(s, e0 + i, d[i], c, out));
+                TLD__RUN(tld__bpm_det_step(s, e0 + i, d[i], c, out));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* every later match starts at or after e - (m + k), so the first kept match is final */
@@ -853,13 +853,13 @@ static int tld__bpm_find_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, 
 {
         struct tld__bpm_find_ctx *c = ctx;
         if(!c->first_only || dmin > c->k){
-                if(tld__bpm_det_chunk(&c->det, d, e0, cnt, dmin, c, NULL) != OK){
+                if(tld__bpm_det_chunk(&c->det, d, e0, cnt, dmin, c, NULL) != TLD_OK){
                         return -1;
                 }
                 return c->first_only && tld__bpm_settled(c, e0 + cnt - 1) ? 1 : 0;
         }
         for(int i = 0; i < cnt; i++){
-                if(tld__bpm_det_step(&c->det, e0 + i, d[i], c, NULL) != OK){
+                if(tld__bpm_det_step(&c->det, e0 + i, d[i], c, NULL) != TLD_OK){
                         return -1;
                 }
                 if(tld__bpm_settled(c, e0 + i)){
@@ -888,9 +888,9 @@ static int tld__bpm_find_seg(struct tld__bpm_find_ctx *c, int64_t lo, int64_t hi
         }else{
                 st = tld__bpm_scan(b, 0, c->t + a, end - a, 0, a, c->w->ws_fwd, tld__bpm_find_sink, c);
         }
-        ASSERT(st >= 0, "Search failed");
+        TLD__ASSERT(st >= 0, "Search failed");
         if(st == 0 && hi > c->n && c->det.ep >= 0){     /* the last position has no right neighbour */
-                RUN(tld__bpm_det_step(&c->det, c->det.ep + 1, INT32_MAX, c, NULL));
+                TLD__RUN(tld__bpm_det_step(&c->det, c->det.ep + 1, INT32_MAX, c, NULL));
         }
         return st;
 ERROR:
@@ -906,7 +906,7 @@ struct tld__bpm_seg_ctx {
 static int tld__bpm_seg_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, int32_t dmin)
 {
         struct tld__bpm_seg_ctx *g = ctx;
-        return tld__bpm_det_chunk(&g->det, d, e0, cnt, dmin, g->c, g->out) == OK ? 0 : -1;
+        return tld__bpm_det_chunk(&g->det, d, e0, cnt, dmin, g->c, g->out) == TLD_OK ? 0 : -1;
 }
 
 /* m <= 64: candidates ending in [R, R + 4Q), four stretches of Q ends at once; each also
@@ -929,15 +929,15 @@ static int tld__bpm_find_word4(struct tld__bpm_find_ctx *c, int64_t R, int64_t Q
                 sinks[j] = tld__bpm_seg_sink;
                 ctxs[j] = &g[j];
         }
-        ASSERT(tld__bpm_scan_word4(c->b, c->t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_scan_word4(c->b, c->t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
         for(int j = 0; j < 4; j++){
                 for(int64_t i = 0; i < out[j].n; i++){
-                        RUN(tld__bpm_candidate(c, out[j].x[i].e, out[j].x[i].d));
+                        TLD__RUN(tld__bpm_candidate(c, out[j].x[i].e, out[j].x[i].d));
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static void tld__bpm_find_init(struct tld__bpm_find_ctx *c, const tld_bpm *b, const uint8_t *t, int64_t n,
@@ -964,28 +964,28 @@ static int tld__bpm_find_all(struct tld__bpm_find_ctx *c)
         const int64_t n = c->n;
         int64_t R = 2 * (int64_t)c->b->m + 1;
         if(c->b->kernel != TLD__BPM_WORD || n - R < 4 * (int64_t)TLD__BPM_IL_QMIN){
-                ASSERT(tld__bpm_find_seg(c, 1, n + 1) == 0, "Search failed");
-                return OK;
+                TLD__ASSERT(tld__bpm_find_seg(c, 1, n + 1) == 0, "Search failed");
+                return TLD_OK;
         }
-        ASSERT(tld__bpm_find_seg(c, 1, R) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_find_seg(c, 1, R) == 0, "Search failed");
         while(n - R >= 4 * (int64_t)TLD__BPM_IL_QMIN){
                 int64_t Q = (n - R) / 4;
                 if(Q > TLD__BPM_IL_QMAX){
                         Q = TLD__BPM_IL_QMAX;
                 }
-                RUN(tld__bpm_find_word4(c, R, Q, out));
+                TLD__RUN(tld__bpm_find_word4(c, R, Q, out));
                 R += 4 * Q;
         }
-        ASSERT(tld__bpm_find_seg(c, R, n + 1) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_find_seg(c, R, n + 1) == 0, "Search failed");
         for(int j = 0; j < 4; j++){
-                MFREE(out[j].x);
+                TLD__MFREE(out[j].x);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         for(int j = 0; j < 4; j++){
-                MFREE(out[j].x);
+                TLD__MFREE(out[j].x);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits)
@@ -993,31 +993,31 @@ int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm
         struct tld__bpm_work w = { NULL, NULL, NULL };
         struct tld__bpm_find_ctx c;
         c.hits = NULL;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(hits != NULL, "No output pointer for the matches");
-        ASSERT(n_hits != NULL, "No output pointer for the number of matches");
-        ASSERT(*hits == NULL, "*hits must be NULL");
-        ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
-        ASSERT(k >= 0, "k must not be negative (got %d)", k);
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(hits != NULL, "No output pointer for the matches");
+        TLD__ASSERT(n_hits != NULL, "No output pointer for the number of matches");
+        TLD__ASSERT(*hits == NULL, "*hits must be NULL");
+        TLD__ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
+        TLD__ASSERT(k >= 0, "k must not be negative (got %d)", k);
         *n_hits = 0;
         if(k > b->m){
                 k = b->m;
         }
         if(len == 0){
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld__bpm_work_alloc(b, &w));
+        TLD__RUN(tld__bpm_work_alloc(b, &w));
         tld__bpm_find_init(&c, b, (const uint8_t *)text, len, k, 0, &w);
-        RUN(tld__bpm_find_all(&c));
+        TLD__RUN(tld__bpm_find_all(&c));
         tld__bpm_work_free(&w);
         *hits = c.hits;
         *n_hits = c.n_hits;
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 struct tld__bpm_min_ctx {
@@ -1058,11 +1058,11 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
         mc->lo = 1;
         mc->hi = n + 1;
         if(b->kernel != TLD__BPM_WORD || n - R < 4 * (int64_t)TLD__BPM_IL_QMIN){
-                ASSERT(tld__bpm_scan(b, 0, t, n, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
-                return OK;
+                TLD__ASSERT(tld__bpm_scan(b, 0, t, n, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
+                return TLD_OK;
         }
         mc->hi = R;
-        ASSERT(tld__bpm_scan(b, 0, t, R - 1, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
+        TLD__ASSERT(tld__bpm_scan(b, 0, t, R - 1, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
         while(mc->d > 0 && n - R >= 4 * (int64_t)TLD__BPM_IL_QMIN){
                 struct tld__bpm_min_ctx g[4];
                 tld__bpm_sink sinks[4];
@@ -1081,7 +1081,7 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
                         sinks[j] = tld__bpm_min_sink;
                         ctxs[j] = &g[j];
                 }
-                ASSERT(tld__bpm_scan_word4(b, t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
+                TLD__ASSERT(tld__bpm_scan_word4(b, t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
                 for(int j = 0; j < 4; j++){
                         if(g[j].e >= 0 && g[j].d < mc->d){
                                 mc->d = g[j].d;
@@ -1097,15 +1097,15 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
                 g.e = -1;
                 g.lo = R;
                 g.hi = n + 1;
-                ASSERT(tld__bpm_scan(b, 0, t + a, n - a, 0, a, ws, tld__bpm_min_sink, &g) >= 0, "Search failed");
+                TLD__ASSERT(tld__bpm_scan(b, 0, t + a, n - a, 0, a, ws, tld__bpm_min_sink, &g) >= 0, "Search failed");
                 if(g.e >= 0 && g.d < mc->d){
                         mc->d = g.d;
                         mc->e = g.e;
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *hit)
@@ -1115,32 +1115,32 @@ int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *h
         struct tld__bpm_min_ctx mc;
         const uint8_t *t = (const uint8_t *)text;
         c.hits = NULL;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(hit != NULL, "No output pointer");
-        ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(hit != NULL, "No output pointer");
+        TLD__ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
         if(len == 0){
                 hit->start = 0;
                 hit->end = 0;
                 hit->dist = b->m;
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld__bpm_work_alloc(b, &w));
+        TLD__RUN(tld__bpm_work_alloc(b, &w));
         /* pass 1: the smallest distance and where it first occurs */
-        RUN(tld__bpm_min_all(b, t, len, w.ws_fwd, &mc));
+        TLD__RUN(tld__bpm_min_all(b, t, len, w.ws_fwd, &mc));
         /* pass 2: the first match with that distance, which ends at mc.e or later (none
          * before mc.e is that small) */
         tld__bpm_find_init(&c, b, t, len, mc.d, 1, &w);
-        ASSERT(tld__bpm_find_seg(&c, mc.e, len + 1) >= 0, "Search failed");
-        ASSERT(c.n_hits > 0, "Internal error: no match with distance %d", (int)mc.d);
+        TLD__ASSERT(tld__bpm_find_seg(&c, mc.e, len + 1) >= 0, "Search failed");
+        TLD__ASSERT(c.n_hits > 0, "Internal error: no match with distance %d", (int)mc.d);
         *hit = c.hits[0];
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int tld__bpm_last_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, int32_t dmin)
@@ -1157,25 +1157,25 @@ int tld_bpm_distance(const tld_bpm *b, const char *text, int64_t len, int *dist)
 {
         uint64_t *ws = NULL;
         int32_t d;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(dist != NULL, "No output pointer");
-        ASSERT(len >= 0 && len <= (int64_t)INT32_MAX - b->m,
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(dist != NULL, "No output pointer");
+        TLD__ASSERT(len >= 0 && len <= (int64_t)INT32_MAX - b->m,
                "Text length must be 0 to %lld (got %lld)", (long long)INT32_MAX - b->m, (long long)len);
         d = b->m;
         if(len > 0){
                 if(b->kernel != TLD__BPM_WORD){         /* the word kernel needs no working memory */
-                        MMALLOC(ws, 4 * (size_t)b->nwp * sizeof(uint64_t));
+                        TLD__MMALLOC(ws, 4 * (size_t)b->nwp * sizeof(uint64_t));
                 }
-                ASSERT(tld__bpm_scan(b, 0, (const uint8_t *)text, len, 1, 0, ws, tld__bpm_last_sink, &d) == 0,
+                TLD__ASSERT(tld__bpm_scan(b, 0, (const uint8_t *)text, len, 1, 0, ws, tld__bpm_last_sink, &d) == 0,
                        "Distance failed");
-                MFREE(ws);
+                TLD__MFREE(ws);
         }
         *dist = (int)d;
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(ws);
-        return FAIL;
+        TLD__MFREE(ws);
+        return TLD_FAIL;
 }
 
 #undef TLD__BPM_HAVE_AVX2

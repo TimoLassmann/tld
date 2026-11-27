@@ -12,30 +12,30 @@ static int demo(int n, char **args)
         double auc = 0.0;
         double thres = 0.0;
         int n_pos = 0;
-        galloc(&labels, n);
-        galloc(&pred, n);
-        SECTION_MSG("AUC of %d predictions", n);
+        TEST_RUN(tld_galloc(&labels, n));
+        TEST_RUN(tld_galloc(&pred, n));
+        tld_section("AUC of %d predictions", n);
         for(int i = 0; i < n; i++){
                 if(sscanf(args[i], "%lf:%lf", &labels[i], &pred[i]) != 2){
-                        ERROR_MSG("expected LABEL:SCORE, got %s", args[i]);
+                        TEST_FAIL("expected LABEL:SCORE, got %s", args[i]);
                 }
                 n_pos += labels[i] > 0.0;
-                DEBUG_MSG("label %g score %g", labels[i], pred[i]);
+                tld_debug("label %g score %g", labels[i], pred[i]);
         }
-        KV_MSG("positives", "%d", n_pos);
-        KV_MSG("negatives", "%d", n - n_pos);
-        RUN(tld_auc(labels, pred, n, NULL, &auc));
-        RUN(tld_auc(labels, pred, n, &thres, NULL));
+        tld_kv("positives", "%d", n_pos);
+        tld_kv("negatives", "%d", n - n_pos);
+        TEST_RUN(tld_auc(labels, pred, n, NULL, &auc));
+        TEST_RUN(tld_auc(labels, pred, n, &thres, NULL));
         fprintf(stdout, "AUC:       %f\n", auc);
         fprintf(stdout, "threshold: %f\n", thres);
-        OK_MSG("done");
-        gfree(labels);
-        gfree(pred);
-        return OK;
+        tld_success("done");
+        tld_gfree(labels);
+        tld_gfree(pred);
+        return TLD_OK;
 ERROR:
-        gfree(labels);
-        gfree(pred);
-        return FAIL;
+        tld_gfree(labels);
+        tld_gfree(pred);
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -48,7 +48,7 @@ int main(int argc, char *argv[])
                   "prints the AUC and the best threshold.\n"
                   "Example: unit-auc 1:0.9 1:0.4 0:0.5 0:0.1");
         if(argc > 1){
-                RUN(demo(argc - 1, argv + 1));
+                TEST_RUN(demo(argc - 1, argv + 1));
                 return EXIT_SUCCESS;
         }
 
@@ -57,18 +57,18 @@ int main(int argc, char *argv[])
 
         double auc = 0.0;
         double thres = 0.0;
-        SECTION_MSG("five predictions");
+        tld_section("five predictions");
         tld_auc(labels, pred, 5,&thres, &auc);
-        KV_MSG("AUC", "%f", auc);
+        tld_kv("AUC", "%f", auc);
 
         labels[3] = -0.000001;
-        KV_MSG("label", "-0.000001: tld_auc must reject it");
+        tld_kv("label", "-0.000001: tld_auc must reject it");
         test_expect_errors();
         tld_auc(labels, pred, 5,&thres, &auc);
         test_expect_errors_end();
 
-        RUN(auc_test());
-        OK_MSG("done");
+        TEST_RUN(auc_test());
+        tld_success("done");
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;
@@ -122,16 +122,16 @@ int auc_test(void)
 
         int n = sizeof(labels) / sizeof(double);
         int m = sizeof(pred) / sizeof(double);
-        SECTION_MSG("%d predictions", n);
-        DEBUG_MSG("%d labels, %d predictions", n, m);
+        tld_section("%d predictions", n);
+        tld_debug("%d labels, %d predictions", n, m);
         double auc = 0.0;
         double thres = 0.0;
-        KV_MSG("scores", "%d distinct values", n);
+        tld_kv("scores", "%d distinct values", n);
         tld_auc(labels, pred, n,&thres, &auc);
-        KV_MSG("one call", "AUC %f threshold %f", auc, thres);
+        tld_kv("one call", "AUC %f threshold %f", auc, thres);
         tld_auc(labels, pred, n, NULL, &auc);
         tld_auc(labels, pred, n, &thres, NULL);
-        KV_MSG("two calls", "AUC %f threshold %f (each asked for on its own)", auc, thres);
+        tld_kv("two calls", "AUC %f threshold %f (each asked for on its own)", auc, thres);
         for(int i = 0; i  < n; i++){
                 int c=  i%3;
                 switch (c) {
@@ -145,18 +145,18 @@ int auc_test(void)
                         pred[i] = 0.9;
                 }
         }
-        KV_MSG("scores", "three tied values: 0.5, 0.730001, 0.9");
+        tld_kv("scores", "three tied values: 0.5, 0.730001, 0.9");
         tld_auc(labels, pred, n,&thres, &auc);
-        KV_MSG("one call", "AUC %f threshold %f", auc, thres);
+        tld_kv("one call", "AUC %f threshold %f", auc, thres);
         tld_auc(labels, pred, n, NULL, &auc);
         tld_auc(labels, pred, n, &thres, NULL);
-        KV_MSG("two calls", "AUC %f threshold %f (each asked for on its own)", auc, thres);
+        tld_kv("two calls", "AUC %f threshold %f (each asked for on its own)", auc, thres);
 
         int n_error = 0;
         int n_error_test  = 0;
         struct tld_rng* rng = NULL;
 
-        RUN(tld_rng_alloc(&rng, 0));
+        TEST_RUN(tld_rng_alloc(&rng, 0));
         for(int i = 0; i < n;i++){
                 int p = (pred[i] > thres) ? 1 : 0;
                 if( p != labels[i]){
@@ -164,7 +164,7 @@ int auc_test(void)
                 }
         }
 
-        SECTION_MSG("scanning 1000000 thresholds");
+        tld_section("scanning 1000000 thresholds");
         for(int c = 0; c < 1000000;c++){
                 tld_progress(c + 1, 1000000, "thresholds");
                 double t = (double)  c / (double) 1000000.0;
@@ -180,10 +180,10 @@ int auc_test(void)
         }
         tld_rng_free(rng);
 
-        return OK;
+        return TLD_OK;
 ERROR:
         if(rng){
                 tld_rng_free(rng);
         }
-        return FAIL;
+        return TLD_FAIL;
 }

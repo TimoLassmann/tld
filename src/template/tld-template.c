@@ -55,16 +55,16 @@ static int tld__template_parse_strbuf(tld_strbuf *txt, tld__template_node **root
 {
         tld__template_node* r = NULL;
         tld__template_parser parser = {TLD_STR(txt), 0, ""};
-        if(tld__template_parse(&parser, &r) != OK){
+        if(tld__template_parse(&parser, &r) != TLD_OK){
                 if(parser.error[0] != '\0'){
-                        ERROR_MSG("Error parsing template: %s", parser.error);
+                        TLD__ERROR_MSG("Error parsing template: %s", parser.error);
                 }
-                ERROR_MSG("Could not parse the template");
+                TLD__ERROR_MSG("Could not parse the template");
         }
         *root = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* out)
@@ -72,20 +72,20 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
         switch(node->type){
         case TLD__NODE_ROOT:
                 for(int i = 0; i < node->n; i++){
-                        RUN(tld__template_process(node->children[i], hash, out));
+                        TLD__RUN(tld__template_process(node->children[i], hash, out));
                 }
                 break;
 
         case TLD__NODE_TEXT:
-                RUN(tld_strbuf_append(out, TLD_STR(node->content)));
+                TLD__RUN(tld_strbuf_append(out, TLD_STR(node->content)));
                 break;
 
         case TLD__NODE_VARIABLE:
         {
                 const char* replacement = NULL;
                 /* an absent name gives no output */
-                if(tld_hash_get(hash, TLD_STR(node->content), &replacement) == OK){
-                        RUN(tld_strbuf_append(out, replacement));
+                if(tld_hash_get(hash, TLD_STR(node->content), &replacement) == TLD_OK){
+                        TLD__RUN(tld_strbuf_append(out, replacement));
                 }
         }
         break;
@@ -99,7 +99,7 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
 
                 if(condition_met){
                         for(int i = 0; i < node->n; i++){
-                                RUN(tld__template_process(node->children[i], hash, out));
+                                TLD__RUN(tld__template_process(node->children[i], hash, out));
                         }
                 }else if(node->parent != NULL){
                         /* The parser places an IF's own ELSE directly after
@@ -112,7 +112,7 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
                                         if(i + 1 < parent->n && parent->children[i + 1]->type == TLD__NODE_ELSE){
                                                 tld__template_node* else_node = parent->children[i + 1];
                                                 for(int j = 0; j < else_node->n; j++){
-                                                        RUN(tld__template_process(else_node->children[j], hash, out));
+                                                        TLD__RUN(tld__template_process(else_node->children[j], hash, out));
                                                 }
                                         }
                                         break;
@@ -127,9 +127,9 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
                 /* handled by the IF they belong to */
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__template_node_free(tld__template_node *node)
@@ -139,13 +139,13 @@ void tld__template_node_free(tld__template_node *node)
                 for(int i = 0; i < node->n; i++){
                         tld__template_node_free(node->children[i]);
                 }
-                MFREE(node->children);
-                MFREE(node);
+                TLD__MFREE(node->children);
+                TLD__MFREE(node);
         }
 }
 
 /* Build the tree: text and variables are children of the innermost open IF (or
-   ELSE, or the root). A syntax error sets parser->error and returns FAIL, as does
+   ELSE, or the root). A syntax error sets parser->error and returns TLD_FAIL, as does
    running out of memory (error left empty). */
 int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
 {
@@ -155,20 +155,20 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
         tld__template_node** stack = NULL;
         int stack_top = 0;
         int stack_size = 10;
-        MMALLOC(stack, sizeof(tld__template_node*) * stack_size);
+        TLD__MMALLOC(stack, sizeof(tld__template_node*) * stack_size);
 
-        RUN(tld__template_node_create(&root, TLD__NODE_ROOT, NULL));
+        TLD__RUN(tld__template_node_create(&root, TLD__NODE_ROOT, NULL));
         current = root;
 
         while(parser->input[parser->position] != '\0'){
                 int at = parser->position;
                 if(strncmp(parser->input + parser->position, "{{", 2) != 0){
-                        RUN(tld__template_parse_text(parser, &child));
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_parse_text(parser, &child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         child = NULL;
                         continue;
                 }
-                if(tld__template_parse_tag(parser, &child) != OK){
+                if(tld__template_parse_tag(parser, &child) != TLD_OK){
                         goto ERROR;
                 }
                 switch(child->type){
@@ -180,9 +180,9 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                         }
                         if(stack_top >= stack_size){
                                 stack_size = stack_size + stack_size / 2;
-                                MREALLOC(stack, sizeof(tld__template_node*) * stack_size);
+                                TLD__MREALLOC(stack, sizeof(tld__template_node*) * stack_size);
                         }
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         stack[stack_top++] = current;
                         current = child;
                         break;
@@ -191,7 +191,7 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "ELSE without matching IF at byte %d", at);
                                 goto ERROR;
                         }
-                        RUN(tld__template_node_add_child(stack[stack_top - 1], child));
+                        TLD__RUN(tld__template_node_add_child(stack[stack_top - 1], child));
                         current = child;
                         break;
                 case TLD__NODE_ENDIF:
@@ -203,7 +203,7 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                         current = stack[--stack_top];
                         break;
                 default:
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         break;
                 }
                 child = NULL;
@@ -212,14 +212,14 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "IF without ENDIF (%d still open at the end)", stack_top);
                 goto ERROR;
         }
-        MFREE(stack);
+        TLD__MFREE(stack);
         *node = root;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(child);
-        MFREE(stack);
+        TLD__MFREE(stack);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Make child the last child of parent. The parent owns it afterwards; if that
@@ -227,13 +227,13 @@ ERROR:
 int tld__template_node_add_child(tld__template_node *parent, tld__template_node *child)
 {
         if(parent->n == parent->n_alloc){
-                RUN(tld__template_node_resize(parent));
+                TLD__RUN(tld__template_node_resize(parent));
         }
         parent->children[parent->n++] = child;
         child->parent = parent;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Text up to the next {{ (or the end) as a new text node in *node. */
@@ -245,14 +245,14 @@ int tld__template_parse_text(tld__template_parser *parser, tld__template_node **
         while(start[length] != '\0' && (start[length] != '{' || start[length + 1] != '{')){
                 length++;
         }
-        RUN(tld__template_node_create(&n, TLD__NODE_TEXT, ""));
-        RUN(tld_strbuf_append_n(n->content, start, (size_t) length));
+        TLD__RUN(tld__template_node_create(&n, TLD__NODE_TEXT, ""));
+        TLD__RUN(tld_strbuf_append_n(n->content, start, (size_t) length));
         parser->position += length;
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The {{...}} tag at the parser's position as a new node in *node. A malformed tag
@@ -267,12 +267,12 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
         while(!(p[0] == '}' && p[1] == '}')){
                 if(p[0] == '\0'){
                         snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "Tag at byte %d is not closed with }}", at);
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 if(i == TLD__TEMPLATE_MAX_NAME - 1){
                         snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR,
                                  "Tag at byte %d is longer than %d characters", at, TLD__TEMPLATE_MAX_NAME - 1);
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 tag[i++] = *p++;
         }
@@ -281,7 +281,7 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
 
         if(i == 0){
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "Empty tag {{}} at byte %d", at);
-                return FAIL;
+                return TLD_FAIL;
         }
         if(strcmp(tag, "ELSE") == 0){
                 return tld__template_node_create(node, TLD__NODE_ELSE, NULL);
@@ -291,7 +291,7 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
         }
         if(strcmp(tag, "IF") == 0 || strcmp(tag, "IF ") == 0){
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "IF without a name at byte %d", at);
-                return FAIL;
+                return TLD_FAIL;
         }
         if(strncmp(tag, "IF ", 3) == 0){
                 return tld__template_node_create(node, TLD__NODE_IF, tag + 3);
@@ -302,17 +302,17 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
 int tld__template_node_create(tld__template_node **node, tld__template_node_type type, const char *content)
 {
         tld__template_node* n = NULL;
-        MMALLOC(n, sizeof(tld__template_node));      /* zeroed: no children, no content */
+        TLD__MMALLOC(n, sizeof(tld__template_node));      /* zeroed: no children, no content */
         n->type = type;
         if(content){
-                RUN(tld_strbuf_alloc(&n->content, 16));
-                RUN(tld_strbuf_append(n->content, content));
+                TLD__RUN(tld_strbuf_alloc(&n->content, 16));
+                TLD__RUN(tld_strbuf_append(n->content, content));
         }
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Room for more children: 4 at first, then half as many again. n_alloc changes only
@@ -320,65 +320,65 @@ ERROR:
 int tld__template_node_resize(tld__template_node *node)
 {
         int new_size = node->n_alloc ? node->n_alloc + node->n_alloc / 2 : 4;
-        MREALLOC(node->children, sizeof(tld__template_node*) * new_size);
+        TLD__MREALLOC(node->children, sizeof(tld__template_node*) * new_size);
         node->n_alloc = new_size;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_template_apply(tld_strbuf *txt, tld_hash *hash)
 {
         tld__template_node* root = NULL;
         tld_strbuf* out = NULL;
-        ASSERT(txt != NULL, "No template text");
-        ASSERT(hash != NULL, "No map");
+        TLD__ASSERT(txt != NULL, "No template text");
+        TLD__ASSERT(hash != NULL, "No map");
 
-        RUN(tld__template_parse_strbuf(txt, &root));
-        RUN(tld_strbuf_alloc(&out, 256));
-        RUN(tld__template_process(root, hash, out));
-        RUN(tld_strbuf_copy(txt, out));
+        TLD__RUN(tld__template_parse_strbuf(txt, &root));
+        TLD__RUN(tld_strbuf_alloc(&out, 256));
+        TLD__RUN(tld__template_process(root, hash, out));
+        TLD__RUN(tld_strbuf_copy(txt, out));
 
         tld__template_node_free(root);
         tld_strbuf_free(out);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(out);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__template_get_vars(tld__template_node *node, tld_hash* h)
 {
         if(node->type == TLD__NODE_VARIABLE || node->type == TLD__NODE_IF){
-                RUN(tld_hash_add(&h, TLD_STR(node->content), TLD_STR(node->content)));
+                TLD__RUN(tld_hash_add(&h, TLD_STR(node->content), TLD_STR(node->content)));
         }
         for(int i = 0; i < node->n; i++){
-                RUN(tld__template_get_vars(node->children[i], h));
+                TLD__RUN(tld__template_get_vars(node->children[i], h));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_template_vars(tld_strbuf *txt, tld_hash **hash)
 {
         tld_hash* h = NULL;
         tld__template_node* root = NULL;
-        ASSERT(txt != NULL, "No template text");
-        ASSERT(hash != NULL, "No output pointer");
+        TLD__ASSERT(txt != NULL, "No template text");
+        TLD__ASSERT(hash != NULL, "No output pointer");
 
-        RUN(tld__template_parse_strbuf(txt, &root));
-        RUN(tld_hash_alloc(&h,1024));
-        RUN(tld__template_get_vars(root, h));
+        TLD__RUN(tld__template_parse_strbuf(txt, &root));
+        TLD__RUN(tld_hash_alloc(&h,1024));
+        TLD__RUN(tld__template_get_vars(root, h));
 
         tld__template_node_free(root);
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef TLD__TEMPLATE_MAX_ERROR

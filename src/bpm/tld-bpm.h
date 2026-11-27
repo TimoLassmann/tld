@@ -43,17 +43,16 @@ TLD_API void tld_bpm_free(tld_bpm *b);
  *   tld_bpm *b = NULL;
  *   tld_bpm_hit h;
  *   const char text[] = "a call to tld_json_get_string";
- *   RUN(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0));
- *   RUN(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h));
- *   ASSERT(h.dist == 1 && h.start == 10 && h.end == 26, "got %d at [%lld, %lld)", h.dist,
- *          (long long)h.start, (long long)h.end);
+ *   if(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h) != TLD_OK) return 1;
+ *   if(h.dist != 1 || h.start != 10 || h.end != 26) return 1;      // 1 edit, at [10, 26)
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *hit);
 
 /* Every match with at most k (>= 0) edits in the len (>= 0) bytes at text, in order, none
  * overlapping another: *hits (which must be NULL) gets an array of *n_hits matches, freed
- * with MFREE, or stays NULL when there are none. A match ends where the distance is
+ * with free(), or stays NULL when there are none. A match ends where the distance is
  * smallest locally and starts where the longest stretch of text with that distance does;
  * where two such matches overlap, the one with the smaller distance is kept (then the
  * one that starts first, then the longer one), deciding from left to right. k above the
@@ -63,12 +62,12 @@ TLD_API int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bp
  *   tld_bpm_hit *hits = NULL;
  *   int64_t n = 0;
  *   const char text[] = "colour, color or colr";
- *   RUN(tld_bpm_alloc(&b, "color", 5, 0));
- *   RUN(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n));
- *   ASSERT(n == 3, "got %lld matches", (long long)n);
- *   ASSERT(hits[1].start == 8 && hits[1].end == 13 && hits[1].dist == 0, "not color");
- *   ASSERT(hits[2].start == 17 && hits[2].end == 21 && hits[2].dist == 1, "not colr");
- *   MFREE(hits);
+ *   if(tld_bpm_alloc(&b, "color", 5, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n) != TLD_OK) return 1;
+ *   if(n != 3) return 1;
+ *   if(hits[1].start != 8 || hits[1].end != 13 || hits[1].dist != 0) return 1;      // "color"
+ *   if(hits[2].start != 17 || hits[2].end != 21 || hits[2].dist != 1) return 1;     // "colr"
+ *   free(hits);
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits);
@@ -82,9 +81,9 @@ TLD_API int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k,
  *
  *   tld_bpm *b = NULL;
  *   int d = -1;
- *   RUN(tld_bpm_alloc(&b, "kitten", 6, 0));
- *   RUN(tld_bpm_distance(b, "sitting", 7, &d));
- *   ASSERT(d == 3, "got %d", d);
+ *   if(tld_bpm_alloc(&b, "kitten", 6, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_distance(b, "sitting", 7, &d) != TLD_OK) return 1;
+ *   if(d != 3) return 1;      // 3 edits
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_distance(const tld_bpm *b, const char *text, int64_t len, int *dist);

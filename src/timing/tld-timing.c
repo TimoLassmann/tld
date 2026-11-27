@@ -14,7 +14,7 @@ void tld__timer(int end)
         }
         t = (double) now.tv_sec + (double) now.tv_nsec / 1e9;
         if(end){
-                LOG_MSG("exec time: %1.2fs", t - time_start);
+                tld_log("exec time: %1.2fs", t - time_start);
                 return;
         }
         time_start = t;

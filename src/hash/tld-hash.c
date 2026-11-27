@@ -38,11 +38,11 @@ int tld_hash_alloc(tld_hash **hash, int size)
 {
         tld_hash* h = NULL;
         int new_size = 0;
-        ASSERT(hash != NULL, "No output pointer");
-        MMALLOC(h, sizeof(tld_hash));
+        TLD__ASSERT(hash != NULL, "No output pointer");
+        TLD__MMALLOC(h, sizeof(tld_hash));
 
         new_size = tld__hash_next_size(size);
-        ASSERT(new_size > 0, "Requested hash size %d is too large", size);
+        TLD__ASSERT(new_size > 0, "Requested hash size %d is too large", size);
 
         /* table_size stays 0 until the table exists, so tld_hash_free on the
            error path never walks a missing table */
@@ -54,18 +54,18 @@ int tld_hash_alloc(tld_hash **hash, int size)
         h->cur_index = 0;
         h->cur_entry = NULL;
 
-        MMALLOC(h->table, sizeof(tld_hash_entry*) * new_size);
+        TLD__MMALLOC(h->table, sizeof(tld_hash_entry*) * new_size);
         h->table_size = new_size;
         for (int i = 0; i < h->table_size; i++) {
                 h->table[i] = NULL;
         }
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(h){
                 tld_hash_free(h);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__hash_entry_free(tld_hash_entry *n)
@@ -73,7 +73,7 @@ void tld__hash_entry_free(tld_hash_entry *n)
         if(n){
                 tld_strbuf_free(n->key);
                 tld_strbuf_free(n->value);
-                MFREE(n);
+                TLD__MFREE(n);
         }
 }
 
@@ -89,8 +89,8 @@ void tld_hash_free(tld_hash *h)
                         }
                 }
 
-                MFREE(h->table);
-                MFREE(h);
+                TLD__MFREE(h->table);
+                TLD__MFREE(h);
         }
 }
 
@@ -108,17 +108,17 @@ static unsigned int tld__hash_fnv1a(const char *str, int table_size)
 int tld__hash_entry_alloc(tld_hash_entry **entry)
 {
         tld_hash_entry* e = NULL;
-        MMALLOC(e, sizeof(tld_hash_entry));
+        TLD__MMALLOC(e, sizeof(tld_hash_entry));
         e->key = NULL;
         e->value = NULL;
-        RUN(tld_strbuf_alloc(&e->key, 64));
-        RUN(tld_strbuf_alloc(&e->value, 64));
+        TLD__RUN(tld_strbuf_alloc(&e->key, 64));
+        TLD__RUN(tld_strbuf_alloc(&e->value, 64));
         e->next = NULL;
         *entry = e;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__hash_entry_free(e);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__hash_resize(tld_hash *h)
@@ -128,12 +128,12 @@ int tld__hash_resize(tld_hash *h)
         int new_size = tld__hash_next_size(h->table_size);
         if (new_size == 0) {
                 /* past the prime list: double the size, if that still fits in an int */
-                ASSERT(h->table_size <= (INT_MAX - 1) / 2, "Hash table is too large to grow");
+                TLD__ASSERT(h->table_size <= (INT_MAX - 1) / 2, "Hash table is too large to grow");
                 new_size = h->table_size * 2 + 1;
         }
 
-        MMALLOC(new_table, sizeof(tld_hash_entry*) * new_size);
-        if (!new_table) return FAIL;
+        TLD__MMALLOC(new_table, sizeof(tld_hash_entry*) * new_size);
+        if (!new_table) return TLD_FAIL;
 
         /* Initialize new table */
         for (int i = 0; i < new_size; i++) {
@@ -153,13 +153,13 @@ int tld__hash_resize(tld_hash *h)
         }
 
         /* Replace old table with new table */
-        MFREE(h->table);
+        TLD__MFREE(h->table);
         h->table = new_table;
         h->table_size = new_size;
         h->n_rep++;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -174,13 +174,13 @@ static int tld__hash_set_value(tld_strbuf *v, const char *val)
                 size_t n = strlen(val);
                 memmove(v->str, val, n + 1);
                 v->len = (int32_t) n;
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld_strbuf_clear(v));
-        RUN(tld_strbuf_append(v, val));
-        return OK;
+        TLD__RUN(tld_strbuf_clear(v));
+        TLD__RUN(tld_strbuf_append(v, val));
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_add(tld_hash **hash, const char *key, const char *val)
@@ -188,22 +188,22 @@ int tld_hash_add(tld_hash **hash, const char *key, const char *val)
         tld_hash* h = NULL;
         tld_hash_entry* new_entry = NULL;
         int allocated = 0;
-        ASSERT(hash != NULL, "No Map pointer");
-        ASSERT(key != NULL, "No key");
-        ASSERT(val != NULL, "No value");
+        TLD__ASSERT(hash != NULL, "No Map pointer");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(val != NULL, "No value");
         if(*hash){
                 h = *hash;
         }else{
-                RUN(tld_hash_alloc(&h, 1024));
+                TLD__RUN(tld_hash_alloc(&h, 1024));
                 allocated = 1;
         }
 
-        ASSERT(h != NULL, "No Map");
+        TLD__ASSERT(h != NULL, "No Map");
 
         double load_factor = (double)h->n / (double)h->table_size;
 
         if (load_factor > LOAD_FACTOR_THRESHOLD) {
-                RUN(tld__hash_resize(h));
+                TLD__RUN(tld__hash_resize(h));
         }
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
@@ -212,37 +212,37 @@ int tld_hash_add(tld_hash **hash, const char *key, const char *val)
         tld_hash_entry* current = h->table[index];
         while (current) {
                 if (strcmp(TLD_STR(current->key), key) == 0) {
-                        RUN(tld__hash_set_value(current->value, val));
-                        return OK;
+                        TLD__RUN(tld__hash_set_value(current->value, val));
+                        return TLD_OK;
                 }
                 current = current->next;
         }
 
         /* Key does not exist, create a new entry */
-        RUN(tld__hash_entry_alloc(&new_entry));
+        TLD__RUN(tld__hash_entry_alloc(&new_entry));
 
-        RUN(tld_strbuf_append(new_entry->key, key));
-        RUN(tld_strbuf_append(new_entry->value, val));
+        TLD__RUN(tld_strbuf_append(new_entry->key, key));
+        TLD__RUN(tld_strbuf_append(new_entry->value, val));
         new_entry->next = h->table[index];
         h->table[index] = new_entry;
         h->n++;
 
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__hash_entry_free(new_entry);
         /* a table allocated by this call is not handed back on failure */
         if(allocated){
                 tld_hash_free(h);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_get(tld_hash *h, const char *key, const char **val)
 {
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
-        ASSERT(val != NULL, "No output pointer");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(val != NULL, "No output pointer");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -250,21 +250,21 @@ int tld_hash_get(tld_hash *h, const char *key, const char **val)
         while (entry) {
                 if (strcmp(TLD_STR(entry->key), key) == 0) {
                         *val = TLD_STR(entry->value);
-                        return OK;
+                        return TLD_OK;
                 }
                 entry = entry->next;
         }
 
         *val = NULL;
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_del(tld_hash *h, const char *key)
 {
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -279,22 +279,22 @@ int tld_hash_del(tld_hash *h, const char *key)
                         }
                         tld__hash_entry_free(entry);
                         h->n--;
-                        return OK;
+                        return TLD_OK;
                 }
                 prev = entry;
                 entry = entry->next;
         }
 
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_rename(tld_hash *h, const char *key, const char *new_key) {
         tld_strbuf* tmp = NULL;
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
-        ASSERT(new_key != NULL, "No new key");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(new_key != NULL, "No new key");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -302,29 +302,29 @@ int tld_hash_rename(tld_hash *h, const char *key, const char *new_key) {
         while (entry) {
                 if (strcmp(TLD_STR(entry->key), key) == 0) {
                         if(strcmp(key, new_key) == 0){
-                                return OK;
+                                return TLD_OK;
                         }
-                        RUN(tld_strbuf_alloc(&tmp, 64));
-                        RUN(tld_strbuf_copy(tmp, entry->value));
+                        TLD__RUN(tld_strbuf_alloc(&tmp, 64));
+                        TLD__RUN(tld_strbuf_copy(tmp, entry->value));
                         /* Add the new key first so a failure leaves the old
                            entry in place, then remove the old key. */
-                        RUN(tld_hash_add(&h, new_key, TLD_STR(tmp)));
-                        RUN(tld_hash_del(h, key));
+                        TLD__RUN(tld_hash_add(&h, new_key, TLD_STR(tmp)));
+                        TLD__RUN(tld_hash_del(h, key));
                         tld_strbuf_free(tmp);
-                        return OK;
+                        return TLD_OK;
                 }
                 entry = entry->next;
         }
 
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
         tld_strbuf_free(tmp);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_iter_init(tld_hash *h)
 {
-        ASSERT(h != NULL, "No Map");
+        TLD__ASSERT(h != NULL, "No Map");
         h->cur_index = 0;
         h->cur_entry = NULL;
         while(h->cur_index < h->table_size && h->table[h->cur_index] == NULL){
@@ -335,20 +335,20 @@ int tld_hash_iter_init(tld_hash *h)
         if(h->cur_index < h->table_size){
                 h->cur_entry = h->table[h->cur_index];
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_iter_next(tld_hash* h, const char **key, const char **value)
 {
-        ASSERT(h != NULL, "Iterator is NULL");
-        ASSERT(key != NULL, "Key pointer is NULL");
-        ASSERT(value != NULL, "Value pointer is NULL");
+        TLD__ASSERT(h != NULL, "Iterator is NULL");
+        TLD__ASSERT(key != NULL, "Key pointer is NULL");
+        TLD__ASSERT(value != NULL, "Value pointer is NULL");
 
         /* If there is no current entry, return 0 (no more entries). */
         if (h->cur_entry == NULL) {
-                return FAIL;
+                return TLD_FAIL;
         }
 
         *key = TLD_STR(h->cur_entry->key);
@@ -363,9 +363,9 @@ int tld_hash_iter_next(tld_hash* h, const char **key, const char **value)
                 h->cur_entry = h->table[h->cur_index];
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef LOAD_FACTOR_THRESHOLD

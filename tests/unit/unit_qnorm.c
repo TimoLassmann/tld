@@ -15,31 +15,31 @@ static int demo(int n, char **rows)
                         m++;
                 }
         }
-        galloc(&data, n, m);
+        TEST_RUN(tld_galloc(&data, n, m));
         for(int i = 0; i < n; i++){
                 const char *s = rows[i];
                 for(int j = 0; j < m; j++){
                         char *end = NULL;
                         data[i][j] = strtod(s, &end);
-                        ASSERT(end != s, "row %d: expected %d comma-separated numbers: %s", i + 1, m, rows[i]);
+                        TEST_ASSERT(end != s, "row %d: expected %d comma-separated numbers: %s", i + 1, m, rows[i]);
                         s = (*end == ',') ? end + 1 : end;
                 }
-                ASSERT(*s == 0, "row %d has more than %d values: %s", i + 1, m, rows[i]);
+                TEST_ASSERT(*s == 0, "row %d has more than %d values: %s", i + 1, m, rows[i]);
         }
-        SECTION_MSG("tld_quantile_normalise on %d rows x %d columns", n, m);
-        RUN(tld_quantile_normalise(data, n, m));
+        tld_section("tld_quantile_normalise on %d rows x %d columns", n, m);
+        TEST_RUN(tld_quantile_normalise(data, n, m));
         for(int i = 0; i < n; i++){
                 for(int j = 0; j < m; j++){
                         fprintf(stdout, "%s%g", j ? "\t" : "", data[i][j]);
                 }
                 fprintf(stdout, "\n");
         }
-        OK_MSG("done");
-        gfree(data);
-        return OK;
+        tld_success("done");
+        tld_gfree(data);
+        return TLD_OK;
 ERROR:
-        gfree(data);
-        return FAIL;
+        tld_gfree(data);
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -51,15 +51,15 @@ int main(int argc, char *argv[])
                   "quantile-normalises the columns and prints the matrix, tab-separated.\n"
                   "Example: unit-qnorm 5,4,3 2,1,4 3,4,6 4,2,8");
         if(argc > 1){
-                RUN(demo(argc - 1, argv + 1));
+                TEST_RUN(demo(argc - 1, argv + 1));
                 return EXIT_SUCCESS;
         }
-        SECTION_MSG("qnorm test");
-        RUN(qnorm_test());
-        OK_MSG("4x3 matrix normalised");
-        SECTION_MSG("qnorm big test");
-        RUN(qnorm_big_test());
-        OK_MSG("50000x10 matrix normalised");
+        tld_section("qnorm test");
+        TEST_RUN(qnorm_test());
+        tld_success("4x3 matrix normalised");
+        tld_section("qnorm big test");
+        TEST_RUN(qnorm_big_test());
+        tld_success("50000x10 matrix normalised");
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;
@@ -72,7 +72,7 @@ int qnorm_test(void)
         int n = 4;
         int m = 3;
 
-        galloc(&data,n,m);
+        TEST_RUN(tld_galloc(&data,n,m));
 
         data[0][0] = 5.0;
         data[0][1] = 4.0;
@@ -94,15 +94,15 @@ int qnorm_test(void)
 
         }
 
-        RUN(tld_quantile_normalise(data,  n, m));
+        TEST_RUN(tld_quantile_normalise(data,  n, m));
         for(int i = 0; i < n;i++){
-                DEBUG_MSG("row %d: %f %f %f", i, data[i][0], data[i][1], data[i][2]);
+                tld_debug("row %d: %f %f %f", i, data[i][0], data[i][1], data[i][2]);
         }
 
-        gfree(data);
-        return OK;
+        tld_gfree(data);
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -115,9 +115,9 @@ int qnorm_big_test(void)
         int n = 50000;
         int m = 10;
 
-        RUN(tld_rng_alloc(&rng, 0));
+        TEST_RUN(tld_rng_alloc(&rng, 0));
 
-        galloc(&data,n,m);
+        TEST_RUN(tld_galloc(&data,n,m));
         for(int i = 0; i < n;i++){
                 for(int j = 0; j < m;j++){
                         data[i][j] = tld_rng_gaussian(rng, (double) (j + 1), (double)(j + 1));
@@ -125,19 +125,19 @@ int qnorm_big_test(void)
                 tld_progress(i + 1, n, "drawing");
         }
 
-        RUN(tld_quantile_normalise(data,  n, m));
-        DEBUG_MSG("first row after: %f %f", data[0][0], data[0][1]);
+        TEST_RUN(tld_quantile_normalise(data,  n, m));
+        tld_debug("first row after: %f %f", data[0][0], data[0][1]);
 
         tld_rng_free(rng);
-        gfree(data);
-        return OK;
+        tld_gfree(data);
+        return TLD_OK;
 ERROR:
         if(rng){
                 tld_rng_free(rng);
         }
         if(data){
-                gfree(data);
+                tld_gfree(data);
         }
-        return FAIL;
+        return TLD_FAIL;
 
 }

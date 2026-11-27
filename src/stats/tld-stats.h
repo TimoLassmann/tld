@@ -16,7 +16,7 @@ TLD_API int tld_pop_variance(double *vec, int n, double *variance);
 TLD_API int tld_sample_variance(double *vec, int n, double *variance);
 
 /* Standardise vec in place to (x - mean) / sd, with the sample standard deviation;
- * the mean and sd used come back in *mean and *stdev. FAIL when sd is 0 or n < 2. */
+ * the mean and sd used come back in *mean and *stdev. TLD_FAIL when sd is 0 or n < 2. */
 TLD_API int tld_standardise(double *vec, int n, double *mean, double *stdev);
 
 /* Covariance of two arrays of n values, dividing by n - 1 (sample, n >= 2) or by n
@@ -38,13 +38,13 @@ TLD_API int tld_normal_pdf(double x, double mu, double sigma, double* p);
 
 /* Gaussian kernel density estimate of data[0..data_len-1], bandwidth sd * (3n/4)^(-1/5),
  * evaluated at the centres of n_steps equal bins spanning [min, max] of the data. *out
- * is a new n_steps x 2 galloc matrix, out[i][0] = x and out[i][1] = density; free with
- * gfree. */
+ * is a new n_steps x 2 tld_galloc matrix, out[i][0] = x and out[i][1] = density; free with
+ * tld_gfree. */
 TLD_API int tld_kde_pdf(double *data, int data_len, int n_steps, double ***out);
 
 /* Weighted kernel density estimate: value data[i] seen cnt[i] (>= 0) times. The density
- * is evaluated at each data[i]: *out is a new data_len x 2 galloc matrix, out[i][0] =
- * data[i] and out[i][1] = density; free with gfree. */
+ * is evaluated at each data[i]: *out is a new data_len x 2 tld_galloc matrix, out[i][0] =
+ * data[i] and out[i][1] = density; free with tld_gfree. */
 TLD_API int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out);
 
 #endif

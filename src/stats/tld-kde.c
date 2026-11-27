@@ -21,26 +21,26 @@ int tld_kde_pdf(double *data, int data_len, int n_steps, double ***out)
 
         double** ladder = NULL;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(data_len > 0,"No data len?");
-        ASSERT(n_steps > 0,"Number of steps must be positive");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(data_len > 0,"No data len?");
+        TLD__ASSERT(n_steps > 0,"Number of steps must be positive");
 
-        RUN(tld__kde_default_bandwidth(data,NULL,data_len,&band));
+        TLD__RUN(tld__kde_default_bandwidth(data,NULL,data_len,&band));
 
-        RUN(tld__kde_create_steps(data,data_len, n_steps, band, &ladder));
+        TLD__RUN(tld__kde_create_steps(data,data_len, n_steps, band, &ladder));
 
         total_cnt = data_len;
-        RUN(tld__kde_eval(ladder, n_steps, data, NULL, data_len, band, total_cnt));
+        TLD__RUN(tld__kde_eval(ladder, n_steps, data, NULL, data_len, band, total_cnt));
 
         *out = ladder;
 
-        return OK;
+        return TLD_OK;
 ERROR:
         if(ladder){
-                gfree(ladder);
+                tld_gfree(ladder);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out)
@@ -50,32 +50,32 @@ int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out)
 
         double** ladder = NULL;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(cnt != NULL, "No counts");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(data_len > 0,"No data len?");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(cnt != NULL, "No counts");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(data_len > 0,"No data len?");
 
         total_cnt = 0.0;
         for(int i = 0; i < data_len; i++){
-                ASSERT(cnt[i] >= 0.0, "Count %d is negative or NaN", i);
+                TLD__ASSERT(cnt[i] >= 0.0, "Count %d is negative or NaN", i);
                 total_cnt += cnt[i];
         }
-        ASSERT(total_cnt > 0.0, "Total count is zero");
+        TLD__ASSERT(total_cnt > 0.0, "Total count is zero");
 
-        RUN(tld__kde_copy_steps(data,data_len, &ladder ));
+        TLD__RUN(tld__kde_copy_steps(data,data_len, &ladder ));
 
-        RUN(tld__kde_default_bandwidth(data,cnt,data_len,&band));
+        TLD__RUN(tld__kde_default_bandwidth(data,cnt,data_len,&band));
 
-        RUN(tld__kde_eval(ladder, data_len, data, cnt, data_len, band, total_cnt));
+        TLD__RUN(tld__kde_eval(ladder, data_len, data, cnt, data_len, band, total_cnt));
 
         *out = ladder;
 
-        return OK;
+        return TLD_OK;
 ERROR:
         if(ladder){
-                gfree(ladder);
+                tld_gfree(ladder);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ladder[i][1] = sum over j of w[j] * N(ladder[i][0]; data[j], band) / total, for
@@ -86,34 +86,33 @@ int tld__kde_eval(double **ladder, int n_pts, const double *data, const double *
                 double d = 0.0;
                 for(int j = 0; j < data_len; j++){
                         double add_d = 0.0;
-                        RUN(tld_normal_pdf(ladder[i][0], data[j], band, &add_d));
+                        TLD__RUN(tld_normal_pdf(ladder[i][0], data[j], band, &add_d));
                         /* two statements: one expression may be fused into an fma */
                         add_d = add_d * (cnt ? cnt[j] : 1.0);
                         d += add_d;
                 }
                 ladder[i][1] = d / total;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__kde_copy_steps(double *data, int data_len, double ***ret)
 {
         double** x = NULL;
-        galloc(&x, data_len,2);
-
+        TLD__RUN(tld_galloc(&x, data_len,2));
         for(int i = 0; i < data_len;i++){
                 x[i][0] = data[i];
                 x[i][1] = 0.0;
         }
         *ret = x;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Evaluation points: n_steps bin centres spanning [min, max]. When all
@@ -137,19 +136,18 @@ int tld__kde_create_steps(double *data, int data_len, int n_steps, double band, 
                 max = max + 4.0 * band;
         }
         step = (max- min)  / (double)(n_steps);
-        galloc(&x, n_steps,2);
-
+        TLD__RUN(tld_galloc(&x, n_steps,2));
         for(int i = 0; i < n_steps;i++){
                 x[i][0] = min + (double) i * step + step / 2.0;
                 x[i][1] = 0.0;
         }
         *ret = x;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -173,9 +171,9 @@ int tld__kde_default_bandwidth(double *x,double* cnt, int len, double* band)
                 sum_x += w * x[i];
                 sum += w;
         }
-        ASSERT(sum > 0.0, "Total weight is zero");
+        TLD__ASSERT(sum > 0.0, "Total weight is zero");
         mean = sum_x / sum;
-        ASSERT(isfinite(mean), "Data contain NaN or infinite values");
+        TLD__ASSERT(isfinite(mean), "Data contain NaN or infinite values");
 
         for(int i = 0; i < len; i++){
                 double w = cnt ? cnt[i] : 1.0;
@@ -195,9 +193,9 @@ int tld__kde_default_bandwidth(double *x,double* cnt, int len, double* band)
                         b = 1.0;
                 }
         }
-        ASSERT(isfinite(b), "Bandwidth is not finite");
+        TLD__ASSERT(isfinite(b), "Bandwidth is not finite");
         *band = b;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }

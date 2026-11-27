@@ -18,20 +18,20 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
 
         *type = TLD_JSON_STR;
         if(s == NULL || len <= 0){
-                return OK;
+                return TLD_OK;
         }
 
         if(len == 4 && (strncmp(s, "true", 4) == 0 ||
                         strncmp(s, "True", 4) == 0 ||
                         strncmp(s, "TRUE", 4) == 0)){
                 *type = TLD_JSON_BOOL_TRUE;
-                return OK;
+                return TLD_OK;
         }
         if(len == 5 && (strncmp(s, "false", 5) == 0 ||
                         strncmp(s, "False", 5) == 0 ||
                         strncmp(s, "FALSE", 5) == 0)){
                 *type = TLD_JSON_BOOL_FALSE;
-                return OK;
+                return TLD_OK;
         }
 
         if(s[i] == '+' || s[i] == '-'){
@@ -50,7 +50,7 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
                 }
         }
         if(!mant){
-                return OK;
+                return TLD_OK;
         }
         if(i < len && (s[i] == 'e' || s[i] == 'E')){
                 int ex = 0;
@@ -64,12 +64,12 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
                         ex++;
                 }
                 if(!ex){
-                        return OK;
+                        return TLD_OK;
                 }
         }
         if(i != len){
-                return OK;
+                return TLD_OK;
         }
         *type = is_int ? TLD_JSON_INT : TLD_JSON_DBL;
-        return OK;
+        return TLD_OK;
 }

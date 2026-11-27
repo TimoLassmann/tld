@@ -12,7 +12,7 @@
                         arr[j] = arr[i];                                \
                         arr[i] = tmp;                                   \
                 }                                                       \
-                return OK;                                              \
+                return TLD_OK;                                              \
         }
 
 TLD__SHUFFLE_FUNC(char)

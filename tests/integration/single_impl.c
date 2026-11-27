@@ -16,29 +16,29 @@ int main(int argc, char *argv[])
                   "buffer, the rng and a hash lookup across the two units. With WORDs also joins\n"
                   "them with '-' in a tld_strbuf and prints the result.\n"
                   "Example: single-header one two three");
-        SECTION_MSG("tld.h single header");
-        RUN(tld_strbuf_alloc(&b, 16));
-        RUN(tld_strbuf_append(b, "single"));
-        RUN(tld_strbuf_append(b, "-header"));
-        if (strcmp(TLD_STR(b), "single-header") != 0) ERROR_MSG("append gave %s", TLD_STR(b));
-        OK_MSG("strbuf: %s", TLD_STR(b));
-        RUN(tld_rng_alloc(&rng, 42));
+        tld_section("tld.h single header");
+        TEST_RUN(tld_strbuf_alloc(&b, 16));
+        TEST_RUN(tld_strbuf_append(b, "single"));
+        TEST_RUN(tld_strbuf_append(b, "-header"));
+        if (strcmp(TLD_STR(b), "single-header") != 0) TEST_FAIL("append gave %s", TLD_STR(b));
+        tld_success("strbuf: %s", TLD_STR(b));
+        TEST_RUN(tld_rng_alloc(&rng, 42));
         double r = tld_rng_double(rng);
-        if (!(r > 0.0 && r < 1.0)) ERROR_MSG("random double %f out of range", r);
-        OK_MSG("rng: %f", r);
+        if (!(r > 0.0 && r < 1.0)) TEST_FAIL("random double %f out of range", r);
+        tld_success("rng: %f", r);
         tld_rng_free(rng);
-        RUN(single_use());
-        OK_MSG("hash lookup in the second translation unit");
+        TEST_RUN(single_use());
+        tld_success("hash lookup in the second translation unit");
         if (argc > 1) {
-                RUN(tld_strbuf_clear(b));
+                TEST_RUN(tld_strbuf_clear(b));
                 for (int i = 1; i < argc; i++) {
-                        if (i > 1) RUN(tld_strbuf_append_char(b, '-'));
-                        RUN(tld_strbuf_append(b, argv[i]));
+                        if (i > 1) TEST_RUN(tld_strbuf_append_char(b, '-'));
+                        TEST_RUN(tld_strbuf_append(b, argv[i]));
                 }
                 fprintf(stdout, "%s\n", TLD_STR(b));
         }
         tld_strbuf_free(b);
-        OK_MSG("single-header: ok");
+        tld_success("single-header: ok");
         return EXIT_SUCCESS;
 ERROR:
         tld_strbuf_free(b);

@@ -15,14 +15,14 @@
  * array). Strings must be well-formed UTF-8 without raw control characters; a lone
  * surrogate escape (\ud800) becomes U+FFFD. Numbers too large for a double are an error
  * (underflow gives 0); integers outside int32_t are stored as doubles. Invalid JSON
- * prints an error naming the byte offset and returns FAIL. tld_json_parse_n parses the len bytes
+ * prints an error naming the byte offset and returns TLD_FAIL. tld_json_parse_n parses the len bytes
  * at text instead (a NUL byte among them is invalid JSON). For a tld_strbuf b:
  * tld_json_parse(TLD_STR(b), &o). */
 TLD_API int tld_json_parse(const char *text, tld_json_obj **out);
 TLD_API int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out);
 
 /* Collect deep copies of every value stored under key, at any depth, into a new object
- * in *ret (entries named key, in document order; free with tld_json_obj_free). OK with
+ * in *ret (entries named key, in document order; free with tld_json_obj_free). TLD_OK with
  * an empty result when nothing matches. */
 TLD_API int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret);
 
@@ -30,7 +30,7 @@ TLD_API int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret);
    e.g. "message.content", "embeddings[0]", "models[2].name". tld_json_parse
    stores a top-level array under the key "Top Level Arr"; address it as
    "Top Level Arr[0]..." or simply "[0]...". Keys containing '.' or '[' cannot
-   be addressed. All return OK, or FAIL (leaving *out unchanged) when the path
+   be addressed. All return TLD_OK, or TLD_FAIL (leaving *out unchanged) when the path
    does not exist or the value has another type. Strings, objects and arrays
    are borrowed from the tree. get_num accepts integers; get_int accepts
    integral doubles inside the int64_t range. JSON null has type
@@ -48,7 +48,7 @@ TLD_API int tld_json_get_arr(tld_json_obj *obj, const char *path, tld_json_arr *
  * array). Everything before the last step must exist. The last step may name a key
  * that is missing (it is added at the end of its object) or the index one past the
  * end of an array (v is appended). An existing value is replaced, even by one of
- * another type, and v may be part of n. Returns FAIL for a missing parent, an index
+ * another type, and v may be part of n. Returns TLD_FAIL for a missing parent, an index
  * further past the end, or no memory. Keys containing '.' or '[' cannot be addressed. */
 TLD_API int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v);
 
@@ -81,7 +81,7 @@ TLD_API int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
  *
  *   tld_json_obj *o = TLD_JSON_OBJECT(TLD_JSTR("name", "x"), TLD_JINT("n", 3),
  *                              TLD_JARR("v", TLD_JSON_ARRAY(TLD_JNUM(NULL, 0.5), TLD_JNUM(NULL, 2))));
- *   ASSERT(o != NULL, "Could not build the object");
+ *   if(o == NULL) return 1;
  *   tld_json_obj_free(o);
  */
 #define TLD_JSON_OBJECT(...) tld__json_obj_build(NULL, (tld_json_decoration[]){__VA_ARGS__}, \
@@ -99,13 +99,13 @@ TLD_API tld_json_arr *tld__json_arr_build(tld_json_arr *arr, tld_json_decoration
 /* Add one entry to *obj / one value to *arr, creating it when *obj / *arr is NULL:
  *
  *   tld_json_obj *req = NULL;
- *   RUN(tld_json_obj_add(&req, TLD_JSTR("model", "inkling-2-mini")));
- *   RUN(tld_json_obj_add(&req, TLD_JBOOL("stream", 0)));
+ *   if(tld_json_obj_add(&req, TLD_JSTR("model", "inkling-2-mini")) != TLD_OK) return 1;
+ *   if(tld_json_obj_add(&req, TLD_JBOOL("stream", 0)) != TLD_OK) return 1;
  *   tld_json_obj_free(req);
  *
  * Entries are those of TLD_JSON_OBJECT: a TLD_JOBJ/TLD_JARR value passes to the container,
  * also on failure (it is then freed), and a TLD_JAUTO/TLD_JSTR entry whose string is NULL
- * is skipped (nothing is created). FAIL with an error when out of memory or for a
+ * is skipped (nothing is created). TLD_FAIL with an error when out of memory or for a
  * TLD_JOBJ/TLD_JARR holding NULL; the container keeps what it had (a new one is freed,
  * leaving *obj / *arr NULL). */
 TLD_API int tld_json_obj_add(tld_json_obj **obj, tld_json_decoration entry);

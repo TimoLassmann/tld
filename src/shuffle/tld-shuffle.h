@@ -10,7 +10,7 @@
 #define TLD__SHUFFLE_HEADER(type)                        \
         int tld_shuffle_##type(type *a, int len, struct tld_rng* rng);
 
-/* Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always OK. */
+/* Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always TLD_OK. */
 TLD__SHUFFLE_HEADER(char)
         TLD__SHUFFLE_HEADER(int8_t)
         TLD__SHUFFLE_HEADER(uint8_t)

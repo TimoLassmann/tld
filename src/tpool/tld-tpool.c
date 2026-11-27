@@ -121,18 +121,18 @@ static void tld__pool_shutdown(tld_thread_pool *p, int n_started)
         for(int t = 0; t < n_started; t++) {
                 int rc = pthread_join(p->threads[t], NULL);
                 if(rc){
-                        WARNING_MSG("pthread_join() failed with return code %d", rc);
+                        tld_warn("pthread_join() failed with return code %d", rc);
                 }
         }
 
-        MFREE(p->threads);
-        gfree(p->thread_id_map);
+        TLD__MFREE(p->threads);
+        tld_gfree(p->thread_id_map);
         tld__work_queue_free(p->work);
         pthread_attr_destroy(&p->attr);
         pthread_mutex_destroy(&p->lock);
         pthread_cond_destroy(&p->work_cond);
         pthread_cond_destroy(&p->working_cond);
-        MFREE(p);
+        TLD__MFREE(p);
 }
 
 int tld__pool_test_runtime(time_t internal_time,time_t* stop_watch,double maxtime,int* run)
@@ -151,7 +151,7 @@ int tld__pool_test_runtime(time_t internal_time,time_t* stop_watch,double maxtim
         if(diff_t > maxtime){
                 *run = 1;
         }
-        return OK;
+        return TLD_OK;
 }
 
 int tld__pool_get_tid(tld_thread_pool *p)
@@ -181,8 +181,8 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
         tld_thread_pool* p = NULL;
         int n_started = 0;
         int sync_init = 0;
-        ASSERT(pool != NULL, "No pool pointer");
-        MMALLOC(p, sizeof(tld_thread_pool));
+        TLD__ASSERT(pool != NULL, "No pool pointer");
+        TLD__MMALLOC(p, sizeof(tld_thread_pool));
 
         if(n_threads < 2){
                 n_threads = 2;
@@ -198,10 +198,10 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
 
         p->thread_id_map = NULL;
         p->threads = NULL;
-        galloc(&p->thread_id_map,p->n_threads);
+        TLD__RUN(tld_galloc(&p->thread_id_map,p->n_threads));
         p->thread_id_idx = 0;
-        MMALLOC(p->threads, sizeof(pthread_t) * p->n_threads);
-        RUN(tld__work_queue_alloc(&p->work, 1024));
+        TLD__MMALLOC(p->threads, sizeof(pthread_t) * p->n_threads);
+        TLD__RUN(tld__work_queue_alloc(&p->work, 1024));
 
         pthread_mutex_init(&p->lock, NULL);
         pthread_cond_init(&p->work_cond, NULL);
@@ -223,36 +223,36 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
                         pthread_mutex_lock(&p->lock);
                         p->n_active_threads--;
                         pthread_mutex_unlock(&p->lock);
-                        ERROR_MSG("pthread_create() failed with return code %d", rc);
+                        TLD__ERROR_MSG("pthread_create() failed with return code %d", rc);
                 }
                 n_started++;
         }
 
         *pool = p;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(p){
                 if(sync_init){
                         tld__pool_shutdown(p, n_started);
                 }else{
                         if(p->threads){
-                                MFREE(p->threads);
+                                TLD__MFREE(p->threads);
                         }
                         if(p->thread_id_map){
-                                gfree(p->thread_id_map);
+                                tld_gfree(p->thread_id_map);
                         }
                         tld__work_queue_free(p->work);
-                        MFREE(p);
+                        TLD__MFREE(p);
                 }
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end)
 {
-        int status = OK;
-        ASSERT(p != NULL, "No thread pool");
-        ASSERT(func_ptr != NULL, "No job function");
+        int status = TLD_OK;
+        TLD__ASSERT(p != NULL, "No thread pool");
+        TLD__ASSERT(func_ptr != NULL, "No job function");
         pthread_mutex_lock(&p->lock);
         if(atomic_load(&tld__pool_stop_all) && !p->stop){
                 tld__pool_set_stop_locked(p);
@@ -261,17 +261,17 @@ int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,vo
                 /* refused: the job will not run, so data is still the caller's */
                 p->n_dropped++;
                 pthread_mutex_unlock(&p->lock);
-                return FAIL;
+                return TLD_FAIL;
         }
         status = tld__work_queue_push(p->work, func_ptr, data, start, end);
-        if(status == OK){
+        if(status == TLD_OK){
                 pthread_cond_broadcast(&p->work_cond);
         }
         pthread_mutex_unlock(&p->lock);
-        RUN(status);
-        return OK;
+        TLD__RUN(status);
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_thread_pool_wait(tld_thread_pool *p)
@@ -303,7 +303,7 @@ int tld_thread_pool_wait(tld_thread_pool *p)
                 dropped = p->n_dropped;
                 pthread_mutex_unlock(&p->lock);
         }
-        return dropped ? FAIL : OK;
+        return dropped ? TLD_FAIL : TLD_OK;
 }
 
 void tld_thread_pool_free(tld_thread_pool *p)

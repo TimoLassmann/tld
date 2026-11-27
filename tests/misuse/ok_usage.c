@@ -7,15 +7,14 @@ void f(const char *text, int n, tld_hash *h)
 {
         double *d = NULL;
         const char *v = NULL;
-        LOG_MSG("%s", text);
-        LOG_MSG("%d items", n);
-        KV_MSG(text, "%d", n);
+        tld_log("%s", text);
+        tld_log("%d items", n);
+        tld_error("%s", text);
+        tld_kv(text, "%d", n);
         (void)ai_text("%s", text);
         (void)ai_fmt("%s/%d", text, n);
         tld_hash_get(h, "k", &v);
-        galloc(&d, 10);
-        gfree(d);
-        gfree(d);                       /* harmless: the first gfree cleared d */
-ERROR:
-        return;
+        if (tld_galloc(&d, 10) != TLD_OK) return;
+        tld_gfree(d);
+        tld_gfree(d);                   /* harmless: the first tld_gfree cleared d */
 }

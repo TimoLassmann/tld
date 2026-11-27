@@ -1,5 +1,72 @@
 # Changelog
 
+## Plain C error handling, and a prefix on every name (unreleased)
+
+A program written in tld is now ordinary C. No public macro returns, jumps or exits, and
+every name `tld.h` gives a program starts with `tld_` or `TLD_`. The reason: `ERROR_MSG`
+looked like its six `*_MSG` siblings, which only print, but also did `goto ERROR`, and
+`RUN`, `ASSERT`, `MMALLOC`, `MREALLOC`, `MMALLOC_ALIGNED` and `galloc` hid the same jump;
+people and coding agents alike wrote them without the label they need.
+
+### Changed (breaking)
+
+| Before | Now |
+| --- | --- |
+| `OK`, `FAIL` | `TLD_OK`, `TLD_FAIL` (0 and 1, as before) |
+| `LOG_MSG`, `WARNING_MSG`, `DEBUG_MSG` | `tld_log`, `tld_warn`, `tld_debug` |
+| `SECTION_MSG`, `KV_MSG`, `OK_MSG` | `tld_section`, `tld_kv`, `tld_success` |
+| `ERROR_MSG(fmt, ...)` | `tld_error(fmt, ...)`, which prints the ERROR line with file and line and does nothing else; write the `goto` or `return` yourself |
+| `RUN(call)` | `if(call != TLD_OK) goto fail;` (or `return`) |
+| `ASSERT(test, fmt, ...)` | `if(!(test)){ tld_error(fmt, ...); goto fail; }` |
+| `galloc(&a, n)`, `galloc(&m, n, k)` | `tld_galloc(...)`, an expression that returns `TLD_OK` or `TLD_FAIL` (with an ERROR line) and leaves the pointer unchanged on failure; the compiler warns when the result is not used |
+| `gfree(p)` | `tld_gfree(p)` |
+| `MMALLOC`, `MMALLOC_ALIGNED`, `MREALLOC`, `MFREE` | `calloc`, `aligned_alloc`, `realloc`, `free` |
+
+- The matches of `tld_bpm_find` are freed with `free()` (they always were plain `malloc`
+  memory; the manual said `MFREE`).
+- The goto macros still exist for the implementation, as `TLD__RUN`, `TLD__ASSERT`,
+  `TLD__ERROR_MSG`, `TLD__MMALLOC`, `TLD__MMALLOC_ALIGNED`, `TLD__MREALLOC` and
+  `TLD__MFREE`. Like every `TLD__` name they are internal and not in the manual.
+- The internal functions `tld__galloc` and `tld__galloc_data` are replaced by
+  `tld__galloc_set`, which also fills the row pointers of a matrix, and `tld__ok` is
+  `tld__success`.
+
+### Migrating
+
+`uv run python tools/migrate.py --write PATH...` renames the names above (new section in
+`tools/migrate.map`) and rewrites each use of a jumping macro to plain C that does the
+same, keeping the program's `ERROR:` labels: `RUN(f(x));` becomes
+`if(f(x) != TLD_OK) goto ERROR;`, and so on for `ASSERT`, `ERROR_MSG`, `galloc`,
+`MMALLOC`, `MREALLOC` and `MFREE`. A use that is the body of an unbraced `if`, `else` or
+loop gets braces. It flags what needs a person: a jumping macro inside a `#define` or used
+as an expression, and `MMALLOC_ALIGNED`. The only output lost is `RUN`'s extra
+`Function "..." failed.` line per call level; the failing function still prints why.
+
+### Added
+
+- `tld_error(fmt, ...)`.
+- `names` checks that no public macro returns, jumps or exits, directly or through a
+  macro it uses (only `TLD__` macros may), and that a program may define the old names
+  (`OK`, `RUN`, `ASSERT`, `galloc`, ...) itself.
+- `misuse-rejected`: an unchecked `tld_galloc` is rejected with `-Wall -Werror`.
+- `unit-doc` fails when a documented macro does `goto ERROR`.
+
+### tld_doc.h
+
+- Every name of the manuals now contains `_`, so a word of a question is an identifier
+  exactly when it contains `_`. The rule that also took a word written as a name with its
+  case (`OK`, `RUN`, `MMALLOC`) as an identifier, and let that spelling win over a plain
+  one of the same word, had nothing left to apply to and is removed.
+- The corpus is regenerated: 180 records (187 before), without the entries of the removed
+  macros.
+
+### Tests and tools
+
+- The test programs keep their jumping checks, now their own: `TEST_RUN`, `TEST_ASSERT`,
+  `TEST_FAIL` and `TEST_FREE` in `tests/test.h`.
+- The doc-comment examples are plain C; `tlddoc --examples` puts each in a function
+  returning int (0 at its end), with no `ERROR:` label.
+
 ## tld_doc.h 0.1.0 (unreleased)
 
 ### Added

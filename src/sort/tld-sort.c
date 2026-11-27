@@ -6,7 +6,7 @@
         int tld_sort_desc_##type(type *a, int len)                      \
         {                                                           \
                 qsort(a, len, sizeof(type), tld__sort_cmp_desc_##type);      \
-                return OK;                                          \
+                return TLD_OK;                                          \
         }                                                           \
                                                                     \
         int tld__sort_cmp_desc_##type (const void *a, const void *b)          \
@@ -21,7 +21,7 @@
         int tld_sort_asc_##type(type *a, int len)                       \
         {                                                           \
                 qsort(a, len, sizeof(type), tld__sort_cmp_asc_##type);       \
-                return OK;                                          \
+                return TLD_OK;                                          \
         }                                                           \
                                                                     \
         int tld__sort_cmp_asc_##type (const void *a, const void *b)           \

@@ -707,7 +707,7 @@ static void *ai__keep(void *p) {
     int warn = ai__arena_n == AI__KEEP_WARN;
     pthread_mutex_unlock(&ai__mem_mu);
     if (warn)
-        WARNING_MSG("tld_ai: %d results are kept in memory; call ai_reset() when they "
+        tld_warn("tld_ai: %d results are kept in memory; call ai_reset() when they "
                     "are no longer needed (see MEMORY in tld_ai.h)",
                     AI__KEEP_WARN);
     return p;
@@ -759,24 +759,24 @@ static void ai__drop(tld_json_decoration d) {
  * the child). */
 static int ai__put(tld_json_obj **o, tld_json_decoration d) {
     if (!d.value) return 0;
-    return tld_json_obj_add(o, d) == OK ? 0 : ai__nomem();
+    return tld_json_obj_add(o, d) == TLD_OK ? 0 : ai__nomem();
 }
 
 static int ai__push(tld_json_arr **a, tld_json_decoration d) {
     if (!d.value) return 0;
-    return tld_json_arr_add(a, d) == OK ? 0 : ai__nomem();
+    return tld_json_arr_add(a, d) == TLD_OK ? 0 : ai__nomem();
 }
 
 /* JSON text of o (or {} for NULL) in a new strbuf: compact, or indented when pretty. */
 static int ai__dump(tld_json_obj *o, tld_strbuf **out, int pretty) {
     tld_strbuf *b = NULL;
-    if (tld_strbuf_alloc(&b, 1024) != OK) return ai__nomem();
+    if (tld_strbuf_alloc(&b, 1024) != TLD_OK) return ai__nomem();
     if (o) {
-        if (tld_json_dump(o, b, pretty ? 0 : TLD_JSON_COMPACT) != OK) {
+        if (tld_json_dump(o, b, pretty ? 0 : TLD_JSON_COMPACT) != TLD_OK) {
             tld_strbuf_free(b);
             return ai__nomem();
         }
-    } else if (tld_strbuf_append(b, "{}") != OK) {
+    } else if (tld_strbuf_append(b, "{}") != TLD_OK) {
         tld_strbuf_free(b);
         return ai__nomem();
     }
@@ -792,7 +792,7 @@ static int ai__parse_n(const char *s, size_t n, tld_json_obj **out) {
     if (i == n || s[i] != '{') return -1;
     *out = NULL;
     errno = 0;
-    if (tld_json_parse_n(s, n, out) == OK && *out) return 0;
+    if (tld_json_parse_n(s, n, out) == TLD_OK && *out) return 0;
     /* a failed malloc sets ENOMEM and nothing else in the parser does: out of memory is
        not "not JSON" */
     if (errno == ENOMEM) return ai__nomem();
@@ -811,17 +811,17 @@ static int ai__parse(const char *s, tld_json_obj **out) {
 
 static const char *ai__str(tld_json_obj *o, const char *path) {
     const char *s = NULL;
-    return tld_json_get_str(o, path, &s) == OK ? s : NULL;
+    return tld_json_get_str(o, path, &s) == TLD_OK ? s : NULL;
 }
 
 static double ai__num(tld_json_obj *o, const char *path, double dflt) {
     double d;
-    return tld_json_get_num(o, path, &d) == OK ? d : dflt;
+    return tld_json_get_num(o, path, &d) == TLD_OK ? d : dflt;
 }
 
 static long ai__long(tld_json_obj *o, const char *path) {
     int64_t v;
-    return tld_json_get_int(o, path, &v) == OK && v >= 0 && v <= 0x7fffffffL ? (long)v : 0;
+    return tld_json_get_int(o, path, &v) == TLD_OK && v >= 0 && v <= 0x7fffffffL ? (long)v : 0;
 }
 
 /* ---- configuration ------------------------------------------------------ */
@@ -960,7 +960,7 @@ static void ai__layer_free(ai__layer *l) {
 }
 
 static void ai__env_ignored(const char *name, const char *v, const char *want) {
-    WARNING_MSG("tld_ai: ignoring %s=%.400s: expected %s", name, v, want);
+    tld_warn("tld_ai: ignoring %s=%.400s: expected %s", name, v, want);
 }
 
 
@@ -1214,7 +1214,7 @@ static int ai__cache_line(tld_strbuf *line, int *skipped) {
     while (*p == ' ' || *p == '\t' || *p == '\r') p++;
     if (!*p) return 0;
     if (ai__parse_buf(line, &o) || !(k = ai__str(o, "key")) ||
-        tld_json_get_obj(o, "response", &resp) != OK) {
+        tld_json_get_obj(o, "response", &resp) != TLD_OK) {
         tld_json_obj_free(o);
         if (ai__t_st == AI_ENOMEM) return -1;
         (*skipped)++;
@@ -1222,7 +1222,7 @@ static int ai__cache_line(tld_strbuf *line, int *skipped) {
     }
     tld_strbuf *txt = NULL;
     int rc = ai__dump(resp, &txt, 0);
-    if (!rc && tld_hash_add(&ai__cache, k, TLD_STR(txt)) != OK) rc = ai__nomem();
+    if (!rc && tld_hash_add(&ai__cache, k, TLD_STR(txt)) != TLD_OK) rc = ai__nomem();
     tld_strbuf_free(txt);
     tld_json_obj_free(o);
     return rc;
@@ -1235,7 +1235,7 @@ static int ai__cache_load(const char *path) {
         return ai__fail(AI_EIO, "cannot read cache %s: %s", path, strerror(errno));
     }
     tld_strbuf *line = NULL;
-    if (tld_strbuf_alloc(&line, 4096) != OK) {
+    if (tld_strbuf_alloc(&line, 4096) != TLD_OK) {
         fclose(f);
         return ai__nomem();
     }
@@ -1248,7 +1248,7 @@ static int ai__cache_load(const char *path) {
         for (;;) {
             char *nl = memchr(s, '\n', (size_t)(buf + got - s));
             if (nl) *nl = 0;
-            if (tld_strbuf_append(line, s) != OK) {
+            if (tld_strbuf_append(line, s) != TLD_OK) {
                 rc = ai__nomem();
                 break;
             }
@@ -1263,7 +1263,7 @@ static int ai__cache_load(const char *path) {
     if (!rc) rc = ai__cache_line(line, &skipped); /* last line without '\n' */
     tld_strbuf_free(line);
     fclose(f);
-    if (!rc && skipped) WARNING_MSG("tld_ai: skipped %d damaged line(s) in cache %s", skipped, path);
+    if (!rc && skipped) tld_warn("tld_ai: skipped %d damaged line(s) in cache %s", skipped, path);
     return rc;
 }
 
@@ -1450,7 +1450,7 @@ static int ai__dechunk(const char *s, size_t n, tld_strbuf *out) {
         i++;
         if (sz == 0) return 1; /* trailers are ignored */
         if (sz > n - i || n - i - sz < 2) return 0; /* no sz + 2: it wraps on 32-bit */
-        if (tld_strbuf_append_n(out, s + i, sz) != OK) return -2;
+        if (tld_strbuf_append_n(out, s + i, sz) != TLD_OK) return -2;
         i += sz;
         if (s[i] == '\r') i++;
         if (i >= n) return 0;
@@ -1492,14 +1492,14 @@ static int ai__http(const char *method, const char *path, const char *body,
              "%s %s%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: tld_ai.h/" AI_VERSION
              "\r\nAccept: application/json\r\nConnection: close\r\n",
              method, ai__c->base, path, ai__c->authority);
-    if (tld_strbuf_alloc(&req, (int)(blen + 512)) != OK || tld_strbuf_append(req, line) != OK)
+    if (tld_strbuf_alloc(&req, (int)(blen + 512)) != TLD_OK || tld_strbuf_append(req, line) != TLD_OK)
         goto nomem;
     if (body) {
         snprintf(line, sizeof line,
                  "Content-Type: application/json\r\nContent-Length: %zu\r\n", blen);
-        if (tld_strbuf_append(req, line) != OK) goto nomem;
+        if (tld_strbuf_append(req, line) != TLD_OK) goto nomem;
     }
-    if (tld_strbuf_append(req, "\r\n") != OK || (body && tld_strbuf_append(req, body) != OK))
+    if (tld_strbuf_append(req, "\r\n") != TLD_OK || (body && tld_strbuf_append(req, body) != TLD_OK))
         goto nomem;
     if (ai__send_all(fd, TLD_STR(req), (size_t)req->len, deadline)) {
         if (errno == ETIMEDOUT)
@@ -1510,7 +1510,7 @@ static int ai__http(const char *method, const char *path, const char *body,
         goto done;
     }
 
-    if (tld_strbuf_alloc(&raw, 16384) != OK) goto nomem;
+    if (tld_strbuf_alloc(&raw, 16384) != TLD_OK) goto nomem;
     char buf[16384];
     long hdr = -1, clen = -1;
     int chunked = 0, status = 0, complete = 0;
@@ -1538,7 +1538,7 @@ static int ai__http(const char *method, const char *path, const char *body,
         }
         buf[k] = 0;
         long from = raw->len > 3 ? raw->len - 3 : 0;
-        if (tld_strbuf_append(raw, buf) != OK) goto nomem;
+        if (tld_strbuf_append(raw, buf) != TLD_OK) goto nomem;
         if (raw->len > AI__MAX_BODY) {
             ai__fail(AI_EHTTP, "%s %s: reply larger than %d bytes", method, path,
                      AI__MAX_BODY);
@@ -1570,7 +1570,7 @@ static int ai__http(const char *method, const char *path, const char *body,
             break;
         }
         if (chunked && raw->len >= 5 && !strcmp(TLD_STR(raw) + raw->len - 5, "0\r\n\r\n")) {
-            if (!res && tld_strbuf_alloc(&res, raw->len) != OK) goto nomem;
+            if (!res && tld_strbuf_alloc(&res, raw->len) != TLD_OK) goto nomem;
             int d = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), res);
             if (d == -2) goto nomem;
             if (d == 1) {
@@ -1584,7 +1584,7 @@ static int ai__http(const char *method, const char *path, const char *body,
         goto done;
     }
     if (complete != 2) {
-        if (!res && tld_strbuf_alloc(&res, raw->len - (int)hdr + 1) != OK) goto nomem;
+        if (!res && tld_strbuf_alloc(&res, raw->len - (int)hdr + 1) != TLD_OK) goto nomem;
         if (chunked) {
             int d = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), res);
             if (d == -2) goto nomem;
@@ -1600,7 +1600,7 @@ static int ai__http(const char *method, const char *path, const char *body,
                 goto done;
             }
             if (clen >= 0) raw->str[hdr + clen] = 0;
-            if (tld_strbuf_append(res, TLD_STR(raw) + hdr) != OK) goto nomem;
+            if (tld_strbuf_append(res, TLD_STR(raw) + hdr) != TLD_OK) goto nomem;
         }
     }
     if (status != 200) {
@@ -1689,7 +1689,7 @@ static int ai__dig_lookup(const char *norm, char *digest, size_t dn) {
     int found = 0;
     ai__hkey(norm, hk, sizeof hk);
     pthread_mutex_lock(&ai__dig_mu);
-    if (ai__dig && tld_hash_get(ai__dig, hk, &v) == OK && v) {
+    if (ai__dig && tld_hash_get(ai__dig, hk, &v) == TLD_OK && v) {
         found = 1;
         snprintf(digest, dn, "%s", v);
     }
@@ -1708,7 +1708,7 @@ static int ai__model_info(const char *model, char *digest, size_t dn) {
     tld_json_obj *r = NULL;
     tld_json_arr *ms = NULL;
     if (ai__get("/api/tags", &r)) return -1;
-    if (tld_json_get_arr(r, "models", &ms) != OK) {
+    if (tld_json_get_arr(r, "models", &ms) != TLD_OK) {
         tld_json_obj_free(r);
         return ai__fail(AI_EPARSE, "GET /api/tags: no models list");
     }
@@ -1723,7 +1723,7 @@ static int ai__model_info(const char *model, char *digest, size_t dn) {
         char nm[300], key[900];
         if (ai__norm(name, nm, sizeof nm)) continue; /* longer than any name we can ask for */
         ai__hkey(nm, key, sizeof key);
-        if (tld_hash_add(&ai__dig, key, dg ? dg : "") != OK) rc = ai__nomem();
+        if (tld_hash_add(&ai__dig, key, dg ? dg : "") != TLD_OK) rc = ai__nomem();
     }
     pthread_mutex_unlock(&ai__dig_mu);
     tld_json_obj_free(r);
@@ -1748,9 +1748,9 @@ static int ai__seen_next(const char *base) {
     const char *v = NULL;
     char s[24];
     int n = 0;
-    if (ai__seen && tld_hash_get(ai__seen, base, &v) == OK && v) n = atoi(v);
+    if (ai__seen && tld_hash_get(ai__seen, base, &v) == TLD_OK && v) n = atoi(v);
     snprintf(s, sizeof s, "%d", n + 1);
-    if (tld_hash_add(&ai__seen, base, s) != OK) return -1;
+    if (tld_hash_add(&ai__seen, base, s) != TLD_OK) return -1;
     return n + 1;
 }
 
@@ -1762,7 +1762,7 @@ static void ai__seen_release(const char *base, int occ) {
     const char *v = NULL;
     char s[24];
     pthread_mutex_lock(&ai__cache_mu);
-    if (ai__seen && tld_hash_get(ai__seen, base, &v) == OK && v && atoi(v) == occ) {
+    if (ai__seen && tld_hash_get(ai__seen, base, &v) == TLD_OK && v && atoi(v) == occ) {
         snprintf(s, sizeof s, "%d", occ - 1);
         tld_hash_add(&ai__seen, base, s); /* replaces in place, cannot grow */
     }
@@ -1793,7 +1793,7 @@ static int ai__append_line(const char *path, tld_strbuf *line) {
     if (end > 0 && (lseek(fd, end - 1, SEEK_SET) < 0 || read(fd, &last, 1) != 1))
         goto unlock;
     if (last != '\n' && ai__write_all(fd, "\n", 1)) goto unlock;
-    if (tld_strbuf_append_char(line, '\n') != OK) goto unlock;
+    if (tld_strbuf_append_char(line, '\n') != TLD_OK) goto unlock;
     rc = ai__write_all(fd, TLD_STR(line), (size_t)line->len);
 unlock:
     flock(fd, LOCK_UN);
@@ -1819,10 +1819,10 @@ static int ai__cache_entry(tld_strbuf **out, const char *key, const char *ep, co
         /* line and tl are compact {...}: drop line's '}' and tl's '{' and join */
         line->str[--line->len] = 0;
         const char *sep = line->len > 1 ? "," : "";
-        if (tld_strbuf_append(line, sep) != OK || tld_strbuf_append(line, "\"request\":") != OK ||
-            tld_strbuf_append(line, TLD_STR(rq)) != OK || tld_strbuf_append(line, ",\"response\":") != OK ||
-            tld_strbuf_append(line, TLD_STR(rs)) != OK || tld_strbuf_append(line, ",") != OK ||
-            tld_strbuf_append(line, TLD_STR(tl) + 1) != OK)
+        if (tld_strbuf_append(line, sep) != TLD_OK || tld_strbuf_append(line, "\"request\":") != TLD_OK ||
+            tld_strbuf_append(line, TLD_STR(rq)) != TLD_OK || tld_strbuf_append(line, ",\"response\":") != TLD_OK ||
+            tld_strbuf_append(line, TLD_STR(rs)) != TLD_OK || tld_strbuf_append(line, ",") != TLD_OK ||
+            tld_strbuf_append(line, TLD_STR(tl) + 1) != TLD_OK)
             rc = ai__nomem();
     }
     tld_json_obj_free(head);
@@ -1848,7 +1848,7 @@ static void ai__cache_store(const char *key, const char *ep, const char *model,
     char msg[512];
     ai__setstr(msg, sizeof msg, ai__t_err);
     if (ai__cache_entry(&line, key, ep, model, digest, req, resp, seconds, created)) {
-        WARNING_MSG("tld_ai: cannot write a cache entry: out of memory");
+        tld_warn("tld_ai: cannot write a cache entry: out of memory");
     } else {
         char path[1024] = "";
         int rc = 0, e = 0;
@@ -1859,7 +1859,7 @@ static void ai__cache_store(const char *key, const char *ep, const char *model,
             e = errno;
         }
         pthread_mutex_unlock(&ai__cache_mu);
-        if (rc) WARNING_MSG("tld_ai: cannot append to cache %s: %s", path, strerror(e));
+        if (rc) tld_warn("tld_ai: cannot append to cache %s: %s", path, strerror(e));
     }
     tld_strbuf_free(line);
     ai__t_st = err; /* the call itself succeeded */
@@ -1876,7 +1876,7 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
     ai__t_last.host = ai__kdup(ai__c->str[AI__S_HOST]);
     if ((model && !ai__t_last.model) || (ai__c->str[AI__S_HOST] && !ai__t_last.host))
         return NULL; /* out of memory, status set */
-    DEBUG_MSG("ai: %s %s @ %s", ep, model, ai__c->str[AI__S_HOST]);
+    tld_debug("ai: %s %s @ %s", ep, model, ai__c->str[AI__S_HOST]);
     if (ai__host_ok() || ai__server_up()) return NULL;
     if (ai__c->cache_on && ai__cache_open()) return NULL;
     char dg[200];
@@ -1893,7 +1893,7 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
         snprintf(key, sizeof key, "%s#%d", base, occ);
         const char *v = NULL;
         if (!fresh && !ai__c->fresh && ai__c->cache_on && ai__cache &&
-            tld_hash_get(ai__cache, key, &v) == OK && v && !(hit = strdup(v)))
+            tld_hash_get(ai__cache, key, &v) == TLD_OK && v && !(hit = strdup(v)))
             occ = -1;
     }
     pthread_mutex_unlock(&ai__cache_mu);
@@ -1914,7 +1914,7 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
             return NULL;
         }
         ai__t_last.from_cache = 1;
-        DEBUG_MSG("ai: %s answered from the cache", ep);
+        tld_debug("ai: %s answered from the cache", ep);
         return resp;
     }
 
@@ -1930,10 +1930,10 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
     tld_strbuf_free(body);
     if (rc) {
         ai__seen_release(base, occ);
-        DEBUG_MSG("ai: %s failed after %.1f s: %s", ep, ai__t_last.seconds, ai_error());
+        tld_debug("ai: %s failed after %.1f s: %s", ep, ai__t_last.seconds, ai_error());
         return NULL;
     }
-    DEBUG_MSG("ai: %s answered in %.1f s", ep, ai__t_last.seconds);
+    tld_debug("ai: %s answered in %.1f s", ep, ai__t_last.seconds);
     if (ai__c->cache_on) ai__cache_store(key, ep, model, dg, req, resp,
                                           ai__t_last.seconds);
     return resp;
@@ -1950,7 +1950,7 @@ static int ai__slurp(const char *path, const char *what, int missing_ok, tld_str
     *out = NULL;
     if (missing_ok && !tld_path_exists(path)) return 1;
     errno = 0;
-    if (tld_path_read(path, out) != OK) {
+    if (tld_path_read(path, out) != TLD_OK) {
         /* tld's message keeps errno */
         if (errno == ENOMEM) return ai__nomem();
         return ai__fail(AI_EIO, "cannot read %s %s", what, path);
@@ -2035,7 +2035,7 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
             else
                 rc = -1;
         }
-        if (!rc && !op && tld_json_obj_alloc(&op) != OK) rc = ai__nomem();
+        if (!rc && !op && tld_json_obj_alloc(&op) != TLD_OK) rc = ai__nomem();
         /* a key already present (built-in or earlier) is replaced, a new one appended */
         for (int i = 0; !rc && x && i < x->n; i++) {
             const char *k = TLD_STR(x->key[i]);
@@ -2043,7 +2043,7 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
                 rc = ai__fail(AI_EARG, "extra_options: option name \"%.100s\" is empty or contains '.' or '['", k);
                 break;
             }
-            if (tld_json_set_val(op, k, x->v[i]) != OK) rc = ai__nomem();
+            if (tld_json_set_val(op, k, x->v[i]) != TLD_OK) rc = ai__nomem();
         }
         tld_json_obj_free(x);
     }
@@ -2159,7 +2159,7 @@ static tld_json_obj *ai__schema(const ai_type *t) {
     tld_json_obj *s = NULL, *props = NULL;
     tld_json_arr *req = NULL;
     int rc = ai__put(&s, TLD_JSTR("type", "object"));
-    if (!rc && tld_json_obj_alloc(&props) != OK) rc = ai__nomem();
+    if (!rc && tld_json_obj_alloc(&props) != TLD_OK) rc = ai__nomem();
     for (int i = 0; !rc && i < t->n; i++) {
         tld_json_obj *p = NULL;
         rc = ai__put(&p, TLD_JSTR("type", js[t->f[i].kind])) ||
@@ -2207,22 +2207,22 @@ static int ai__unpack(void *out, tld_json_obj **jo, const ai_type *t, const char
         int b, bad = 0;
         switch (f->kind) {
         case AI_T_str:
-            if (tld_json_get_str(j, f->name, &s) != OK) bad = 1;
+            if (tld_json_get_str(j, f->name, &s) != TLD_OK) bad = 1;
             else if (!dst) rc = ai__put(&res, TLD_JSTR(f->name, s));
             else if (!(*(const char **)dst = strdup(s))) rc = ai__nomem();
             break;
         case AI_T_num:
-            if (tld_json_get_num(j, f->name, &d) != OK) bad = 1;
+            if (tld_json_get_num(j, f->name, &d) != TLD_OK) bad = 1;
             else if (!dst) rc = ai__put(&res, TLD_JNUM(f->name, d));
             else *(double *)dst = d;
             break;
         case AI_T_int:
-            if (tld_json_get_int(j, f->name, &v) != OK || v < LONG_MIN || v > LONG_MAX) bad = 1;
+            if (tld_json_get_int(j, f->name, &v) != TLD_OK || v < LONG_MIN || v > LONG_MAX) bad = 1;
             else if (!dst) rc = ai__put(&res, TLD_JINT(f->name, (long)v));
             else *(long *)dst = (long)v;
             break;
         case AI_T_bool:
-            if (tld_json_get_bool(j, f->name, &b) != OK) bad = 1;
+            if (tld_json_get_bool(j, f->name, &b) != TLD_OK) bad = 1;
             else if (!dst) rc = ai__put(&res, TLD_JBOOL(f->name, b));
             else *(int *)dst = b;
             break;
@@ -2271,7 +2271,7 @@ static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai
                                             : (o->retries > 0 ? o->retries : 2));
     for (int k = 0; k < tries && rc; k++) {
         tld_json_obj *fmt_copy = NULL;
-        if (tld_json_obj_copy(&fmt_copy, sch) != OK) {
+        if (tld_json_obj_copy(&fmt_copy, sch) != TLD_OK) {
             ai__nomem();
             break;
         }
@@ -2441,7 +2441,7 @@ static tld_json_obj *ai__decide(const ai_opts *call, const char *name, const cha
         if (r) {
             ai__t_last.prompt_tokens = ai__long(r, "usage.input_tokens");
             ai__t_last.output_tokens = ai__long(r, "usage.output_tokens");
-            if (tld_json_get_obj(r, path, ans) != OK) {
+            if (tld_json_get_obj(r, path, ans) != TLD_OK) {
                 ai__fail(AI_EPARSE, "/v1/systemone: no answer for %s", name);
                 tld_json_obj_free(r);
                 r = NULL;
@@ -2466,7 +2466,7 @@ static int ai__choose_impl(const char *name, const char *question, const ai_labe
     if (!r) return -1;
     const char *c = ai__str(a, "choice");
     tld_json_obj *pr = NULL;
-    int have_p = tld_json_get_obj(a, "probabilities", &pr) == OK, idx = -1;
+    int have_p = tld_json_get_obj(a, "probabilities", &pr) == TLD_OK, idx = -1;
     for (int i = 0; i < n; i++) {
         if (c && !strcmp(c, L[i].name)) idx = i;
         p[i] = have_p ? ai__num(pr, L[i].name, 0) : 0;
@@ -2655,7 +2655,7 @@ static ai_vecs ai__embed_impl(const ai_opts *call, const char *const *texts, int
     if (!r) return out;
     ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
     tld_json_arr *rows = NULL;
-    int got = tld_json_get_arr(r, "embeddings", &rows) == OK ? rows->n : 0;
+    int got = tld_json_get_arr(r, "embeddings", &rows) == TLD_OK ? rows->n : 0;
     int dim = got > 0 && rows->v[0]->type == TLD_JSON_ARR && rows->v[0]->value.arr
                   ? rows->v[0]->value.arr->n
                   : 0;
@@ -2820,7 +2820,7 @@ static const char *ai__review_impl(const char *what, const char *payload) {
                 ai__fail(AI_ESCHEMA, "review %s is done but has no string answer", path);
             else {
                 ai__fail(AI_OK, "review still open: %s (%s)", path, what);
-                LOG_MSG("tld_ai: review still open: %s: %s", path, what);
+                tld_log("tld_ai: review still open: %s: %s", path, what);
             }
         }
         tld_json_obj_free(o);
@@ -2833,7 +2833,7 @@ static const char *ai__review_impl(const char *what, const char *payload) {
             ai__fail(AI_EIO, "cannot create %s: %s", dir, strerror(errno));
         else if (!(ai__put(&o, TLD_JSTR("what", what)) || ai__put(&o, TLD_JSTR("payload", payload)) ||
                    ai__put(&o, TLD_JSTR("status", "open")) || ai__put(&o, TLD_JNULL("answer")) ||
-                   ai__dump(o, &txt, 1) || tld_strbuf_append_char(txt, '\n') != OK)) {
+                   ai__dump(o, &txt, 1) || tld_strbuf_append_char(txt, '\n') != TLD_OK)) {
             FILE *f = fopen(tmp, "wb");
             int bad = !f || fwrite(TLD_STR(txt), 1, (size_t)txt->len, f) != (size_t)txt->len;
             if (f && fclose(f)) bad = 1;
@@ -2842,7 +2842,7 @@ static const char *ai__review_impl(const char *what, const char *payload) {
                 remove(tmp);
             } else {
                 ai__fail(AI_OK, "review opened: %s (%s)", path, what);
-                LOG_MSG("tld_ai: review opened: %s: %s", path, what);
+                tld_log("tld_ai: review opened: %s: %s", path, what);
             }
         }
         tld_json_obj_free(o);

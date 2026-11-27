@@ -5,15 +5,15 @@
 
 static inline void show_call(const char *what, int ok) {
     const ai_info *in = ai_last();
-    KV_MSG("call", "%s", what);
-    if (in->model) KV_MSG("model", "%s", in->model);
-    if (in->host) KV_MSG("host", "%s", in->host);
+    tld_kv("call", "%s", what);
+    if (in->model) tld_kv("model", "%s", in->model);
+    if (in->host) tld_kv("host", "%s", in->host);
     if (!ok)
-        KV_MSG("failed", "%s", ai_error());
+        tld_kv("failed", "%s", ai_error());
     else if (in->from_cache)
-        OK_MSG("answered from the cache");
+        tld_success("answered from the cache");
     else
-        OK_MSG("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
+        tld_success("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
                in->prompt_tokens, in->output_tokens);
 }
 

@@ -21,18 +21,18 @@ int tld_quantile_normalise(double **data, int n, int m)
 
         double sum = 0.0;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(n > 0, "Need at least one row");
-        ASSERT(m > 0, "Need at least one column");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(n > 0, "Need at least one row");
+        TLD__ASSERT(m > 0, "Need at least one column");
 
         for(int i = 0; i < n; i++){
                 for(int j = 0; j < m; j++){
-                        ASSERT(!isnan(data[i][j]), "NaN at row %d column %d", i, j);
+                        TLD__ASSERT(!isnan(data[i][j]), "NaN at row %d column %d", i, j);
                 }
         }
 
-        galloc(&data_rank,n,m);
-        MMALLOC(l, sizeof(tld__qnorm_item) * (size_t) n);
+        TLD__RUN(tld_galloc(&data_rank,n,m));
+        TLD__MMALLOC(l, sizeof(tld__qnorm_item) * (size_t) n);
 
         /* Sorted values of each column */
         for(int column = 0; column < m; column++){
@@ -82,17 +82,17 @@ int tld_quantile_normalise(double **data, int n, int m)
                 }
         }
 
-        gfree(data_rank);
-        MFREE(l);
-        return OK;
+        tld_gfree(data_rank);
+        TLD__MFREE(l);
+        return TLD_OK;
 ERROR:
         if(data_rank){
-                gfree(data_rank);
+                tld_gfree(data_rank);
         }
         if(l){
-                MFREE(l);
+                TLD__MFREE(l);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__qnorm_item_cmp (const void *a, const void *b)

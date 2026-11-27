@@ -1,4 +1,4 @@
-/* tld.h - single-header C toolbox: allocation and error macros, terminal messages,
+/* tld.h - single-header C toolbox: terminal messages, typed arrays and matrices,
  * strings, a hash map, JSON, random numbers, statistics, sorting, a k-d tree,
  * approximate string search, a thread pool, text templates and file helpers.
  *
@@ -16,41 +16,40 @@
  *   realpath); macOS and Linux. Build: cc -std=c11 prog.c -lm -lpthread.
  *
  * ERRORS
- *   A function that can fail returns int: OK (0) on success, FAIL (1) on failure, with
- *   its results in pointer arguments; one that returns a pointer returns NULL on
+ *   A function that can fail returns int: TLD_OK (0) on success, TLD_FAIL (1) on failure,
+ *   with its results in pointer arguments; one that returns a pointer returns NULL on
  *   failure. Failures print an ERROR line (time, message, file and line) to stderr;
- *   lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return FAIL
+ *   lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return TLD_FAIL
  *   silently. Yes/no questions (tld_path_exists, tld_path_is_dir, tld_nearly_equal_*,
  *   tld_term_has_color) return 1 or 0, and a few functions return a plain value; each
  *   one says so. Nothing exits or aborts.
  *
  *   A NULL pointer argument is an error unless the function's comment allows it: an
- *   ERROR line and the failure value (FAIL, NULL, 0 for a 1/0 answer, NaN for a double
- *   result, -1 for an index). The free functions ignore NULL, like free().
+ *   ERROR line and the failure value (TLD_FAIL, NULL, 0 for a 1/0 answer, NaN for a
+ *   double result, -1 for an index). The free functions ignore NULL, like free().
  *
- *   RUN(call), ASSERT(test, fmt, ...), ERROR_MSG(fmt, ...) and the allocation macros
- *   MMALLOC, MREALLOC, MMALLOC_ALIGNED and galloc jump to a label named ERROR in the
- *   calling function on failure. The usual shape of a function:
+ *   Error handling is plain C: check each call and write what happens next. No macro of
+ *   tld.h returns, jumps or exits. The usual shape of a function that owns something:
  *
  *       int load(const char *path, tld_strbuf **out)
  *       {
  *               tld_strbuf *b = NULL;
- *               ASSERT(path != NULL, "No path");
- *               RUN(tld_strbuf_alloc(&b, 256));
- *               RUN(tld_strbuf_append(b, path));
+ *               if(tld_strbuf_alloc(&b, 256) != TLD_OK) goto fail;
+ *               if(tld_strbuf_append(b, path) != TLD_OK) goto fail;
  *               *out = b;
- *               return OK;
- *       ERROR:
+ *               return TLD_OK;
+ *       fail:
  *               tld_strbuf_free(b);
- *               return FAIL;
+ *               return TLD_FAIL;
  *       }
  *
- *   Initialise every pointer to NULL: MMALLOC refuses a non-NULL pointer, and the
- *   cleanup after ERROR: may run before an allocation happened.
+ *   Initialise every pointer to NULL, so the cleanup may run before an allocation
+ *   happened. The failing call has already printed why; to add a line of your own use
+ *   tld_error(fmt, ...), which prints and does nothing else.
  *
- *   LOG_MSG, WARNING_MSG, ERROR_MSG, ASSERT and the rich-output calls take a printf
- *   format, checked by the compiler. Print text from users or files with "%s", never as
- *   the format itself: LOG_MSG("%s", line), not LOG_MSG(line).
+ *   tld_log, tld_warn, tld_error and the rich-output calls take a printf format, checked
+ *   by the compiler. Print text from users or files with "%s", never as the format
+ *   itself: tld_log("%s", line), not tld_log(line).
  *
  * MEMORY
  *   Objects come from an allocator (tld_strbuf_alloc(&b, ...), tld_hash_alloc,
@@ -58,8 +57,10 @@
  *   to the caller, who frees them with the matching free function (tld_strbuf_free,
  *   tld_hash_free, tld_kdtree_free, tld_rng_free, tld_json_obj_free, ...); every free
  *   function accepts NULL.
- *   galloc memory is freed with gfree, MMALLOC memory with MFREE, never with free();
- *   both set the pointer to NULL, so freeing again on an error path is harmless.
+ *   tld_galloc memory is freed with tld_gfree, never with free(); tld_gfree sets the
+ *   pointer to NULL, so freeing again on a cleanup path is harmless. A plain array a
+ *   function hands back (the matches of tld_bpm_find) is freed with free(); each such
+ *   function says so.
  *   Pointers handed out by an object (tld_hash_get, tld_json_get_str, ...) are borrowed
  *   and const: valid until that object changes or is freed; never write through them
  *   or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
@@ -71,7 +72,7 @@
  *   timer keep global state.
  *
  * ENVIRONMENT
- *   TLD_VERBOSE  0 errors only, 1 normal (default), 2 also DEBUG_MSG lines
+ *   TLD_VERBOSE  0 errors only, 1 normal (default), 2 also tld_debug lines
  *   NO_COLOR     set and non-empty: no colour on stderr (likewise TERM=dumb)
  *
  * LIMITATIONS
@@ -114,10 +115,9 @@
 #include <math.h>
 
 /* ---- src/core/tld-core.h ---- */
-/* core: return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that
- * jump to a local ERROR label, timestamped log messages and rich terminal output on
- * stderr. No message changes errno, so code can log and then report it. Every other
- * module builds on these. */
+/* core: the return codes TLD_OK and TLD_FAIL, timestamped log, warning and error
+ * messages and rich terminal output on stderr. No message changes errno, so code can log
+ * and then report it. Every other module builds on these. */
 #ifndef TLD_CORE_H
 #define TLD_CORE_H
 
@@ -134,6 +134,44 @@
 #define TLD_API extern "C"
 #else
 #define TLD_API extern
+/* Internal, for the implementation of tld only: the three macros below end in goto ERROR,
+ * so a function that uses one needs an ERROR: label. Programs check return codes
+ * themselves (see TLD_OK).
+ *
+ * TLD__ERROR_MSG(fmt, ...): print a timestamped ERROR line with file and line to stderr
+ * (always, whatever TLD_VERBOSE says) and goto ERROR. The enclosing function needs an
+ * ERROR: label. */
+#define TLD__ERROR_MSG(...) do {                                     \
+                TLD__LITERAL(__VA_ARGS__);                      \
+                tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
+                goto ERROR;                                     \
+        }while (0)
+
+/* The string literal "Function \"x\" failed." with x macro-expanded; used by TLD__RUN. */
+#define TLD__FAILED(x)  "Function \"" TLD__TOSTRING(x) "\" failed."
+
+/* TLD__RUN(EXP): evaluate EXP (a call returning TLD_OK/TLD_FAIL); if it is not TLD_OK, print
+ * Function "EXP" failed. as an ERROR line with file and line and goto ERROR. The
+ * enclosing function needs an ERROR: label. */
+#define TLD__RUN(EXP) do {                                           \
+                if((EXP) != TLD_OK){                                \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "%s", TLD__FAILED(EXP)); \
+                        goto ERROR;                             \
+                }                                               \
+        } while (0)
+
+/* TLD__ASSERT(TEST, fmt, ...): if TEST is false, print "Assertion failed: TEST" and the
+ * printf-style message as ERROR lines (with file and line) and goto ERROR. The message
+ * is required. Active in all builds; the enclosing function needs an ERROR: label. */
+#define TLD__ASSERT(TEST,...) do {                                   \
+                TLD__LITERAL(__VA_ARGS__);                      \
+                if(!(TEST)) {                                   \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "Assertion failed: %s", #TEST); \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
+                        goto ERROR;                             \
+                }                                               \
+        } while (0)
+
 #endif
 #endif
 
@@ -142,10 +180,18 @@
 #define TLD__STRINGIFY(x) #x
 #define TLD__TOSTRING(x) TLD__STRINGIFY(x)
 
-/* Return codes of every tld function that can fail: OK (0) on success, FAIL (1) on
- * failure. Compare with == OK; do not use the result as a boolean. */
-#define OK              0
-#define FAIL            1
+/* Return codes of every tld function that can fail: TLD_OK (0) on success, TLD_FAIL (1) on
+ * failure. Check each call and decide what happens next; no tld macro returns or jumps
+ * for you:
+ *
+ *   tld_strbuf *b = NULL;
+ *   if(tld_strbuf_alloc(&b, 64) != TLD_OK){
+ *           return 1;
+ *   }
+ *   tld_strbuf_free(b);
+ */
+#define TLD_OK              0
+#define TLD_FAIL            1
 
 /* Smaller / larger of a and b, with the usual arithmetic conversions (int and double
  * give double). Each argument is evaluated exactly once, so TLD_MAX(i++, n) is safe.
@@ -165,7 +211,7 @@
  * "" fmt only compiles for a literal, and the check costs nothing at run time. A
  * compile error at TLD__LITERAL means text was passed as the format, which would
  * read or write random memory if it contained a %: print it with "%s" instead,
- * e.g. LOG_MSG("%s", text). */
+ * e.g. tld_log("%s", text). */
 #define TLD__LITERAL_FIRST(f, ...) f
 #define TLD__LITERAL(...) ((void)sizeof("" TLD__LITERAL_FIRST(__VA_ARGS__, ~)))
 
@@ -174,53 +220,32 @@
 #define TLD__MSG_WARNING 1
 #define TLD__MSG_ERROR 2
 
-/* Print a timestamped message of type MESSAGE_TYPE_* (printf-style, newline added) to
- * stderr. LOG and WARNING lines are dropped when TLD_VERBOSE=0; errors never are. */
+/* tld_log(fmt, ...) / tld_warn(fmt, ...): print a timestamped LOG or WARNING line
+ * (printf-style, newline added) to stderr. Silent when TLD_VERBOSE=0.
+ * tld_error(fmt, ...): print a timestamped ERROR line that also names the file and line
+ * of the call, always, whatever TLD_VERBOSE says. All three only print: they do not
+ * return, jump or exit, so the caller writes what happens next.
+ *
+ *   const char *path = "/";
+ *   tld_log("checking %s", path);
+ *   if(!tld_path_is_dir(path)){
+ *           tld_error("%s is not a directory", path);
+ *           return 1;
+ *   }
+ */
+#define tld_log(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_LOG, __VA_ARGS__))
+#define tld_warn(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_WARNING, __VA_ARGS__))
+#define tld_error(...) (TLD__LITERAL(__VA_ARGS__), \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__))
+
+/* The functions behind tld_log, tld_warn and tld_error: print a timestamped message of
+ * type TLD__MSG_* (printf-style, newline added) to stderr; tld__message_at adds file and
+ * line to an ERROR line. LOG and WARNING lines are dropped when TLD_VERBOSE=0; errors
+ * never are. Use the macros. */
 TLD_API void tld__message(uint8_t type, const char *format, ...)
         __attribute__((format(printf, 2, 3)));
-
-/* Like tld__message; an ERROR line also names file and line. Used by the macros. */
 TLD_API void tld__message_at(uint8_t type, const char *file, int line, const char *format, ...)
         __attribute__((format(printf, 4, 5)));
-
-/* LOG_MSG(fmt, ...) / WARNING_MSG(fmt, ...): print a timestamped LOG or WARNING line
- * (printf-style, newline added) to stderr and continue. Silent when TLD_VERBOSE=0. */
-#define LOG_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_LOG, __VA_ARGS__))
-#define WARNING_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_WARNING, __VA_ARGS__))
-
-/* ERROR_MSG(fmt, ...): print a timestamped ERROR line with file and line to stderr
- * (always, whatever TLD_VERBOSE says) and goto ERROR. The enclosing function needs an
- * ERROR: label. */
-#define ERROR_MSG(...) do {                                     \
-                TLD__LITERAL(__VA_ARGS__);                      \
-                tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
-                goto ERROR;                                     \
-        }while (0)
-
-/* The string literal "Function \"x\" failed." with x macro-expanded; used by RUN. */
-#define TLD__FAILED(x)  "Function \"" TLD__TOSTRING(x) "\" failed."
-
-/* RUN(EXP): evaluate EXP (a call returning OK/FAIL); if it is not OK, print
- * Function "EXP" failed. as an ERROR line with file and line and goto ERROR. The
- * enclosing function needs an ERROR: label. */
-#define RUN(EXP) do {                                           \
-                if((EXP) != OK){                                \
-                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "%s", TLD__FAILED(EXP)); \
-                        goto ERROR;                             \
-                }                                               \
-        } while (0)
-
-/* ASSERT(TEST, fmt, ...): if TEST is false, print "Assertion failed: TEST" and the
- * printf-style message as ERROR lines (with file and line) and goto ERROR. The message
- * is required. Active in all builds; the enclosing function needs an ERROR: label. */
-#define ASSERT(TEST,...) do {                                   \
-                TLD__LITERAL(__VA_ARGS__);                      \
-                if(!(TEST)) {                                   \
-                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "Assertion failed: %s", #TEST); \
-                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
-                        goto ERROR;                             \
-                }                                               \
-        } while (0)
 
 /* The TLD_VERBOSE level: 0, 1 (the default, also for unset or unparsable values) or 2.
  * A single digit is accepted; the variable is read on every call. */
@@ -233,28 +258,28 @@ TLD_API int tld_term_has_color(void);
 /* Rich terminal output. Everything goes to stderr, so stdout keeps only a program's
  * results. Colour and symbols are used only when stderr is a terminal and NO_COLOR is
  * not set. TLD_VERBOSE sets how much is shown: 0 errors only, 1 normal (default),
- * 2 also DEBUG_MSG lines.
+ * 2 also tld_debug lines.
  *
  *   int n = 40;
- *   SECTION_MSG("Aligning %d sequences", n);   // ── Aligning 40 sequences ────────
- *   KV_MSG("model", "%s", "inkling-2-mini");   //    model     inkling-2-mini
- *   OK_MSG("done in %.1f s", 1.9);             //  ✓ done in 1.9 s
- *   DEBUG_MSG("seed %u", 42u);                 //  · seed 42      (TLD_VERBOSE=2)
+ *   tld_section("Aligning %d sequences", n);   // ── Aligning 40 sequences ────────
+ *   tld_kv("model", "%s", "inkling-2-mini");   //    model     inkling-2-mini
+ *   tld_success("done in %.1f s", 1.9);        //  ✓ done in 1.9 s
+ *   tld_debug("seed %u", 42u);                 //  · seed 42      (TLD_VERBOSE=2)
  *   for(int i = 0; i < n; i++){
  *           tld_progress(i + 1, n, "aligning");   // aligning [####....]  58% 23/40
  *   }
  */
-#define SECTION_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__section(__VA_ARGS__))
-#define KV_MSG(KEY, ...) (TLD__LITERAL(__VA_ARGS__), tld__kv(KEY, __VA_ARGS__))
-#define OK_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__ok(__VA_ARGS__))
-#define DEBUG_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__debug(__VA_ARGS__))
+#define tld_section(...) (TLD__LITERAL(__VA_ARGS__), tld__section(__VA_ARGS__))
+#define tld_kv(KEY, ...) (TLD__LITERAL(__VA_ARGS__), tld__kv(KEY, __VA_ARGS__))
+#define tld_success(...) (TLD__LITERAL(__VA_ARGS__), tld__success(__VA_ARGS__))
+#define tld_debug(...) (TLD__LITERAL(__VA_ARGS__), tld__debug(__VA_ARGS__))
 
-/* The functions behind SECTION_MSG, KV_MSG, OK_MSG and DEBUG_MSG (printf-style, a
+/* The functions behind tld_section, tld_kv, tld_success and tld_debug (printf-style, a
  * newline is added). Use the macros. */
 TLD_API void tld__section(const char *format, ...) __attribute__((format(printf, 1, 2)));
 TLD_API void tld__kv(const char *key, const char *format, ...)
         __attribute__((format(printf, 2, 3)));
-TLD_API void tld__ok(const char *format, ...) __attribute__((format(printf, 1, 2)));
+TLD_API void tld__success(const char *format, ...) __attribute__((format(printf, 1, 2)));
 TLD_API void tld__debug(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 /* Progress of a loop: call with done = 1..total. On a terminal one line is redrawn
@@ -262,66 +287,183 @@ TLD_API void tld__debug(const char *format, ...) __attribute__((format(printf, 1
  * meant to be called from several threads at once. */
 TLD_API void tld_progress(long done, long total, const char *label);
 
+/* Internal, for the implementation of tld only: the three macros below end in goto ERROR,
+ * so a function that uses one needs an ERROR: label. Programs check return codes
+ * themselves (see TLD_OK).
+ *
+ * TLD__ERROR_MSG(fmt, ...): print a timestamped ERROR line with file and line to stderr
+ * (always, whatever TLD_VERBOSE says) and goto ERROR. The enclosing function needs an
+ * ERROR: label. */
+#define TLD__ERROR_MSG(...) do {                                     \
+                TLD__LITERAL(__VA_ARGS__);                      \
+                tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
+                goto ERROR;                                     \
+        }while (0)
+
+/* The string literal "Function \"x\" failed." with x macro-expanded; used by TLD__RUN. */
+#define TLD__FAILED(x)  "Function \"" TLD__TOSTRING(x) "\" failed."
+
+/* TLD__RUN(EXP): evaluate EXP (a call returning TLD_OK/TLD_FAIL); if it is not TLD_OK, print
+ * Function "EXP" failed. as an ERROR line with file and line and goto ERROR. The
+ * enclosing function needs an ERROR: label. */
+#define TLD__RUN(EXP) do {                                           \
+                if((EXP) != TLD_OK){                                \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "%s", TLD__FAILED(EXP)); \
+                        goto ERROR;                             \
+                }                                               \
+        } while (0)
+
+/* TLD__ASSERT(TEST, fmt, ...): if TEST is false, print "Assertion failed: TEST" and the
+ * printf-style message as ERROR lines (with file and line) and goto ERROR. The message
+ * is required. Active in all builds; the enclosing function needs an ERROR: label. */
+#define TLD__ASSERT(TEST,...) do {                                   \
+                TLD__LITERAL(__VA_ARGS__);                      \
+                if(!(TEST)) {                                   \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, "Assertion failed: %s", #TEST); \
+                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \
+                        goto ERROR;                             \
+                }                                               \
+        } while (0)
+
 #endif
 /* ---- src/alloc/tld-alloc.h ---- */
-/* alloc: checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which
- * allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All
- * allocation macros goto ERROR on failure. */
+/* alloc: tld_galloc and tld_gfree, zeroed, typed 1D arrays and 2D matrices that remember
+ * their dimensions. For any other memory use malloc, calloc, realloc and free. */
 #ifndef TLD_ALLOC_H
 #define TLD_ALLOC_H
 
 #include <string.h>
 #include <stdlib.h>
 
-/* MMALLOC(p, size): p = malloc(size), zero-filled. p must be NULL beforehand and size
+/* tld_galloc(&a, n): a = zeroed array of n elements of a's element type.
+ * tld_galloc(&m, n, k): m = zeroed n x k matrix, used as m[i][j]; the rows share one
+ * contiguous block. Any element type (numbers, pointers, structs) whose alignment malloc
+ * provides; a more strictly aligned type is a compile error. An expression: TLD_OK, or
+ * TLD_FAIL with an ERROR line (n < 1, k < 0, a size that overflows, no memory), and
+ * then the pointer is unchanged; the compiler warns when the result is not used. The
+ * pointer should be NULL beforehand (an existing block is not freed or resized). Free
+ * with tld_gfree; tld_galloc_dim1 and tld_galloc_dim2 give the dimensions back.
+ *
+ *   double **m = NULL;
+ *   if(tld_galloc(&m, 3, 4) != TLD_OK){
+ *           return 1;
+ *   }
+ *   m[2][3] = 1.0;
+ *   tld_gfree(m);
+ */
+#define tld_galloc(...) TLD__GALLOC_ARGS(__VA_ARGS__)
+
+/* tld_gfree(p): free memory from tld_galloc (1D or 2D) and set p to NULL, so a second
+ * tld_gfree(p) on a cleanup path is harmless. p must be an lvalue (a variable, field or
+ * element); a NULL p is fine. Never pass tld_galloc memory to free(). */
+#define tld_gfree(a)                                                    \
+        do {                                                            \
+                tld__gfree(a);                                          \
+                (a) = NULL;                                             \
+        } while (0)
+
+/* Dimensions of a tld_galloc block: rows (n) into *d, and columns (k, 0 for a 1D array)
+ * into *d. TLD_FAIL if ptr is NULL. Only valid for memory from tld_galloc. */
+TLD_API int tld_galloc_dim1(void *ptr, uint32_t *d);
+TLD_API int tld_galloc_dim2(void *ptr, uint32_t *d);
+
+/* The function behind tld_gfree: frees a tld_galloc block and its 2D data block. NULL is
+ * ignored. */
+TLD_API void tld__gfree(void *p);
+
+/* Argument counting for tld_galloc: TLD__NARG3(...) is the number of its 1 to 3
+ * arguments. */
+#define TLD__XARG3(_0, _1, _2, _3, ...) _3
+#define TLD__NARG3(...) TLD__XARG3(__VA_ARGS__, 3, 2, 1, 0)
+
+/* A compile error when the element type T needs more alignment than malloc gives. */
+#define TLD__GALLOC_ALIGN(T)                                            \
+        ((void)sizeof(struct {                                          \
+                _Static_assert(_Alignof(__typeof__(T)) <= _Alignof(max_align_t), \
+                               "tld_galloc: element type aligned beyond malloc"); \
+                char tld__unused;                                       \
+        }))
+
+/* tld_galloc with 1 argument (an error: too few), with 2 (a 1D array) and with 3 (a 2D
+ * matrix). Use tld_galloc. */
+#define TLD__XGALLOC_ARGS_1(a) tld__galloc_too_few()
+#define TLD__XGALLOC_ARGS_2(a, b)                                       \
+        (TLD__GALLOC_ALIGN(**(a)),                                      \
+         tld__galloc_set((a), sizeof(*(a)), sizeof(**(a)), sizeof(**(a)), (b), 0))
+#define TLD__XGALLOC_ARGS_3(a, b, c)                                    \
+        (TLD__GALLOC_ALIGN(***(a)),                                     \
+         tld__galloc_set((a), sizeof(*(a)), sizeof(**(a)), sizeof(***(a)), (b), (c)))
+
+/* Dispatch from tld_galloc to TLD__XGALLOC_ARGS_<number of arguments>. Use tld_galloc. */
+#define TLD__XXGALLOC_ARGS(N, ...) TLD__XGALLOC_ARGS_##N(__VA_ARGS__)
+#define TLD__XGALLOC_ARGS(N, ...) TLD__XXGALLOC_ARGS(N, __VA_ARGS__)
+#define TLD__GALLOC_ARGS(...) TLD__XGALLOC_ARGS(TLD__NARG3(__VA_ARGS__), __VA_ARGS__)
+
+/* Internal: called by tld_galloc with a single argument; prints an error, returns
+ * TLD_FAIL. */
+TLD_API int tld__galloc_too_few(void);
+
+/* Internal back end of tld_galloc: allocates a zeroed block of dim1 entries of rsize
+ * bytes behind a hidden header that records dim1 and dim2, with dim2 > 0 also a zeroed
+ * dim1 x dim2 data block of tsize-byte elements and the row pointers into it, and stores
+ * the block's address in the pointer out points to (psize is that pointer's size).
+ * TLD_FAIL with an ERROR line on failure (dim1 < 1, dim2 < 0, overflow, no memory). */
+TLD_API int tld__galloc_set(void *out, size_t psize, size_t rsize, size_t tsize, int dim1,
+                            int dim2) __attribute__((warn_unused_result));
+
+/* Internal, for the implementation of tld only: checked allocation macros that end in
+ * goto ERROR, so a function that uses one needs an ERROR: label. Programs use malloc,
+ * calloc, realloc and free.
+ *
+ * TLD__MMALLOC(p, size): p = malloc(size), zero-filled. p must be NULL beforehand and size
  * non-zero; either mistake, or running out of memory, prints an error and does goto
- * ERROR (the enclosing function needs an ERROR: label). Free with MFREE. */
-#define MMALLOC(p, size)                                                \
+ * ERROR (the enclosing function needs an ERROR: label). Free with TLD__MFREE. */
+#define TLD__MMALLOC(p, size)                                                \
         do {                                                            \
                 if ((p) != NULL) {                                      \
-                        ERROR_MSG("malloc on a nun-null pointer");      \
+                        TLD__ERROR_MSG("malloc on a nun-null pointer");      \
                 }                                                       \
                 if ((size) == 0) {                                      \
-                        ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
+                        TLD__ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
                 }                                                       \
                 if (((p) = malloc(size)) == NULL) {                     \
-                        ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
+                        TLD__ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
                 }                                                       \
                 memset(p, 0, size);                                     \
         } while (0)
 
-/* MMALLOC_ALIGNED: like MMALLOC, for a struct whose declaration asks for more alignment
+/* TLD__MMALLOC_ALIGNED: like TLD__MMALLOC, for a struct whose declaration asks for more alignment
  * than malloc guarantees (16 bytes on 64-bit), e.g. __attribute__((aligned(64))). Using
  * plain malloc for such a struct breaks the promise the declaration makes to the compiler
  * (undefined behaviour; UBSan reports "misaligned address ... requires 64 byte alignment").
- * Pass the struct's own alignment: MMALLOC_ALIGNED(p, sizeof(struct s), _Alignof(struct s)).
+ * Pass the struct's own alignment: TLD__MMALLOC_ALIGNED(p, sizeof(struct s), _Alignof(struct s)).
  * C11 aligned_alloc requires the size to be a multiple of the alignment, so the size is
- * rounded up. The block is freed with plain free(), so MFREE works unchanged. On failure
+ * rounded up. The block is freed with plain free(), so TLD__MFREE works unchanged. On failure
  * an error is printed and goto ERROR; the enclosing function needs an ERROR: label. */
-#define MMALLOC_ALIGNED(p, size, align)                                 \
+#define TLD__MMALLOC_ALIGNED(p, size, align)                                 \
         do {                                                            \
                 if ((p) != NULL) {                                      \
-                        ERROR_MSG("malloc on a nun-null pointer");      \
+                        TLD__ERROR_MSG("malloc on a nun-null pointer");      \
                 }                                                       \
                 if ((size) == 0) {                                      \
-                        ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
+                        TLD__ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
                 }                                                       \
                 if (((p) = aligned_alloc((align),                       \
                                          (((size) + (align) - 1) / (align)) * (align))) == NULL) { \
-                        ERROR_MSG("aligned malloc of size %zu (alignment %zu) failed", \
+                        TLD__ERROR_MSG("aligned malloc of size %zu (alignment %zu) failed", \
                                   (size_t)(size), (size_t)(align));     \
                 }                                                       \
                 memset(p, 0, size);                                     \
         } while (0)
 
-/* MREALLOC(p, size): resize p to size bytes (malloc when p is NULL). Bytes beyond the old
+/* TLD__MREALLOC(p, size): resize p to size bytes (malloc when p is NULL). Bytes beyond the old
  * size are not zeroed. On failure p is unchanged, an error is printed and goto ERROR;
  * size 0 is an error. The enclosing function needs an ERROR: label. */
-#define MREALLOC(p, size)                                               \
+#define TLD__MREALLOC(p, size)                                               \
         do {                                                            \
                 void *tmpp;                                             \
                 if ((size) == 0) {                                      \
-                        ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
+                        TLD__ERROR_MSG("malloc of size %zu failed", (size_t)(size)); \
                 }                                                       \
                 if ((p) == NULL) {                                      \
                         tmpp = malloc(size);                            \
@@ -331,109 +473,17 @@ TLD_API void tld_progress(long done, long total, const char *label);
                 if (tmpp != NULL) {                                     \
                         (p) = tmpp;                                     \
                 } else {                                                \
-                        ERROR_MSG("realloc for size %zu failed", (size_t)(size)); \
+                        TLD__ERROR_MSG("realloc for size %zu failed", (size_t)(size)); \
                 }                                                       \
         } while (0)
 
-/* MFREE(p): free(p) and set p to NULL. For memory from MMALLOC, MREALLOC or malloc (use
- * gfree for galloc memory). p must be an lvalue; a NULL p is fine. */
-#define MFREE(p)                                                        \
+/* TLD__MFREE(p): free(p) and set p to NULL. For memory from TLD__MMALLOC, TLD__MREALLOC or malloc (use
+ * tld_gfree for tld_galloc memory). p must be an lvalue; a NULL p is fine. */
+#define TLD__MFREE(p)                                                        \
         do {                                                            \
                 free(p);                                                \
                 (p) = NULL;                                             \
         } while (0)
-
-/* galloc(&a, n): a = zeroed array of n elements of a's element type.
- * galloc(&m, n, k): m = zeroed n x k matrix, used as m[i][j]; the rows share one
- * contiguous block. Any element type (numbers, pointers, structs) whose alignment malloc
- * provides; a more strictly aligned type is a compile error. The pointer should be NULL (an existing block is not freed or resized). On
- * failure an error is printed and goto ERROR. Free with gfree; tld_galloc_dim1/tld_galloc_dim2 give
- * the dimensions back. The enclosing function needs an ERROR: label. */
-#define galloc(...) TLD__GALLOC_ARGS(__VA_ARGS__)
-
-/* gfree(p): free memory from galloc (1D or 2D) and set p to NULL, like MFREE, so a
- * second gfree(p) on an error path is harmless. p must be an lvalue (a variable, field
- * or element); a NULL p is fine. Never pass galloc memory to free() or MFREE. */
-#define gfree(a)                                                        \
-        do {                                                            \
-                tld__gfree(a);                                            \
-                (a) = NULL;                                             \
-        } while (0)
-
-/* Dimensions of a galloc block: rows (n) into *d, and columns (k, 0 for a 1D array)
- * into *d. FAIL if ptr is NULL. Only valid for memory from galloc. */
-TLD_API int tld_galloc_dim1(void *ptr, uint32_t *d);
-TLD_API int tld_galloc_dim2(void *ptr, uint32_t *d);
-
-/* The function behind gfree: frees a galloc block and its 2D data block. NULL is
- * ignored. */
-TLD_API void tld__gfree(void *p);
-
-/* Argument counting for galloc: TLD__NARG3(...) is the number of its 1 to 3 arguments. */
-#define TLD__XARG3(_0, _1, _2, _3, ...) _3
-#define TLD__NARG3(...) TLD__XARG3(__VA_ARGS__, 3, 2, 1, 0)
-
-/* galloc with 1 argument (an error: too few) and with 2 (a 1D array). Use galloc. */
-#define TLD__XGALLOC_ARGS_1(a) tld__galloc_too_few()
-#define TLD__XGALLOC_ARGS_2(a, b)                                            \
-        do {                                                            \
-                _Static_assert(_Alignof(__typeof__(**(a))) <= _Alignof(max_align_t), \
-                               "galloc: element type aligned beyond malloc"); \
-                *(a) = tld__galloc(sizeof(__typeof__(**(a))),           \
-                                   sizeof(__typeof__(**(a))), (b), 0);  \
-                if (*(a) == NULL) {                                     \
-                        ERROR_MSG("Could not alloc 1D");                \
-                }                                                       \
-        } while (0)
-
-/* galloc with 3 arguments (a 2D matrix). Use galloc. tld__galloc returns the array of
- * row pointers (sizeof(T *) each); the data block (sizeof(T) per element) hangs off its
- * header. Row offsets are computed in size_t.
- * The local names are chosen so they cannot capture an identifier used in the caller's
- * (b) or (c). */
-#define TLD__XGALLOC_ARGS_3(a, b, c)                                         \
-        do {                                                            \
-                _Static_assert(_Alignof(__typeof__(***(a))) <= _Alignof(max_align_t), \
-                               "galloc: element type aligned beyond malloc"); \
-                const size_t tld_galloc_n_ = (size_t)(b);               \
-                const size_t tld_galloc_m_ = (size_t)(c);               \
-                __typeof__(*(a)) tld_galloc_rows_ =                     \
-                        tld__galloc(sizeof(__typeof__(**(a))),          \
-                                    sizeof(__typeof__(***(a))), (b), (c)); \
-                void *tld_galloc_data_ = NULL;                          \
-                if (tld_galloc_rows_ == NULL) {                         \
-                        ERROR_MSG("Could not alloc 2D");                \
-                }                                                       \
-                if (tld__galloc_data(tld_galloc_rows_, &tld_galloc_data_) != OK || \
-                    tld_galloc_data_ == NULL) {                         \
-                        tld__gfree(tld_galloc_rows_);                     \
-                        ERROR_MSG("Could not alloc 2D");                \
-                }                                                       \
-                tld_galloc_rows_[0] = (__typeof__(**(a)))tld_galloc_data_; \
-                for (size_t tld_galloc_i_ = 1; tld_galloc_i_ < tld_galloc_n_; tld_galloc_i_++) { \
-                        tld_galloc_rows_[tld_galloc_i_] =               \
-                                tld_galloc_rows_[0] + tld_galloc_m_ * tld_galloc_i_; \
-                }                                                       \
-                *(a) = tld_galloc_rows_;                                \
-        } while (0)
-
-/* Dispatch from galloc to TLD__XGALLOC_ARGS_<number of arguments>. Use galloc. */
-#define TLD__XXGALLOC_ARGS(N, ...) TLD__XGALLOC_ARGS_##N(__VA_ARGS__)
-#define TLD__XGALLOC_ARGS(N, ...) TLD__XXGALLOC_ARGS(N, __VA_ARGS__)
-#define TLD__GALLOC_ARGS(...) TLD__XGALLOC_ARGS(TLD__NARG3(__VA_ARGS__), __VA_ARGS__)
-
-/* Internal: called by galloc with a single argument; prints an error, returns FAIL. */
-TLD_API int tld__galloc_too_few(void);
-
-/* Internal back end of galloc: a zeroed block of dim1 entries of rsize bytes behind a
- * hidden header that records dim1 and dim2; with dim2 > 0 also a zeroed dim1 x dim2
- * data block of tsize-byte elements. NULL on failure (dim1 < 1, dim2 < 0, overflow, no
- * memory). */
-TLD_API void *tld__galloc(size_t rsize, size_t tsize, int dim1, int dim2);
-
-/* Internal: the data block of a 2D galloc block into *d (NULL for a 1D array); FAIL
- * if ptr is NULL. Used by galloc. */
-TLD_API int tld__galloc_data(void *ptr, void **d);
 
 #endif
 /* ---- src/string/tld-string.h ---- */
@@ -500,8 +550,8 @@ TLD_API int tld_strbuf_prepend(tld_strbuf *b, const char *content);
 TLD_API int tld_path_exists(const char *path);
 TLD_API int tld_path_is_dir(const char *path);
 
-/* Create the directory dir (mode 0700; its parent must exist). OK when it was created
- * or already exists as a directory (silently); FAIL with an error otherwise, also when
+/* Create the directory dir (mode 0700; its parent must exist). TLD_OK when it was created
+ * or already exists as a directory (silently); TLD_FAIL with an error otherwise, also when
  * a file of that name exists. */
 TLD_API int tld_path_mkdir(const char *dir);
 
@@ -511,18 +561,18 @@ TLD_API int tld_path_mkdir(const char *dir);
  * caller's buffer stays the caller's, possibly cleared. */
 
 /* The absolute, symlink-free path of the existing file or directory path into *full.
- * FAIL when it does not exist. */
+ * TLD_FAIL when it does not exist. */
 TLD_API int tld_path_full(tld_strbuf **full, const char *path);
 
-/* The part of path after the last '/' into *out. FAIL when that part is empty (path is
+/* The part of path after the last '/' into *out. TLD_FAIL when that part is empty (path is
  * empty or ends in '/'). */
 TLD_API int tld_path_filename(const char *path, tld_strbuf **out);
 
-/* The part of path before the last '/' into *out ("/" for "/name"). FAIL when path
+/* The part of path before the last '/' into *out ("/" for "/name"). TLD_FAIL when path
  * contains no '/'. */
 TLD_API int tld_path_dirname(const char *path, tld_strbuf **out);
 
-/* The whole contents of the file at path into *out; the bytes may include NUL. FAIL
+/* The whole contents of the file at path into *out; the bytes may include NUL. TLD_FAIL
  * when it cannot be opened or read (the error names the file and the reason) or is
  * larger than a buffer holds (INT32_MAX - 1 bytes). */
 TLD_API int tld_path_read(const char *path, tld_strbuf **out);
@@ -573,7 +623,7 @@ TLD_API void tld_bitfield_free(tld_bitfield *b);
 /* Clear every bit. */
 TLD_API  int tld_bitfield_reset(tld_bitfield *b);
 
-/* Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. FAIL, without a
+/* Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. TLD_FAIL, without a
  * message, when index is outside [0, len). */
 TLD_API  int tld_bitfield_set(tld_bitfield *b, int32_t index);
 TLD_API  int tld_bitfield_get(tld_bitfield *b, int32_t index, uint8_t* bit);
@@ -614,28 +664,28 @@ TLD_API void tld_hash_free(tld_hash *h);
 TLD_API  int tld_hash_add(tld_hash **hash, const char *key, const char *val);
 
 /* Look up key: *val points to the stored value (borrowed and read-only: do not write
- * to it or free it; valid until the entry changes or the map is freed). Returns FAIL, without a message, and sets *val to NULL when key
+ * to it or free it; valid until the entry changes or the map is freed). Returns TLD_FAIL, without a message, and sets *val to NULL when key
  * is absent. */
 TLD_API  int tld_hash_get(tld_hash *h, const char *key, const char **val);
 
-/* Remove key. Returns FAIL, without a message, when key is absent. */
+/* Remove key. Returns TLD_FAIL, without a message, when key is absent. */
 TLD_API  int tld_hash_del(tld_hash *h, const char *key);
 
-/* Move the value stored under key to new_key (replacing any value there). Returns FAIL
+/* Move the value stored under key to new_key (replacing any value there). Returns TLD_FAIL
  * when key is absent. */
 TLD_API  int tld_hash_rename(tld_hash *h, const char *key, const char *new_key);
 
 /* Start iterating over the map (entries come in no particular order). */
 TLD_API  int tld_hash_iter_init(tld_hash *h);
 
-/* Next entry: *key and *value point into the map (borrowed and read-only). Returns FAIL, without a
+/* Next entry: *key and *value point into the map (borrowed and read-only). Returns TLD_FAIL, without a
  * message, when there are no more entries. Do not add or delete while iterating.
  *
  *   tld_hash *h = NULL;
  *   const char *k, *v;
- *   RUN(tld_hash_add(&h, "a", "1"));
- *   RUN(tld_hash_iter_init(h));
- *   while(tld_hash_iter_next(h, &k, &v) == OK){
+ *   if(tld_hash_add(&h, "a", "1") != TLD_OK) return 1;
+ *   if(tld_hash_iter_init(h) != TLD_OK) return 1;
+ *   while(tld_hash_iter_next(h, &k, &v) == TLD_OK){
  *           printf("%s=%s\n", k, v);
  *   }
  *   tld_hash_free(h);
@@ -778,14 +828,14 @@ TLD_API   int tld_json_val_copy(tld_json_val *t, tld_json_val *s);
  * array). Strings must be well-formed UTF-8 without raw control characters; a lone
  * surrogate escape (\ud800) becomes U+FFFD. Numbers too large for a double are an error
  * (underflow gives 0); integers outside int32_t are stored as doubles. Invalid JSON
- * prints an error naming the byte offset and returns FAIL. tld_json_parse_n parses the len bytes
+ * prints an error naming the byte offset and returns TLD_FAIL. tld_json_parse_n parses the len bytes
  * at text instead (a NUL byte among them is invalid JSON). For a tld_strbuf b:
  * tld_json_parse(TLD_STR(b), &o). */
 TLD_API int tld_json_parse(const char *text, tld_json_obj **out);
 TLD_API int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out);
 
 /* Collect deep copies of every value stored under key, at any depth, into a new object
- * in *ret (entries named key, in document order; free with tld_json_obj_free). OK with
+ * in *ret (entries named key, in document order; free with tld_json_obj_free). TLD_OK with
  * an empty result when nothing matches. */
 TLD_API int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret);
 
@@ -793,7 +843,7 @@ TLD_API int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret);
    e.g. "message.content", "embeddings[0]", "models[2].name". tld_json_parse
    stores a top-level array under the key "Top Level Arr"; address it as
    "Top Level Arr[0]..." or simply "[0]...". Keys containing '.' or '[' cannot
-   be addressed. All return OK, or FAIL (leaving *out unchanged) when the path
+   be addressed. All return TLD_OK, or TLD_FAIL (leaving *out unchanged) when the path
    does not exist or the value has another type. Strings, objects and arrays
    are borrowed from the tree. get_num accepts integers; get_int accepts
    integral doubles inside the int64_t range. JSON null has type
@@ -811,7 +861,7 @@ TLD_API int tld_json_get_arr(tld_json_obj *obj, const char *path, tld_json_arr *
  * array). Everything before the last step must exist. The last step may name a key
  * that is missing (it is added at the end of its object) or the index one past the
  * end of an array (v is appended). An existing value is replaced, even by one of
- * another type, and v may be part of n. Returns FAIL for a missing parent, an index
+ * another type, and v may be part of n. Returns TLD_FAIL for a missing parent, an index
  * further past the end, or no memory. Keys containing '.' or '[' cannot be addressed. */
 TLD_API int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v);
 
@@ -844,7 +894,7 @@ TLD_API int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
  *
  *   tld_json_obj *o = TLD_JSON_OBJECT(TLD_JSTR("name", "x"), TLD_JINT("n", 3),
  *                              TLD_JARR("v", TLD_JSON_ARRAY(TLD_JNUM(NULL, 0.5), TLD_JNUM(NULL, 2))));
- *   ASSERT(o != NULL, "Could not build the object");
+ *   if(o == NULL) return 1;
  *   tld_json_obj_free(o);
  */
 #define TLD_JSON_OBJECT(...) tld__json_obj_build(NULL, (tld_json_decoration[]){__VA_ARGS__}, \
@@ -862,13 +912,13 @@ TLD_API tld_json_arr *tld__json_arr_build(tld_json_arr *arr, tld_json_decoration
 /* Add one entry to *obj / one value to *arr, creating it when *obj / *arr is NULL:
  *
  *   tld_json_obj *req = NULL;
- *   RUN(tld_json_obj_add(&req, TLD_JSTR("model", "inkling-2-mini")));
- *   RUN(tld_json_obj_add(&req, TLD_JBOOL("stream", 0)));
+ *   if(tld_json_obj_add(&req, TLD_JSTR("model", "inkling-2-mini")) != TLD_OK) return 1;
+ *   if(tld_json_obj_add(&req, TLD_JBOOL("stream", 0)) != TLD_OK) return 1;
  *   tld_json_obj_free(req);
  *
  * Entries are those of TLD_JSON_OBJECT: a TLD_JOBJ/TLD_JARR value passes to the container,
  * also on failure (it is then freed), and a TLD_JAUTO/TLD_JSTR entry whose string is NULL
- * is skipped (nothing is created). FAIL with an error when out of memory or for a
+ * is skipped (nothing is created). TLD_FAIL with an error when out of memory or for a
  * TLD_JOBJ/TLD_JARR holding NULL; the container keeps what it had (a new one is freed,
  * leaving *obj / *arr NULL). */
 TLD_API int tld_json_obj_add(tld_json_obj **obj, tld_json_decoration entry);
@@ -903,14 +953,14 @@ typedef struct tld_hash tld_hash;
  * braces is the key as written (no trimming, 1 to 63 characters). map must not be NULL.
  * A malformed template (unclosed IF or tag, ELSE or ENDIF without IF, an empty {{}}, an
  * IF with no name, IFs nested deeper than 512) prints the reason with its byte offset
- * and returns FAIL with txt unchanged.
+ * and returns TLD_FAIL with txt unchanged.
  *
  *   tld_hash *m = NULL;
  *   tld_strbuf *txt = NULL;
- *   RUN(tld_hash_add(&m, "who", "world"));
- *   RUN(tld_strbuf_alloc(&txt, 64));
- *   RUN(tld_strbuf_append(txt, "Hello {{who}}{{IF excl}}!{{ENDIF}}"));
- *   RUN(tld_template_apply(txt, m));        // txt is now "Hello world"
+ *   if(tld_hash_add(&m, "who", "world") != TLD_OK) return 1;
+ *   if(tld_strbuf_alloc(&txt, 64) != TLD_OK) return 1;
+ *   if(tld_strbuf_append(txt, "Hello {{who}}{{IF excl}}!{{ENDIF}}") != TLD_OK) return 1;
+ *   if(tld_template_apply(txt, m) != TLD_OK) return 1;      // txt is now "Hello world"
  *   tld_strbuf_free(txt);
  *   tld_hash_free(m);
  */
@@ -996,7 +1046,7 @@ TLD_API void tld_rng_dist_free(struct tld_rng_dist* d);
         int tld_sort_asc_##type (type* a, int len);
 
 /* Sort len elements of a in place, descending (sort_desc_*) or ascending (sort_asc_*),
- * with qsort (not stable). Always OK. Arrays holding NaN have no defined order. */
+ * with qsort (not stable). Always TLD_OK. Arrays holding NaN have no defined order. */
 TLD__SORT_HEADER(char)
         TLD__SORT_HEADER(int8_t)
         TLD__SORT_HEADER(uint8_t)
@@ -1052,7 +1102,7 @@ TLD__SORT_HEADER(char)
 #define TLD__SHUFFLE_HEADER(type)                        \
         int tld_shuffle_##type(type *a, int len, struct tld_rng* rng);
 
-/* Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always OK. */
+/* Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always TLD_OK. */
 TLD__SHUFFLE_HEADER(char)
         TLD__SHUFFLE_HEADER(int8_t)
         TLD__SHUFFLE_HEADER(uint8_t)
@@ -1101,7 +1151,7 @@ TLD_API int tld_pop_variance(double *vec, int n, double *variance);
 TLD_API int tld_sample_variance(double *vec, int n, double *variance);
 
 /* Standardise vec in place to (x - mean) / sd, with the sample standard deviation;
- * the mean and sd used come back in *mean and *stdev. FAIL when sd is 0 or n < 2. */
+ * the mean and sd used come back in *mean and *stdev. TLD_FAIL when sd is 0 or n < 2. */
 TLD_API int tld_standardise(double *vec, int n, double *mean, double *stdev);
 
 /* Covariance of two arrays of n values, dividing by n - 1 (sample, n >= 2) or by n
@@ -1123,13 +1173,13 @@ TLD_API int tld_normal_pdf(double x, double mu, double sigma, double* p);
 
 /* Gaussian kernel density estimate of data[0..data_len-1], bandwidth sd * (3n/4)^(-1/5),
  * evaluated at the centres of n_steps equal bins spanning [min, max] of the data. *out
- * is a new n_steps x 2 galloc matrix, out[i][0] = x and out[i][1] = density; free with
- * gfree. */
+ * is a new n_steps x 2 tld_galloc matrix, out[i][0] = x and out[i][1] = density; free with
+ * tld_gfree. */
 TLD_API int tld_kde_pdf(double *data, int data_len, int n_steps, double ***out);
 
 /* Weighted kernel density estimate: value data[i] seen cnt[i] (>= 0) times. The density
- * is evaluated at each data[i]: *out is a new data_len x 2 galloc matrix, out[i][0] =
- * data[i] and out[i][1] = density; free with gfree. */
+ * is evaluated at each data[i]: *out is a new data_len x 2 tld_galloc matrix, out[i][0] =
+ * data[i] and out[i][1] = density; free with tld_gfree. */
 TLD_API int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out);
 
 #endif
@@ -1140,7 +1190,7 @@ TLD_API int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** 
 
 
 /* Quantile-normalise, in place, the m columns of the n x m matrix data (data[i][j] is
- * row i, column j; e.g. from galloc(&data, n, m)). Afterwards every column has the same
+ * row i, column j; e.g. from tld_galloc(&data, n, m)). Afterwards every column has the same
  * distribution: the mean over columns of the sorted values. Tied values in a column
  * share the mean of their positions. NaN is an error. */
 TLD_API int tld_quantile_normalise(double** data, int n, int m);
@@ -1160,7 +1210,7 @@ TLD_API int tld_quantile_normalise(double** data, int n, int m);
  * output may be NULL when it is not wanted:
  *
  *   double y[4] = {1, 1, 0, 0}, score[4] = {0.9, 0.4, 0.5, 0.1}, auc;
- *   RUN(tld_auc(y, score, 4, NULL, &auc));      // auc is 0.75
+ *   if(tld_auc(y, score, 4, NULL, &auc) != TLD_OK) return 1;      // auc is 0.75
  */
 TLD_API int tld_auc(double *Y, double *Y_hat, int n, double *t, double *auc);
 #endif
@@ -1227,11 +1277,11 @@ TLD_API int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id);
 /* Rebuild the tree balanced from the points it holds (allocates nothing). */
 TLD_API int tld_kdtree_rebalance(tld_kdtree *t);
 
-/* The id of the stored point nearest to x (dim doubles) into *id. FAIL (with an error)
+/* The id of the stored point nearest to x (dim doubles) into *id. TLD_FAIL (with an error)
  * when the tree is empty. */
 TLD_API int tld_kdtree_nn_search(tld_kdtree *t, double *x, uint32_t *id);
 
-/* Brute force: the id of the stored point nearest to x, comparing every point; FAIL
+/* Brute force: the id of the stored point nearest to x, comparing every point; TLD_FAIL
  * (with an error) when the tree is empty. For checking tld_kdtree_nn_search. */
 TLD_API int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id);
 
@@ -1281,17 +1331,16 @@ TLD_API void tld_bpm_free(tld_bpm *b);
  *   tld_bpm *b = NULL;
  *   tld_bpm_hit h;
  *   const char text[] = "a call to tld_json_get_string";
- *   RUN(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0));
- *   RUN(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h));
- *   ASSERT(h.dist == 1 && h.start == 10 && h.end == 26, "got %d at [%lld, %lld)", h.dist,
- *          (long long)h.start, (long long)h.end);
+ *   if(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h) != TLD_OK) return 1;
+ *   if(h.dist != 1 || h.start != 10 || h.end != 26) return 1;      // 1 edit, at [10, 26)
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *hit);
 
 /* Every match with at most k (>= 0) edits in the len (>= 0) bytes at text, in order, none
  * overlapping another: *hits (which must be NULL) gets an array of *n_hits matches, freed
- * with MFREE, or stays NULL when there are none. A match ends where the distance is
+ * with free(), or stays NULL when there are none. A match ends where the distance is
  * smallest locally and starts where the longest stretch of text with that distance does;
  * where two such matches overlap, the one with the smaller distance is kept (then the
  * one that starts first, then the longer one), deciding from left to right. k above the
@@ -1301,12 +1350,12 @@ TLD_API int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bp
  *   tld_bpm_hit *hits = NULL;
  *   int64_t n = 0;
  *   const char text[] = "colour, color or colr";
- *   RUN(tld_bpm_alloc(&b, "color", 5, 0));
- *   RUN(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n));
- *   ASSERT(n == 3, "got %lld matches", (long long)n);
- *   ASSERT(hits[1].start == 8 && hits[1].end == 13 && hits[1].dist == 0, "not color");
- *   ASSERT(hits[2].start == 17 && hits[2].end == 21 && hits[2].dist == 1, "not colr");
- *   MFREE(hits);
+ *   if(tld_bpm_alloc(&b, "color", 5, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n) != TLD_OK) return 1;
+ *   if(n != 3) return 1;
+ *   if(hits[1].start != 8 || hits[1].end != 13 || hits[1].dist != 0) return 1;      // "color"
+ *   if(hits[2].start != 17 || hits[2].end != 21 || hits[2].dist != 1) return 1;     // "colr"
+ *   free(hits);
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits);
@@ -1320,9 +1369,9 @@ TLD_API int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k,
  *
  *   tld_bpm *b = NULL;
  *   int d = -1;
- *   RUN(tld_bpm_alloc(&b, "kitten", 6, 0));
- *   RUN(tld_bpm_distance(b, "sitting", 7, &d));
- *   ASSERT(d == 3, "got %d", d);
+ *   if(tld_bpm_alloc(&b, "kitten", 6, 0) != TLD_OK) return 1;
+ *   if(tld_bpm_distance(b, "sitting", 7, &d) != TLD_OK) return 1;
+ *   if(d != 3) return 1;      // 3 edits
  *   tld_bpm_free(b);
  */
 TLD_API int tld_bpm_distance(const tld_bpm *b, const char *text, int64_t len, int *dist);
@@ -1359,15 +1408,15 @@ TLD_API int  tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int 
 /* Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in
  * [0, n_threads). start and end are passed through (e.g. a slice of an index range).
  * Thread-safe; may be called from inside a job. Once the pool has stopped (time limit
- * or tld_thread_pool_stop_all) the job is refused: FAIL without a message, and data is still
+ * or tld_thread_pool_stop_all) the job is refused: TLD_FAIL without a message, and data is still
  * the caller's to free. */
 TLD_API int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end);
 
 /* Block until the queue is empty and no job is running (after a stop: until every
- * worker has exited). OK when every job added to the pool has run; FAIL, without a
+ * worker has exited). TLD_OK when every job added to the pool has run; TLD_FAIL, without a
  * message, when a stop refused or abandoned jobs (they did not run, so whatever they
  * would have done or freed did not happen). A running pool can take more jobs
- * afterwards. NULL is ignored (OK). */
+ * afterwards. NULL is ignored (TLD_OK). */
 TLD_API int tld_thread_pool_wait(tld_thread_pool *p);
 
 /* Run every job still queued, then stop and join the workers and free the pool. NULL
@@ -1410,7 +1459,7 @@ void tld__vlog( uint8_t type, FILE* f_ptr,const char *file, int line,const char 
                 return;
         }
 
-        if(tld__get_time(time_string,BUFSIZ) != OK){
+        if(tld__get_time(time_string,BUFSIZ) != TLD_OK){
                 fprintf(stderr,"notime");
         }
         fprintf(f_ptr,"%*s: ",TLD__MESSAGE_MARGIN,time_string);
@@ -1461,9 +1510,9 @@ int tld__get_time(char* time_ptr, int size)
                 fprintf(stderr," (%s)\n",TLD__AT);
                 goto ERROR;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__message(uint8_t type, const char *format, ...)
@@ -1559,7 +1608,7 @@ void tld__kv(const char *key, const char *format, ...)
         errno = saved_errno;
 }
 
-void tld__ok(const char *format, ...)
+void tld__success(const char *format, ...)
 {
         int saved_errno = errno;
         va_list argp;
@@ -1657,25 +1706,25 @@ typedef struct {
 int tld_galloc_dim1(void* ptr,uint32_t* d)
 {
         tld__mem_info* h = NULL;
-        ASSERT(ptr != NULL, "No galloc pointer");
-        ASSERT(d != NULL, "No output pointer");
+        TLD__ASSERT(ptr != NULL, "No galloc pointer");
+        TLD__ASSERT(d != NULL, "No output pointer");
         h = (tld__mem_info*) ( (size_t)ptr - TLD__MEM_SHIFT);
         *d = h->dim1;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_galloc_dim2(void* ptr,uint32_t* d)
 {
         tld__mem_info* h = NULL;
-        ASSERT(ptr != NULL, "No galloc pointer");
-        ASSERT(d != NULL, "No output pointer");
+        TLD__ASSERT(ptr != NULL, "No galloc pointer");
+        TLD__ASSERT(d != NULL, "No output pointer");
         h = (tld__mem_info*) ( (size_t)ptr - TLD__MEM_SHIFT);
         *d = h->dim2;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__gfree(void* p)
@@ -1686,60 +1735,58 @@ void tld__gfree(void* p)
         }
         h = (tld__mem_info*) ( (size_t)p - TLD__MEM_SHIFT);
         if(h->ptr){
-                MFREE(h->ptr);
+                TLD__MFREE(h->ptr);
         }
-        MFREE(h);
+        TLD__MFREE(h);
 }
 
 int tld__galloc_too_few(void)
 {
-        ERROR_MSG("Too few parameters passed to galloc.\nExpects at least 2");
-        return OK;
-ERROR:
-        return FAIL;
+        tld_error("Too few parameters passed to tld_galloc.\nExpects at least 2");
+        return TLD_FAIL;
 }
 
-void* tld__galloc(size_t rsize, size_t tsize, int dim1, int dim2)
+int tld__galloc_set(void *out, size_t psize, size_t rsize, size_t tsize, int dim1, int dim2)
 {
         tld__mem_info* h = NULL;
         void* tmp = NULL;
+        void* rows = NULL;
 
-        ASSERT(dim1 >= 1,"DIM1 is too small: %d",dim1);
-        ASSERT(dim2 >= 0,"DIM2 is negative: %d",dim2);
-        ASSERT(tsize > 0 && rsize > 0,"Element size is 0");
+        TLD__ASSERT(out != NULL, "No pointer to set");
+        TLD__ASSERT(dim1 >= 1,"DIM1 is too small: %d",dim1);
+        TLD__ASSERT(dim2 >= 0,"DIM2 is negative: %d",dim2);
+        TLD__ASSERT(tsize > 0 && rsize > 0,"Element size is 0");
+        /* The address is stored, and the rows of a matrix are filled, as void *. */
+        TLD__ASSERT(psize == sizeof(void *) && (dim2 == 0 || rsize == sizeof(void *)),
+               "Pointer size is not %zu", sizeof(void *));
         /* All sizes in size_t; refuse requests whose byte count does not fit. */
-        ASSERT((size_t)dim1 <= (SIZE_MAX - TLD__MEM_SHIFT) / rsize,
+        TLD__ASSERT((size_t)dim1 <= (SIZE_MAX - TLD__MEM_SHIFT) / rsize,
                "Allocation of %d x %zu bytes is too large", dim1, rsize);
         if(dim2){
-                ASSERT((size_t)dim1 <= SIZE_MAX / (size_t)dim2 / tsize,
+                TLD__ASSERT((size_t)dim1 <= SIZE_MAX / (size_t)dim2 / tsize,
                        "Allocation of %d x %d x %zu bytes is too large", dim1, dim2, tsize);
         }
 
-        MMALLOC(tmp, (size_t)dim1 * rsize + TLD__MEM_SHIFT);
+        TLD__MMALLOC(tmp, (size_t)dim1 * rsize + TLD__MEM_SHIFT);
 
         h = (tld__mem_info*)(tmp);
         h->aligned = 0u;
         h->dim1  = dim1;
         h->dim2  = dim2;
         h->ptr = NULL;
+        rows = (void *)((size_t)tmp + TLD__MEM_SHIFT);
         if(dim2){
-                MMALLOC(h->ptr, (size_t)dim1 * (size_t)dim2 * tsize);
+                TLD__MMALLOC(h->ptr, (size_t)dim1 * (size_t)dim2 * tsize);
+                for(size_t i = 0; i < (size_t)dim1; i++){
+                        void* row = (char *)h->ptr + i * (size_t)dim2 * tsize;
+                        memcpy((char *)rows + i * rsize, &row, sizeof row);
+                }
         }
-        return (void *)((size_t)tmp + TLD__MEM_SHIFT);
+        memcpy(out, &rows, sizeof rows);
+        return TLD_OK;
 ERROR:
-        MFREE(tmp);
-        return NULL;
-}
-
-int tld__galloc_data(void* ptr,void** d)
-{
-        if(ptr){
-                tld__mem_info* h = NULL;
-                h = (tld__mem_info*) ( (size_t)ptr - TLD__MEM_SHIFT);
-                *d = h->ptr;
-                return OK;
-        }
-        return FAIL;
+        TLD__MFREE(tmp);
+        return TLD_FAIL;
 }
 
 #undef TLD__MEM_SHIFT
@@ -1756,72 +1803,71 @@ static ptrdiff_t tld__strbuf_offset(const tld_strbuf *b, const char *p);
 int tld_strbuf_alloc(tld_strbuf **buffer, int size)
 {
         tld_strbuf* b = NULL;
-        ASSERT(buffer != NULL, "No output pointer");
-        ASSERT(size >= 0, "Negative buffer size: %d", size);
-        MMALLOC(b,sizeof(tld_strbuf));
+        TLD__ASSERT(buffer != NULL, "No output pointer");
+        TLD__ASSERT(size >= 0, "Negative buffer size: %d", size);
+        TLD__MMALLOC(b,sizeof(tld_strbuf));
         if(size == 0){
                 size = 1024;
         }
         b->alloc_len = size;
         b->len = 0;
         b->str = NULL;
-        galloc(&b->str, b->alloc_len);
+        TLD__RUN(tld_galloc(&b->str, b->alloc_len));
         b->str[0] = 0;
 
         *buffer = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_strbuf_free(tld_strbuf *b)
 {
         if(b){
                 if(b->str){
-                        gfree(b->str);
+                        tld_gfree(b->str);
                 }
-                MFREE(b);
+                TLD__MFREE(b);
         }
 }
 
 int tld_strbuf_clear(tld_strbuf *b)
 {
-        ASSERT(b != NULL,"No buffer");
+        TLD__ASSERT(b != NULL,"No buffer");
         b->len = 0;
         b->str[b->len] = 0;
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__strbuf_resize(tld_strbuf *b, int new_size)
 {
         uint8_t* tmp = NULL;
         if (new_size > b->alloc_len){
-                galloc(&tmp , new_size);
-
+                TLD__RUN(tld_galloc(&tmp , new_size));
                 memcpy(tmp,b->str,b->len);
                 tmp[b->len] = 0;
 
-                gfree(b->str);
+                tld_gfree(b->str);
                 b->str = tmp;
                 b->alloc_len = new_size;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         if(tmp){
-                gfree(tmp);
+                tld_gfree(tmp);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Make room for size more bytes and the NUL. Sizes are size_t so nothing wraps; a
    buffer cannot grow past INT32_MAX bytes (len and alloc_len are int32_t). */
 int tld__strbuf_ensure_size(tld_strbuf *b, size_t size)
 {
-        ASSERT(b->len >= 0 && size <= (size_t)INT32_MAX - (size_t)b->len - 1,
+        TLD__ASSERT(b->len >= 0 && size <= (size_t)INT32_MAX - (size_t)b->len - 1,
                "String buffer would exceed %d bytes", INT32_MAX);
         size_t need = (size_t)b->len + size + 1;
         if(need > (size_t)b->alloc_len){
@@ -1832,11 +1878,11 @@ int tld__strbuf_ensure_size(tld_strbuf *b, size_t size)
                 if(grow > (size_t)INT32_MAX){
                         grow = (size_t)INT32_MAX;
                 }
-                RUN(tld__strbuf_resize(b, (int)grow));
+                TLD__RUN(tld__strbuf_resize(b, (int)grow));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The offset of p in b's bytes, or -1 when p points elsewhere. Text passed to an
@@ -1854,38 +1900,38 @@ ptrdiff_t tld__strbuf_offset(const tld_strbuf *b, const char *p)
 
 int tld_strbuf_copy(tld_strbuf *t, tld_strbuf *s)
 {
-        ASSERT(t != NULL, "No buffer");
-        ASSERT(s != NULL, "No buffer");
+        TLD__ASSERT(t != NULL, "No buffer");
+        TLD__ASSERT(s != NULL, "No buffer");
         if(t == s){
-                return OK;
+                return TLD_OK;
         }
         /* room for s->len bytes in total; t is unchanged if this fails */
-        RUN(tld__strbuf_ensure_size(t, s->len > t->len ? (size_t)(s->len - t->len) : 0));
+        TLD__RUN(tld__strbuf_ensure_size(t, s->len > t->len ? (size_t)(s->len - t->len) : 0));
 
         memcpy(t->str, s->str, s->len);
         t->len = s->len;
         t->str[t->len] = 0;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_strbuf_append(tld_strbuf *b, const char *content)
 {
-        ASSERT(content != NULL, "No text");
+        TLD__ASSERT(content != NULL, "No text");
         return tld_strbuf_append_n(b, content, strlen(content));
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_strbuf_append_n(tld_strbuf *b, const char *s, size_t n)
 {
         ptrdiff_t off = 0;
-        ASSERT(b != NULL, "No buffer");
-        ASSERT(s != NULL || n == 0, "No text");
+        TLD__ASSERT(b != NULL, "No buffer");
+        TLD__ASSERT(s != NULL || n == 0, "No text");
         off = tld__strbuf_offset(b, s);
 
-        RUN(tld__strbuf_ensure_size(b, n));
+        TLD__RUN(tld__strbuf_ensure_size(b, n));
         if(off >= 0){
                 s = TLD_STR(b) + off;
         }
@@ -1895,34 +1941,34 @@ int tld_strbuf_append_n(tld_strbuf *b, const char *s, size_t n)
         b->len += (int32_t)n;
         b->str[b->len] = 0;
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_strbuf_append_char(tld_strbuf *b, char c)
 {
-        ASSERT(b != NULL, "No buffer");
-        RUN(tld__strbuf_ensure_size(b, 1));
+        TLD__ASSERT(b != NULL, "No buffer");
+        TLD__RUN(tld__strbuf_ensure_size(b, 1));
         b->str[b->len] = c;
         b->len++;
         b->str[b->len] = 0;
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_strbuf_prepend(tld_strbuf *b, const char *content)
 {
         size_t size = 0;
         ptrdiff_t off = 0;
-        ASSERT(b != NULL, "No buffer");
-        ASSERT(content != NULL, "No text");
+        TLD__ASSERT(b != NULL, "No buffer");
+        TLD__ASSERT(content != NULL, "No text");
         size = strlen(content);
         off = tld__strbuf_offset(b, content);
 
-        RUN(tld__strbuf_ensure_size(b, size));
+        TLD__RUN(tld__strbuf_ensure_size(b, size));
         memmove(b->str + size, b->str, b->len);
         if(off >= 0){
                 /* the text came from b and has just moved size bytes right */
@@ -1931,9 +1977,9 @@ int tld_strbuf_prepend(tld_strbuf *b, const char *content)
         memmove(b->str, content, size);
         b->len += (int32_t)size;
         b->str[b->len] = 0;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/path/tld-path.c ---- */
 
@@ -1951,20 +1997,20 @@ static int tld__path_out(tld_strbuf **out, tld_strbuf **b, int *allocated)
         *allocated = 0;
         if(*out){
                 *b = *out;
-                RUN(tld_strbuf_clear(*b));
+                TLD__RUN(tld_strbuf_clear(*b));
         }else{
-                RUN(tld_strbuf_alloc(b, 128));
+                TLD__RUN(tld_strbuf_alloc(b, 128));
                 *allocated = 1;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_path_exists(const char *path)
 {
         struct stat st;
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(path != NULL, "No path");
         return stat(path, &st) == 0;
 ERROR:
         return 0;
@@ -1973,7 +2019,7 @@ ERROR:
 int tld_path_is_dir(const char *path)
 {
         struct stat st;
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(path != NULL, "No path");
         return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 ERROR:
         return 0;
@@ -1982,20 +2028,20 @@ ERROR:
 int tld_path_mkdir(const char *dir)
 {
         struct stat st;
-        ASSERT(dir != NULL, "No directory name");
+        TLD__ASSERT(dir != NULL, "No directory name");
         if(mkdir(dir, 0700) == 0){
-                LOG_MSG("Creating output directory");
-                return OK;
+                tld_log("Creating output directory");
+                return TLD_OK;
         }
         if(errno == EEXIST){
                 if(stat(dir, &st) == 0 && S_ISDIR(st.st_mode)){
-                        return OK;
+                        return TLD_OK;
                 }
-                ERROR_MSG("Could not create directory %s: a file of that name exists", dir);
+                TLD__ERROR_MSG("Could not create directory %s: a file of that name exists", dir);
         }
-        ERROR_MSG("Could not create directory %s: %s", dir, strerror(errno));
+        TLD__ERROR_MSG("Could not create directory %s: %s", dir, strerror(errno));
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_path_full(tld_strbuf **full, const char *path)
@@ -2003,45 +2049,45 @@ int tld_path_full(tld_strbuf **full, const char *path)
         char *full_path = NULL;
         tld_strbuf *f = NULL;
         int allocated = 0;
-        ASSERT(full != NULL, "No output buffer pointer");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(full != NULL, "No output buffer pointer");
+        TLD__ASSERT(path != NULL, "No path");
         full_path = realpath(path, NULL);
         if(!full_path){
-                ERROR_MSG("Could not get the full path of %s: %s", path, strerror(errno));
+                TLD__ERROR_MSG("Could not get the full path of %s: %s", path, strerror(errno));
         }
-        RUN(tld__path_out(full, &f, &allocated));
-        RUN(tld_strbuf_append(f, full_path));
+        TLD__RUN(tld__path_out(full, &f, &allocated));
+        TLD__RUN(tld_strbuf_append(f, full_path));
         free(full_path);
         *full = f;
-        return OK;
+        return TLD_OK;
 ERROR:
         free(full_path);
         if(allocated){
                 tld_strbuf_free(f);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_cmdline_capture(tld_strbuf **cmdline, const int argc, char *const argv[])
 {
         tld_strbuf *cmd = NULL;
         int allocated = 0;
-        ASSERT(cmdline != NULL, "No output buffer pointer");
-        ASSERT(argc >= 0, "Negative argc: %d", argc);
-        ASSERT(argc == 0 || argv != NULL, "No argv");
-        RUN(tld__path_out(cmdline, &cmd, &allocated));
+        TLD__ASSERT(cmdline != NULL, "No output buffer pointer");
+        TLD__ASSERT(argc >= 0, "Negative argc: %d", argc);
+        TLD__ASSERT(argc == 0 || argv != NULL, "No argv");
+        TLD__RUN(tld__path_out(cmdline, &cmd, &allocated));
         for(int i = 0; i < argc; i++){
-                ASSERT(argv[i] != NULL, "argv[%d] is NULL", i);
-                RUN(tld_strbuf_append(cmd, argv[i]));
-                RUN(tld_strbuf_append_char(cmd, ' '));
+                TLD__ASSERT(argv[i] != NULL, "argv[%d] is NULL", i);
+                TLD__RUN(tld_strbuf_append(cmd, argv[i]));
+                TLD__RUN(tld_strbuf_append_char(cmd, ' '));
         }
         *cmdline = cmd;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(allocated){
                 tld_strbuf_free(cmd);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_path_filename(const char *path, tld_strbuf **out)
@@ -2049,22 +2095,22 @@ int tld_path_filename(const char *path, tld_strbuf **out)
         tld_strbuf *b = NULL;
         const char *slash = NULL;
         int allocated = 0;
-        ASSERT(path != NULL, "No path");
-        ASSERT(out != NULL, "No output buffer pointer");
+        TLD__ASSERT(path != NULL, "No path");
+        TLD__ASSERT(out != NULL, "No output buffer pointer");
         slash = strrchr(path, '/');
         slash = slash ? slash + 1 : path;
         if(*slash == 0){
-                ERROR_MSG("No filename found in: %s", path);
+                TLD__ERROR_MSG("No filename found in: %s", path);
         }
-        RUN(tld__path_out(out, &b, &allocated));
-        RUN(tld_strbuf_append(b, slash));
+        TLD__RUN(tld__path_out(out, &b, &allocated));
+        TLD__RUN(tld_strbuf_append(b, slash));
         *out = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(allocated){
                 tld_strbuf_free(b);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_path_dirname(const char *path, tld_strbuf **out)
@@ -2073,23 +2119,23 @@ int tld_path_dirname(const char *path, tld_strbuf **out)
         const char *slash = NULL;
         size_t len = 0;
         int allocated = 0;
-        ASSERT(path != NULL, "No path");
-        ASSERT(out != NULL, "No output buffer pointer");
+        TLD__ASSERT(path != NULL, "No path");
+        TLD__ASSERT(out != NULL, "No output buffer pointer");
         slash = strrchr(path, '/');
         if(slash == NULL){
-                ERROR_MSG("No dirname found in: %s", path);
+                TLD__ERROR_MSG("No dirname found in: %s", path);
         }
         /* the only slash is the leading one: the directory is the root */
         len = slash == path ? 1 : (size_t) (slash - path);
-        RUN(tld__path_out(out, &b, &allocated));
-        RUN(tld_strbuf_append_n(b, path, len));
+        TLD__RUN(tld__path_out(out, &b, &allocated));
+        TLD__RUN(tld_strbuf_append_n(b, path, len));
         *out = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(allocated){
                 tld_strbuf_free(b);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_path_read(const char *path, tld_strbuf **out)
@@ -2099,24 +2145,24 @@ int tld_path_read(const char *path, tld_strbuf **out)
         char buf[1 << 16];
         size_t got = 0;
         int allocated = 0;
-        ASSERT(path != NULL, "No path");
-        ASSERT(out != NULL, "No output buffer pointer");
+        TLD__ASSERT(path != NULL, "No path");
+        TLD__ASSERT(out != NULL, "No output buffer pointer");
         f = fopen(path, "rb");
         if(f == NULL){
-                ERROR_MSG("Cannot open %s: %s", path, strerror(errno));
+                TLD__ERROR_MSG("Cannot open %s: %s", path, strerror(errno));
         }
-        RUN(tld__path_out(out, &b, &allocated));
+        TLD__RUN(tld__path_out(out, &b, &allocated));
         while((got = fread(buf, 1, sizeof buf, f)) > 0){
-                if(tld_strbuf_append_n(b, buf, got) != OK){
-                        ERROR_MSG("Cannot read %s: too large or out of memory", path);
+                if(tld_strbuf_append_n(b, buf, got) != TLD_OK){
+                        TLD__ERROR_MSG("Cannot read %s: too large or out of memory", path);
                 }
         }
         if(ferror(f)){
-                ERROR_MSG("Cannot read %s: %s", path, strerror(errno));
+                TLD__ERROR_MSG("Cannot read %s: %s", path, strerror(errno));
         }
         fclose(f);
         *out = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(f){
                 fclose(f);
@@ -2124,7 +2170,7 @@ ERROR:
         if(allocated){
                 tld_strbuf_free(b);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/timing/tld-timing.c ---- */
 #include <time.h>
@@ -2142,7 +2188,7 @@ void tld__timer(int end)
         }
         t = (double) now.tv_sec + (double) now.tv_nsec / 1e9;
         if(end){
-                LOG_MSG("exec time: %1.2fs", t - time_start);
+                tld_log("exec time: %1.2fs", t - time_start);
                 return;
         }
         time_start = t;
@@ -2162,25 +2208,25 @@ static inline int tld__bitfield_popcount(uint64_t x);
 int tld_bitfield_alloc(tld_bitfield **bit_f, int32_t size)
 {
         tld_bitfield* b = NULL;
-        ASSERT(bit_f != NULL, "No output pointer");
-        MMALLOC(b, sizeof(tld_bitfield));
+        TLD__ASSERT(bit_f != NULL, "No output pointer");
+        TLD__MMALLOC(b, sizeof(tld_bitfield));
         b->alloc_len = 1 + size / BITS_W;
-        galloc(&b->m, b->alloc_len);
+        TLD__RUN(tld_galloc(&b->m, b->alloc_len));
         b->len = size;
 
-        RUN(tld_bitfield_reset(b));
+        TLD__RUN(tld_bitfield_reset(b));
         *bit_f = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_bitfield_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_bitfield_free(tld_bitfield *b)
 {
         if(b){
                 if(b->m){
-                        gfree(b->m);
+                        tld_gfree(b->m);
                 }
                 free(b);
         }
@@ -2188,75 +2234,75 @@ void tld_bitfield_free(tld_bitfield *b)
 
 int tld_bitfield_reset(tld_bitfield *b)
 {
-        ASSERT(b != NULL, "No bitfield");
+        TLD__ASSERT(b != NULL, "No bitfield");
         memset(b->m, 0, b->alloc_len * sizeof(uint64_t));
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bitfield_set(tld_bitfield *b, int32_t index)
 {
-        ASSERT(b != NULL, "No bitfield");
+        TLD__ASSERT(b != NULL, "No bitfield");
         if(index < 0 || index >= b->len){
-                return FAIL;
+                return TLD_FAIL;
         }
         b->m[index >> BIT_SHIFT] |= (1ULL << (index & BIT_MASK));
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bitfield_get(tld_bitfield *b, int32_t index, uint8_t* bit)
 {
-        ASSERT(b != NULL, "No bitfield");
-        ASSERT(bit != NULL, "No output pointer");
+        TLD__ASSERT(b != NULL, "No bitfield");
+        TLD__ASSERT(bit != NULL, "No output pointer");
         if(index < 0 || index >= b->len){
-                return FAIL;
+                return TLD_FAIL;
         }
         *bit = (b->m[index >> BIT_SHIFT] & (1ULL << (index & BIT_MASK))) != 0;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bitfield_clear(tld_bitfield *b, int32_t index)
 {
-        ASSERT(b != NULL, "No bitfield");
+        TLD__ASSERT(b != NULL, "No bitfield");
         if(index < 0 || index >= b->len){
-                return FAIL;
+                return TLD_FAIL;
         }
         b->m[index >> BIT_SHIFT] &= ~(1ULL << (index & BIT_MASK));
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bitfield_copy(tld_bitfield *dst, tld_bitfield *src)
 {
-        ASSERT(dst != NULL, "No bitfield");
-        ASSERT(src != NULL, "No bitfield");
+        TLD__ASSERT(dst != NULL, "No bitfield");
+        TLD__ASSERT(src != NULL, "No bitfield");
         if(dst->len != src->len){
-                ERROR_MSG("bitfields have different lengths");
+                TLD__ERROR_MSG("bitfields have different lengths");
         }
         memcpy(dst->m, src->m, src->alloc_len * sizeof(uint64_t));
         dst->len = src->len;
         dst->alloc_len = src->alloc_len;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bitfield_or(tld_bitfield *b1, tld_bitfield *b2,tld_bitfield* ret)
 {
-        ASSERT(b1 != NULL, "No bitfield");
-        ASSERT(b2 != NULL, "No bitfield");
-        ASSERT(ret != NULL, "No bitfield");
+        TLD__ASSERT(b1 != NULL, "No bitfield");
+        TLD__ASSERT(b2 != NULL, "No bitfield");
+        TLD__ASSERT(ret != NULL, "No bitfield");
         if(b1->len != b2->len){
-                ERROR_MSG("bitfields have different lengths");
+                TLD__ERROR_MSG("bitfields have different lengths");
         }
         if(ret->len != b1->len){
-                ERROR_MSG("bitfields have different lengths");
+                TLD__ERROR_MSG("bitfields have different lengths");
         }
 
         int32_t len = b1->alloc_len;
@@ -2264,9 +2310,9 @@ int tld_bitfield_or(tld_bitfield *b1, tld_bitfield *b2,tld_bitfield* ret)
         for(int i = 0; i <  len; i++){
                 ret->m[i] = b1->m[i] | b2->m[i];
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* here is an alternative implementation of popcountll using branchless code*/
@@ -2284,11 +2330,11 @@ int tld__bitfield_popcount(uint64_t x)
 int tld_bitfield_hamming(tld_bitfield *b1, tld_bitfield *b2,tld_bitfield* mask, int32_t* dist)
 {
         /* making sure the bitfields have the same length */
-        ASSERT(b1 != NULL, "No bitfield");
-        ASSERT(b2 != NULL, "No bitfield");
-        ASSERT(dist != NULL, "No output pointer");
+        TLD__ASSERT(b1 != NULL, "No bitfield");
+        TLD__ASSERT(b2 != NULL, "No bitfield");
+        TLD__ASSERT(dist != NULL, "No output pointer");
         if(b1->len != b2->len || b2->alloc_len < b1->alloc_len){
-                ERROR_MSG("bitfields have different lengths");
+                TLD__ERROR_MSG("bitfields have different lengths");
         }
         int32_t len = b1->alloc_len;
         int32_t count = 0;
@@ -2298,16 +2344,16 @@ int tld_bitfield_hamming(tld_bitfield *b1, tld_bitfield *b2,tld_bitfield* mask, 
                 }
         }else{
                 if(mask->len != b1->len || mask->alloc_len < len){
-                        ERROR_MSG("mask and bitfields have different lengths");
+                        TLD__ERROR_MSG("mask and bitfields have different lengths");
                 }
                 for(int i = 0; i <  len; i++){
                         count += tld__bitfield_popcount((b1->m[i] ^ b2->m[i]) & mask->m[i]);
                 }
         }
         *dist = count;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef BIT_MASK
@@ -2370,11 +2416,11 @@ int tld_hash_alloc(tld_hash **hash, int size)
 {
         tld_hash* h = NULL;
         int new_size = 0;
-        ASSERT(hash != NULL, "No output pointer");
-        MMALLOC(h, sizeof(tld_hash));
+        TLD__ASSERT(hash != NULL, "No output pointer");
+        TLD__MMALLOC(h, sizeof(tld_hash));
 
         new_size = tld__hash_next_size(size);
-        ASSERT(new_size > 0, "Requested hash size %d is too large", size);
+        TLD__ASSERT(new_size > 0, "Requested hash size %d is too large", size);
 
         /* table_size stays 0 until the table exists, so tld_hash_free on the
            error path never walks a missing table */
@@ -2386,18 +2432,18 @@ int tld_hash_alloc(tld_hash **hash, int size)
         h->cur_index = 0;
         h->cur_entry = NULL;
 
-        MMALLOC(h->table, sizeof(tld_hash_entry*) * new_size);
+        TLD__MMALLOC(h->table, sizeof(tld_hash_entry*) * new_size);
         h->table_size = new_size;
         for (int i = 0; i < h->table_size; i++) {
                 h->table[i] = NULL;
         }
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(h){
                 tld_hash_free(h);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__hash_entry_free(tld_hash_entry *n)
@@ -2405,7 +2451,7 @@ void tld__hash_entry_free(tld_hash_entry *n)
         if(n){
                 tld_strbuf_free(n->key);
                 tld_strbuf_free(n->value);
-                MFREE(n);
+                TLD__MFREE(n);
         }
 }
 
@@ -2421,8 +2467,8 @@ void tld_hash_free(tld_hash *h)
                         }
                 }
 
-                MFREE(h->table);
-                MFREE(h);
+                TLD__MFREE(h->table);
+                TLD__MFREE(h);
         }
 }
 
@@ -2440,17 +2486,17 @@ static unsigned int tld__hash_fnv1a(const char *str, int table_size)
 int tld__hash_entry_alloc(tld_hash_entry **entry)
 {
         tld_hash_entry* e = NULL;
-        MMALLOC(e, sizeof(tld_hash_entry));
+        TLD__MMALLOC(e, sizeof(tld_hash_entry));
         e->key = NULL;
         e->value = NULL;
-        RUN(tld_strbuf_alloc(&e->key, 64));
-        RUN(tld_strbuf_alloc(&e->value, 64));
+        TLD__RUN(tld_strbuf_alloc(&e->key, 64));
+        TLD__RUN(tld_strbuf_alloc(&e->value, 64));
         e->next = NULL;
         *entry = e;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__hash_entry_free(e);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__hash_resize(tld_hash *h)
@@ -2460,12 +2506,12 @@ int tld__hash_resize(tld_hash *h)
         int new_size = tld__hash_next_size(h->table_size);
         if (new_size == 0) {
                 /* past the prime list: double the size, if that still fits in an int */
-                ASSERT(h->table_size <= (INT_MAX - 1) / 2, "Hash table is too large to grow");
+                TLD__ASSERT(h->table_size <= (INT_MAX - 1) / 2, "Hash table is too large to grow");
                 new_size = h->table_size * 2 + 1;
         }
 
-        MMALLOC(new_table, sizeof(tld_hash_entry*) * new_size);
-        if (!new_table) return FAIL;
+        TLD__MMALLOC(new_table, sizeof(tld_hash_entry*) * new_size);
+        if (!new_table) return TLD_FAIL;
 
         /* Initialize new table */
         for (int i = 0; i < new_size; i++) {
@@ -2485,13 +2531,13 @@ int tld__hash_resize(tld_hash *h)
         }
 
         /* Replace old table with new table */
-        MFREE(h->table);
+        TLD__MFREE(h->table);
         h->table = new_table;
         h->table_size = new_size;
         h->n_rep++;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -2506,13 +2552,13 @@ static int tld__hash_set_value(tld_strbuf *v, const char *val)
                 size_t n = strlen(val);
                 memmove(v->str, val, n + 1);
                 v->len = (int32_t) n;
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld_strbuf_clear(v));
-        RUN(tld_strbuf_append(v, val));
-        return OK;
+        TLD__RUN(tld_strbuf_clear(v));
+        TLD__RUN(tld_strbuf_append(v, val));
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_add(tld_hash **hash, const char *key, const char *val)
@@ -2520,22 +2566,22 @@ int tld_hash_add(tld_hash **hash, const char *key, const char *val)
         tld_hash* h = NULL;
         tld_hash_entry* new_entry = NULL;
         int allocated = 0;
-        ASSERT(hash != NULL, "No Map pointer");
-        ASSERT(key != NULL, "No key");
-        ASSERT(val != NULL, "No value");
+        TLD__ASSERT(hash != NULL, "No Map pointer");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(val != NULL, "No value");
         if(*hash){
                 h = *hash;
         }else{
-                RUN(tld_hash_alloc(&h, 1024));
+                TLD__RUN(tld_hash_alloc(&h, 1024));
                 allocated = 1;
         }
 
-        ASSERT(h != NULL, "No Map");
+        TLD__ASSERT(h != NULL, "No Map");
 
         double load_factor = (double)h->n / (double)h->table_size;
 
         if (load_factor > LOAD_FACTOR_THRESHOLD) {
-                RUN(tld__hash_resize(h));
+                TLD__RUN(tld__hash_resize(h));
         }
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
@@ -2544,37 +2590,37 @@ int tld_hash_add(tld_hash **hash, const char *key, const char *val)
         tld_hash_entry* current = h->table[index];
         while (current) {
                 if (strcmp(TLD_STR(current->key), key) == 0) {
-                        RUN(tld__hash_set_value(current->value, val));
-                        return OK;
+                        TLD__RUN(tld__hash_set_value(current->value, val));
+                        return TLD_OK;
                 }
                 current = current->next;
         }
 
         /* Key does not exist, create a new entry */
-        RUN(tld__hash_entry_alloc(&new_entry));
+        TLD__RUN(tld__hash_entry_alloc(&new_entry));
 
-        RUN(tld_strbuf_append(new_entry->key, key));
-        RUN(tld_strbuf_append(new_entry->value, val));
+        TLD__RUN(tld_strbuf_append(new_entry->key, key));
+        TLD__RUN(tld_strbuf_append(new_entry->value, val));
         new_entry->next = h->table[index];
         h->table[index] = new_entry;
         h->n++;
 
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__hash_entry_free(new_entry);
         /* a table allocated by this call is not handed back on failure */
         if(allocated){
                 tld_hash_free(h);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_get(tld_hash *h, const char *key, const char **val)
 {
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
-        ASSERT(val != NULL, "No output pointer");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(val != NULL, "No output pointer");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -2582,21 +2628,21 @@ int tld_hash_get(tld_hash *h, const char *key, const char **val)
         while (entry) {
                 if (strcmp(TLD_STR(entry->key), key) == 0) {
                         *val = TLD_STR(entry->value);
-                        return OK;
+                        return TLD_OK;
                 }
                 entry = entry->next;
         }
 
         *val = NULL;
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_del(tld_hash *h, const char *key)
 {
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -2611,22 +2657,22 @@ int tld_hash_del(tld_hash *h, const char *key)
                         }
                         tld__hash_entry_free(entry);
                         h->n--;
-                        return OK;
+                        return TLD_OK;
                 }
                 prev = entry;
                 entry = entry->next;
         }
 
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_rename(tld_hash *h, const char *key, const char *new_key) {
         tld_strbuf* tmp = NULL;
-        ASSERT(h != NULL, "No hash");
-        ASSERT(key != NULL, "No key");
-        ASSERT(new_key != NULL, "No new key");
+        TLD__ASSERT(h != NULL, "No hash");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(new_key != NULL, "No new key");
 
         unsigned int index = tld__hash_fnv1a(key, h->table_size);
         tld_hash_entry* entry = h->table[index];
@@ -2634,29 +2680,29 @@ int tld_hash_rename(tld_hash *h, const char *key, const char *new_key) {
         while (entry) {
                 if (strcmp(TLD_STR(entry->key), key) == 0) {
                         if(strcmp(key, new_key) == 0){
-                                return OK;
+                                return TLD_OK;
                         }
-                        RUN(tld_strbuf_alloc(&tmp, 64));
-                        RUN(tld_strbuf_copy(tmp, entry->value));
+                        TLD__RUN(tld_strbuf_alloc(&tmp, 64));
+                        TLD__RUN(tld_strbuf_copy(tmp, entry->value));
                         /* Add the new key first so a failure leaves the old
                            entry in place, then remove the old key. */
-                        RUN(tld_hash_add(&h, new_key, TLD_STR(tmp)));
-                        RUN(tld_hash_del(h, key));
+                        TLD__RUN(tld_hash_add(&h, new_key, TLD_STR(tmp)));
+                        TLD__RUN(tld_hash_del(h, key));
                         tld_strbuf_free(tmp);
-                        return OK;
+                        return TLD_OK;
                 }
                 entry = entry->next;
         }
 
-        return FAIL;
+        return TLD_FAIL;
 ERROR:
         tld_strbuf_free(tmp);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_iter_init(tld_hash *h)
 {
-        ASSERT(h != NULL, "No Map");
+        TLD__ASSERT(h != NULL, "No Map");
         h->cur_index = 0;
         h->cur_entry = NULL;
         while(h->cur_index < h->table_size && h->table[h->cur_index] == NULL){
@@ -2667,20 +2713,20 @@ int tld_hash_iter_init(tld_hash *h)
         if(h->cur_index < h->table_size){
                 h->cur_entry = h->table[h->cur_index];
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_hash_iter_next(tld_hash* h, const char **key, const char **value)
 {
-        ASSERT(h != NULL, "Iterator is NULL");
-        ASSERT(key != NULL, "Key pointer is NULL");
-        ASSERT(value != NULL, "Value pointer is NULL");
+        TLD__ASSERT(h != NULL, "Iterator is NULL");
+        TLD__ASSERT(key != NULL, "Key pointer is NULL");
+        TLD__ASSERT(value != NULL, "Value pointer is NULL");
 
         /* If there is no current entry, return 0 (no more entries). */
         if (h->cur_entry == NULL) {
-                return FAIL;
+                return TLD_FAIL;
         }
 
         *key = TLD_STR(h->cur_entry->key);
@@ -2695,9 +2741,9 @@ int tld_hash_iter_next(tld_hash* h, const char **key, const char **value)
                 h->cur_entry = h->table[h->cur_index];
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef LOAD_FACTOR_THRESHOLD
@@ -2709,35 +2755,35 @@ int tld_json_obj_alloc(tld_json_obj **node)
 {
         tld_json_obj *n = NULL;
         const int want = 4;
-        ASSERT(node != NULL, "No output pointer");
-        MMALLOC(n, sizeof(tld_json_obj));
+        TLD__ASSERT(node != NULL, "No output pointer");
+        TLD__MMALLOC(n, sizeof(tld_json_obj));
         n->key = NULL;
         n->v = NULL;
         n->n_alloc = 0;         /* counts slots that really exist, so n can always be freed */
         n->n = 0;
         n->top_level_arr = 0;
 
-        MMALLOC(n->key, sizeof(tld_strbuf*) * want);
-        MMALLOC(n->v, sizeof(tld_json_val*) * want);
+        TLD__MMALLOC(n->key, sizeof(tld_strbuf*) * want);
+        TLD__MMALLOC(n->v, sizeof(tld_json_val*) * want);
 
         while(n->n_alloc < want){
                 int i = n->n_alloc;
                 n->key[i] = NULL;
                 n->v[i] = NULL;
-                RUN(tld_strbuf_alloc(&n->key[i], 16));
-                if(tld_json_val_alloc(&n->v[i]) != OK){
+                TLD__RUN(tld_strbuf_alloc(&n->key[i], 16));
+                if(tld_json_val_alloc(&n->v[i]) != TLD_OK){
                         tld_strbuf_free(n->key[i]);
-                        ERROR_MSG("Could not allocate a JSON object");
+                        TLD__ERROR_MSG("Could not allocate a JSON object");
                 }
                 n->n_alloc++;
         }
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(n){
                 tld_json_obj_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_json_obj_free(tld_json_obj *n)
@@ -2748,43 +2794,43 @@ void tld_json_obj_free(tld_json_obj *n)
                         tld_strbuf_free(n->key[i]);
                 }
 
-                MFREE(n->key);
-                MFREE(n->v);
-                MFREE(n);
+                TLD__MFREE(n->key);
+                TLD__MFREE(n->v);
+                TLD__MFREE(n);
         }
 }
 
 int tld_json_obj_copy(tld_json_obj **target, tld_json_obj *s)
 {
         tld_json_obj* t = NULL;
-        ASSERT(s != NULL, "No source object");
-        ASSERT(target != NULL, "No output pointer");
-        RUN(tld_json_obj_alloc(&t));
+        TLD__ASSERT(s != NULL, "No source object");
+        TLD__ASSERT(target != NULL, "No output pointer");
+        TLD__RUN(tld_json_obj_alloc(&t));
         for(int i = 0; i < s->n;i++){
-                RUN(tld_strbuf_append(t->key[i], TLD_STR(s->key[i])));
-                RUN(tld_json_val_copy(t->v[i], s->v[i]));
+                TLD__RUN(tld_strbuf_append(t->key[i], TLD_STR(s->key[i])));
+                TLD__RUN(tld_json_val_copy(t->v[i], s->v[i]));
                 t->n++;
-                RUN(tld__json_obj_chk_space(t));
+                TLD__RUN(tld__json_obj_chk_space(t));
         }
         t->top_level_arr = s->top_level_arr;
 
         *target = t;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(t){
                 tld_json_obj_free(t);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_obj_chk_space(tld_json_obj *n)
 {
         if(n->n == n->n_alloc){
-                RUN(tld__json_obj_realloc(n));
+                TLD__RUN(tld__json_obj_realloc(n));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_obj_realloc(tld_json_obj *n)
@@ -2793,52 +2839,52 @@ int tld__json_obj_realloc(tld_json_obj *n)
          * failure part-way leaves the object consistent (and freeable). */
         int target = n->n_alloc + n->n_alloc / 2 + 1;
 
-        MREALLOC(n->key, sizeof(tld_strbuf*) * target);
-        MREALLOC(n->v, sizeof(tld_json_val*) * target);
+        TLD__MREALLOC(n->key, sizeof(tld_strbuf*) * target);
+        TLD__MREALLOC(n->v, sizeof(tld_json_val*) * target);
 
         while(n->n_alloc < target){
                 int i = n->n_alloc;
                 n->key[i] = NULL;
                 n->v[i] = NULL;
-                if(tld_strbuf_alloc(&n->key[i], 16) != OK){
-                        ERROR_MSG("Could not grow JSON object");
+                if(tld_strbuf_alloc(&n->key[i], 16) != TLD_OK){
+                        TLD__ERROR_MSG("Could not grow JSON object");
                 }
-                if(tld_json_val_alloc(&n->v[i]) != OK){
+                if(tld_json_val_alloc(&n->v[i]) != TLD_OK){
                         tld_strbuf_free(n->key[i]);
                         n->key[i] = NULL;
-                        ERROR_MSG("Could not grow JSON object");
+                        TLD__ERROR_MSG("Could not grow JSON object");
                 }
                 n->v[i]->type = TLD_JSON_NULL;
                 n->n_alloc++;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_arr_alloc(tld_json_arr **arr)
 {
         tld_json_arr* n = NULL;
         const int want = 16;
-        ASSERT(arr != NULL, "No output pointer");
-        MMALLOC(n, sizeof(tld_json_arr));
+        TLD__ASSERT(arr != NULL, "No output pointer");
+        TLD__MMALLOC(n, sizeof(tld_json_arr));
         n->n_alloc = 0;         /* counts slots that really exist, so n can always be freed */
         n->n = 0;
         n->read_head = 0;
         n->v = NULL;
-        MMALLOC(n->v,sizeof(tld_json_val*) * want);
+        TLD__MMALLOC(n->v,sizeof(tld_json_val*) * want);
         while(n->n_alloc < want){
                 n->v[n->n_alloc] = NULL;
-                RUN(tld_json_val_alloc(&n->v[n->n_alloc]));
+                TLD__RUN(tld_json_val_alloc(&n->v[n->n_alloc]));
                 n->n_alloc++;
         }
         *arr = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(n){
                 tld_json_arr_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_json_arr_free(tld_json_arr *n)
@@ -2848,9 +2894,9 @@ void tld_json_arr_free(tld_json_arr *n)
                         for(int i = 0; i < n->n_alloc;i++){
                                 tld_json_val_free(n->v[i]);
                         }
-                        MFREE(n->v);
+                        TLD__MFREE(n->v);
                 }
-                MFREE(n);
+                TLD__MFREE(n);
         }
 }
 
@@ -2858,29 +2904,29 @@ void tld_json_arr_free(tld_json_arr *n)
 int tld_json_arr_copy(tld_json_arr **t, tld_json_arr *s)
 {
         tld_json_arr* n = NULL;
-        ASSERT(s != NULL, "No source array");
-        ASSERT(t != NULL, "No output pointer");
-        RUN(tld_json_arr_alloc(&n));
+        TLD__ASSERT(s != NULL, "No source array");
+        TLD__ASSERT(t != NULL, "No output pointer");
+        TLD__RUN(tld_json_arr_alloc(&n));
         for(int i = 0; i < s->n;i++){
-                RUN(tld_json_val_copy(n->v[n->n] , s->v[i]));
+                TLD__RUN(tld_json_val_copy(n->v[n->n] , s->v[i]));
                 n->n++;
-                RUN(tld__json_arr_chk_space(n));
+                TLD__RUN(tld__json_arr_chk_space(n));
         }
         *t = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_json_arr_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_arr_chk_space(tld_json_arr *n)
 {
         if(n->n == n->n_alloc){
-                RUN(tld__json_arr_realloc(n));
+                TLD__RUN(tld__json_arr_realloc(n));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_arr_realloc(tld_json_arr *n)
@@ -2888,28 +2934,28 @@ int tld__json_arr_realloc(tld_json_arr *n)
         /* As for objects: n_alloc only counts slots that exist. */
         int target = n->n_alloc + n->n_alloc / 2 + 1;
 
-        MREALLOC(n->v, sizeof(tld_json_val*) * target);
+        TLD__MREALLOC(n->v, sizeof(tld_json_val*) * target);
         while(n->n_alloc < target){
                 int i = n->n_alloc;
                 n->v[i] = NULL;
-                RUN(tld_json_val_alloc(&n->v[i]));
+                TLD__RUN(tld_json_val_alloc(&n->v[i]));
                 n->n_alloc++;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_val_alloc(tld_json_val **node)
 {
         tld_json_val* n = NULL;
-        ASSERT(node != NULL, "No output pointer");
-        MMALLOC(n, sizeof(tld_json_val));
+        TLD__ASSERT(node != NULL, "No output pointer");
+        TLD__MMALLOC(n, sizeof(tld_json_val));
         n->type = TLD_JSON_NULL;
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Release whatever v owns and mark it empty. */
@@ -2935,7 +2981,7 @@ void tld_json_val_free(tld_json_val* n)
 {
         if(n){
                 tld__json_val_clear(n);
-                MFREE(n);
+                TLD__MFREE(n);
         }
 }
 
@@ -2944,31 +2990,31 @@ void tld_json_val_free(tld_json_val* n)
 int tld_json_val_copy(tld_json_val *t, tld_json_val *s)
 {
         tld_json_val tmp;
-        ASSERT(t != NULL,"No target");
-        ASSERT(s != NULL,"No source");
+        TLD__ASSERT(t != NULL,"No target");
+        TLD__ASSERT(s != NULL,"No source");
 
         if(t == s){
-                return OK;
+                return TLD_OK;
         }
         tmp.type = s->type;
         switch(s->type){
         case TLD_JSON_OBJ:
                 tmp.value.obj = NULL;
                 if(s->value.obj){
-                        RUN(tld_json_obj_copy(&tmp.value.obj, s->value.obj));
+                        TLD__RUN(tld_json_obj_copy(&tmp.value.obj, s->value.obj));
                 }
                 break;
         case TLD_JSON_ARR:
                 tmp.value.arr = NULL;
                 if(s->value.arr){
-                        RUN(tld_json_arr_copy(&tmp.value.arr, s->value.arr));
+                        TLD__RUN(tld_json_arr_copy(&tmp.value.arr, s->value.arr));
                 }
                 break;
         case TLD_JSON_STR:
                 tmp.value.str = NULL;
                 if(s->value.str){
-                        RUN(tld_strbuf_alloc(&tmp.value.str, s->value.str->len + 1));
-                        RUN(tld_strbuf_copy(tmp.value.str, s->value.str));
+                        TLD__RUN(tld_strbuf_alloc(&tmp.value.str, s->value.str->len + 1));
+                        TLD__RUN(tld_strbuf_copy(tmp.value.str, s->value.str));
                 }
                 break;
         case TLD_JSON_DBL:
@@ -2986,9 +3032,9 @@ int tld_json_val_copy(tld_json_val *t, tld_json_val *s)
         }
         tld__json_val_clear(t);
         *t = tmp;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/json/tld-json.c ---- */
 
@@ -3006,7 +3052,7 @@ ERROR:
 /* The JSON type the len characters at s would get from TLD_JAUTO, into *type: TLD_JSON_INT or
  * TLD_JSON_DBL when the whole text is a number ([+-]digits[.digits][e[+-]digits]),
  * TLD_JSON_BOOL_TRUE / _FALSE for true, True, TRUE / false, False, FALSE, otherwise
- * TLD_JSON_STR (also for empty text). Always OK. */
+ * TLD_JSON_STR (also for empty text). Always TLD_OK. */
 static int tld__json_detect_type(char*s, int len, tld_json_type* type);
 
 #endif
@@ -3072,7 +3118,7 @@ int tld__jp_fail(tld__json_parser *p, const char *msg)
         if(p->err == NULL){
                 p->err = msg;
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__jp_ws(tld__json_parser *p)
@@ -3093,36 +3139,36 @@ int tld__jp_push(tld__json_parser *p, uint8_t c)
 {
         if(p->b_len + 1 >= p->b_alloc){
                 int new_alloc = p->b_alloc + p->b_alloc / 2 + 16;
-                MREALLOC(p->buf, new_alloc);
+                TLD__MREALLOC(p->buf, new_alloc);
                 p->b_alloc = new_alloc;
         }
         p->buf[p->b_len] = (char)c;
         p->b_len++;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_push_utf8(tld__json_parser *p, uint32_t cp)
 {
         if(cp < 0x80){
-                RUN(tld__jp_push(p, (uint8_t)cp));
+                TLD__RUN(tld__jp_push(p, (uint8_t)cp));
         }else if(cp < 0x800){
-                RUN(tld__jp_push(p, (uint8_t)(0xC0 | (cp >> 6))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xC0 | (cp >> 6))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }else if(cp < 0x10000){
-                RUN(tld__jp_push(p, (uint8_t)(0xE0 | (cp >> 12))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xE0 | (cp >> 12))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }else{
-                RUN(tld__jp_push(p, (uint8_t)(0xF0 | (cp >> 18))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 12) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
-                RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0xF0 | (cp >> 18))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 12) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
+                TLD__RUN(tld__jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_hex4(tld__json_parser *p, uint32_t *cp)
@@ -3146,7 +3192,7 @@ int tld__jp_hex4(tld__json_parser *p, uint32_t *cp)
         }
         p->pos += 4;
         *cp = v;
-        return OK;
+        return TLD_OK;
 }
 
 /* The length (2 to 4) of the well-formed UTF-8 sequence at s, which starts with a byte
@@ -3211,18 +3257,18 @@ int tld__jp_string(tld__json_parser *p)
                         e = p->s[p->pos];
                         p->pos++;
                         switch(e){
-                        case '"':  if(tld__jp_push(p, '"'))  return FAIL; break;
-                        case '\\': if(tld__jp_push(p, '\\')) return FAIL; break;
-                        case '/':  if(tld__jp_push(p, '/'))  return FAIL; break;
-                        case 'b':  if(tld__jp_push(p, '\b')) return FAIL; break;
-                        case 'f':  if(tld__jp_push(p, '\f')) return FAIL; break;
-                        case 'n':  if(tld__jp_push(p, '\n')) return FAIL; break;
-                        case 'r':  if(tld__jp_push(p, '\r')) return FAIL; break;
-                        case 't':  if(tld__jp_push(p, '\t')) return FAIL; break;
+                        case '"':  if(tld__jp_push(p, '"'))  return TLD_FAIL; break;
+                        case '\\': if(tld__jp_push(p, '\\')) return TLD_FAIL; break;
+                        case '/':  if(tld__jp_push(p, '/'))  return TLD_FAIL; break;
+                        case 'b':  if(tld__jp_push(p, '\b')) return TLD_FAIL; break;
+                        case 'f':  if(tld__jp_push(p, '\f')) return TLD_FAIL; break;
+                        case 'n':  if(tld__jp_push(p, '\n')) return TLD_FAIL; break;
+                        case 'r':  if(tld__jp_push(p, '\r')) return TLD_FAIL; break;
+                        case 't':  if(tld__jp_push(p, '\t')) return TLD_FAIL; break;
                         case 'u':{
                                 uint32_t cp = 0;
-                                if(tld__jp_hex4(p, &cp) != OK){
-                                        return FAIL;
+                                if(tld__jp_hex4(p, &cp) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                                 if(cp >= 0xD800 && cp <= 0xDBFF){
                                         /* high surrogate: needs a following low surrogate */
@@ -3232,8 +3278,8 @@ int tld__jp_string(tld__json_parser *p)
                                            p->s[p->pos+1] == 'u'){
                                                 int save = p->pos;
                                                 p->pos += 2;
-                                                if(tld__jp_hex4(p, &lo) != OK){
-                                                        return FAIL;
+                                                if(tld__jp_hex4(p, &lo) != TLD_OK){
+                                                        return TLD_FAIL;
                                                 }
                                                 if(lo >= 0xDC00 && lo <= 0xDFFF){
                                                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
@@ -3252,8 +3298,8 @@ int tld__jp_string(tld__json_parser *p)
                                 if(cp == 0){
                                         return tld__jp_fail(p, "\\u0000 is not supported in strings");
                                 }
-                                if(tld__jp_push_utf8(p, cp) != OK){
-                                        return FAIL;
+                                if(tld__jp_push_utf8(p, cp) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                                 break;
                         }
@@ -3265,8 +3311,8 @@ int tld__jp_string(tld__json_parser *p)
                 }else if(c < 0x20){
                         return tld__jp_fail(p, "control character in string (escape it, e.g. \\n or \\u0001)");
                 }else if(c < 0x80){
-                        if(tld__jp_push(p, c) != OK){
-                                return FAIL;
+                        if(tld__jp_push(p, c) != TLD_OK){
+                                return TLD_FAIL;
                         }
                 }else{
                         /* a UTF-8 sequence: copied through once it is well formed */
@@ -3276,15 +3322,15 @@ int tld__jp_string(tld__json_parser *p)
                                 return tld__jp_fail(p, "invalid UTF-8 in string");
                         }
                         for(int k = 0; k < n; k++){
-                                if(tld__jp_push(p, p->s[p->pos - 1 + k]) != OK){
-                                        return FAIL;
+                                if(tld__jp_push(p, p->s[p->pos - 1 + k]) != TLD_OK){
+                                        return TLD_FAIL;
                                 }
                         }
                         p->pos += n - 1;
                 }
         }
         p->buf[p->b_len] = 0;
-        return OK;
+        return TLD_OK;
 }
 
 int tld__jp_number(tld__json_parser *p, tld_json_val *v)
@@ -3338,7 +3384,7 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
 
         len = p->pos - start;
         if(len >= (int)sizeof(tmp)){
-                MMALLOC(heap, len + 1);
+                TLD__MMALLOC(heap, len + 1);
                 num = heap;
         }
         memcpy(num, p->s + start, len);
@@ -3359,14 +3405,14 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
                 v->value.d_num = strtod(num, NULL);
         }
         if(heap){
-                MFREE(heap);
+                TLD__MFREE(heap);
         }
         if(v->type == TLD_JSON_DBL && isinf(v->value.d_num)){
                 /* a value a double cannot hold; underflow to 0 is accepted */
                 p->pos = start;
                 return tld__jp_fail(p, "number out of range");
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         return tld__jp_fail(p, "out of memory");
 }
@@ -3378,7 +3424,7 @@ int tld__jp_literal(tld__json_parser *p, const char *lit)
                 return tld__jp_fail(p, "invalid literal");
         }
         p->pos += l;
-        return OK;
+        return TLD_OK;
 }
 
 /* Parse one value into the empty slot v. On failure v is left untouched
@@ -3394,8 +3440,8 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
         switch(c){
         case '{':{
                 tld_json_obj* o = NULL;
-                if(tld__jp_obj(p, &o) != OK){
-                        return FAIL;
+                if(tld__jp_obj(p, &o) != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_OBJ;
                 v->value.obj = o;
@@ -3403,38 +3449,38 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
         }
         case '[':{
                 tld_json_arr* a = NULL;
-                if(tld__jp_arr(p, &a) != OK){
-                        return FAIL;
+                if(tld__jp_arr(p, &a) != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_ARR;
                 v->value.arr = a;
                 break;
         }
         case '"':
-                if(tld__jp_string(p) != OK){
-                        return FAIL;
+                if(tld__jp_string(p) != TLD_OK){
+                        return TLD_FAIL;
                 }
-                if(tld__json_val_set_str(v, p->buf, p->b_len) != OK){
+                if(tld__json_val_set_str(v, p->buf, p->b_len) != TLD_OK){
                         return tld__jp_fail(p, "out of memory");
                 }
                 break;
         case 't':
-                if(tld__jp_literal(p, "true") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "true") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_BOOL_TRUE;
                 v->value.b_num = 1;
                 break;
         case 'f':
-                if(tld__jp_literal(p, "false") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "false") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_BOOL_FALSE;
                 v->value.b_num = 0;
                 break;
         case 'n':
-                if(tld__jp_literal(p, "null") != OK){
-                        return FAIL;
+                if(tld__jp_literal(p, "null") != TLD_OK){
+                        return TLD_FAIL;
                 }
                 v->type = TLD_JSON_NULL;
                 break;
@@ -3444,7 +3490,7 @@ int tld__jp_value(tld__json_parser *p, tld_json_val *v)
                 }
                 return tld__jp_fail(p, "unexpected character");
         }
-        return OK;
+        return TLD_OK;
 }
 
 int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
@@ -3457,7 +3503,7 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
         p->depth++;
         p->pos++;               /* '{' */
 
-        if(tld_json_obj_alloc(&n) != OK){
+        if(tld_json_obj_alloc(&n) != TLD_OK){
                 tld__jp_fail(p, "out of memory");
                 goto FAIL_OBJ;
         }
@@ -3476,10 +3522,10 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
                         tld__jp_fail(p, "expected string as object key");
                         goto FAIL_OBJ;
                 }
-                if(tld__jp_string(p) != OK){
+                if(tld__jp_string(p) != TLD_OK){
                         goto FAIL_OBJ;
                 }
-                if(tld_strbuf_append(n->key[n->n], p->buf) != OK){
+                if(tld_strbuf_append(n->key[n->n], p->buf) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_OBJ;
                 }
@@ -3489,11 +3535,11 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
                         goto FAIL_OBJ;
                 }
                 p->pos++;
-                if(tld__jp_value(p, n->v[n->n]) != OK){
+                if(tld__jp_value(p, n->v[n->n]) != TLD_OK){
                         goto FAIL_OBJ;
                 }
                 n->n++;
-                if(tld__json_obj_chk_space(n) != OK){
+                if(tld__json_obj_chk_space(n) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_OBJ;
                 }
@@ -3515,13 +3561,13 @@ int tld__jp_obj(tld__json_parser *p, tld_json_obj **out)
 DONE:
         p->depth--;
         *out = n;
-        return OK;
+        return TLD_OK;
 FAIL_OBJ:
         p->depth--;
         if(n){
                 tld_json_obj_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
@@ -3534,7 +3580,7 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
         p->depth++;
         p->pos++;               /* '[' */
 
-        if(tld_json_arr_alloc(&n) != OK){
+        if(tld_json_arr_alloc(&n) != TLD_OK){
                 tld__jp_fail(p, "out of memory");
                 goto FAIL_ARR;
         }
@@ -3544,11 +3590,11 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
                 goto DONE;
         }
         while(1){
-                if(tld__jp_value(p, n->v[n->n]) != OK){
+                if(tld__jp_value(p, n->v[n->n]) != TLD_OK){
                         goto FAIL_ARR;
                 }
                 n->n++;
-                if(tld__json_arr_chk_space(n) != OK){
+                if(tld__json_arr_chk_space(n) != TLD_OK){
                         tld__jp_fail(p, "out of memory");
                         goto FAIL_ARR;
                 }
@@ -3570,13 +3616,13 @@ int tld__jp_arr(tld__json_parser *p, tld_json_arr **out)
 DONE:
         p->depth--;
         *out = n;
-        return OK;
+        return TLD_OK;
 FAIL_ARR:
         p->depth--;
         if(n){
                 tld_json_arr_free(n);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3587,14 +3633,14 @@ FAIL_ARR:
 int tld__json_val_set_str(tld_json_val *v, const char *s, int len)
 {
         tld_strbuf* b = NULL;
-        RUN(tld_strbuf_alloc(&b, len + 1));
-        RUN(tld_strbuf_append_n(b, s, (size_t) len));
+        TLD__RUN(tld_strbuf_alloc(&b, len + 1));
+        TLD__RUN(tld_strbuf_append_n(b, s, (size_t) len));
         v->type = TLD_JSON_STR;
         v->value.str = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Integers that fit in int32_t are stored as TLD_JSON_INT, larger ones as
@@ -3612,10 +3658,10 @@ void tld__json_val_set_int64(tld_json_val *v, long long x)
 
 int tld_json_parse(const char *text, tld_json_obj **out)
 {
-        ASSERT(text != NULL, "No input");
+        TLD__ASSERT(text != NULL, "No input");
         return tld_json_parse_n(text, strlen(text), out);
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
@@ -3633,15 +3679,15 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
         p.b_alloc = 0;
         p.err = NULL;
 
-        ASSERT(text != NULL, "No input");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(len <= (size_t) INT32_MAX, "JSON text of %zu bytes is too long", len);
+        TLD__ASSERT(text != NULL, "No input");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(len <= (size_t) INT32_MAX, "JSON text of %zu bytes is too long", len);
 
         p.s = (const uint8_t *) text;
         p.len = (int) len;
 
         p.b_alloc = 256;
-        MMALLOC(p.buf, p.b_alloc);
+        TLD__MMALLOC(p.buf, p.b_alloc);
 
         tld__jp_ws(&p);
         if(p.pos >= p.len){
@@ -3649,21 +3695,21 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
                 goto PARSE_ERROR;
         }
         if(p.s[p.pos] == '{'){
-                if(tld__jp_obj(&p, &n) != OK){
+                if(tld__jp_obj(&p, &n) != TLD_OK){
                         goto PARSE_ERROR;
                 }
         }else if(p.s[p.pos] == '['){
-                if(tld__jp_arr(&p, &a) != OK){
+                if(tld__jp_arr(&p, &a) != TLD_OK){
                         goto PARSE_ERROR;
                 }
-                RUN(tld_json_obj_alloc(&n));
-                RUN(tld_strbuf_append(n->key[0], TLD__JSON_TOP_LEVEL_ARR));
+                TLD__RUN(tld_json_obj_alloc(&n));
+                TLD__RUN(tld_strbuf_append(n->key[0], TLD__JSON_TOP_LEVEL_ARR));
                 n->v[0]->type = TLD_JSON_ARR;
                 n->v[0]->value.arr = a;
                 a = NULL;
                 n->n++;
                 n->top_level_arr = 1;
-                RUN(tld__json_obj_chk_space(n));
+                TLD__RUN(tld__json_obj_chk_space(n));
         }else{
                 tld__jp_fail(&p, "text does not start with { or [");
                 goto PARSE_ERROR;
@@ -3674,11 +3720,11 @@ int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out)
                 goto PARSE_ERROR;
         }
 
-        MFREE(p.buf);
+        TLD__MFREE(p.buf);
         *out = n;
-        return OK;
+        return TLD_OK;
 PARSE_ERROR:
-        ERROR_MSG("JSON parse error at byte %d: %s", p.pos, p.err ? p.err : "unknown error");
+        TLD__ERROR_MSG("JSON parse error at byte %d: %s", p.pos, p.err ? p.err : "unknown error");
 ERROR:
         if(a){
                 tld_json_arr_free(a);
@@ -3687,9 +3733,9 @@ ERROR:
                 tld_json_obj_free(n);
         }
         if(p.buf){
-                MFREE(p.buf);
+                TLD__MFREE(p.buf);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_search(tld_json_obj *n, char *key, tld_json_obj* r)
@@ -3697,26 +3743,26 @@ int tld__json_search(tld_json_obj *n, char *key, tld_json_obj* r)
         if(n){
                 for(int i = 0; i < n->n;i++){
                         if(strcmp(TLD_STR(n->key[i]), key) == 0){
-                                RUN(tld_strbuf_append(r->key[r->n], TLD_STR(n->key[i])));
-                                RUN(tld_json_val_copy(r->v[r->n], n->v[i]));
+                                TLD__RUN(tld_strbuf_append(r->key[r->n], TLD_STR(n->key[i])));
+                                TLD__RUN(tld_json_val_copy(r->v[r->n], n->v[i]));
                                 r->n++;
-                                RUN(tld__json_obj_chk_space(r));
+                                TLD__RUN(tld__json_obj_chk_space(r));
                                 /* a match is not searched inside; later
                                    siblings still are */
                                 continue;
                         }
 
                         if(n->v[i]->type == TLD_JSON_ARR){
-                                RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,r));
+                                TLD__RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,r));
                         }else if(n->v[i]->type == TLD_JSON_OBJ){
-                                RUN(tld__json_search(n->v[i]->value.obj, key,r));
+                                TLD__RUN(tld__json_search(n->v[i]->value.obj, key,r));
                         }
                 }
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_get_arr_str(tld_json_arr *n, char *key, tld_json_obj* res)
@@ -3724,32 +3770,32 @@ int tld__json_get_arr_str(tld_json_arr *n, char *key, tld_json_obj* res)
         if(n){
                 for(int i = 0; i < n->n;i++){
                         if(n->v[i]->type == TLD_JSON_ARR){
-                                RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,res));
+                                TLD__RUN(tld__json_get_arr_str(n->v[i]->value.arr,key,res));
                         }else if(n->v[i]->type == TLD_JSON_OBJ){
-                                RUN(tld__json_search(n->v[i]->value.obj, key,res));
+                                TLD__RUN(tld__json_search(n->v[i]->value.obj, key,res));
                         }
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret)
 {
         tld_json_obj* r = NULL;
-        ASSERT(n != NULL, "No object");
-        ASSERT(key != NULL, "No key");
-        ASSERT(ret != NULL, "No output pointer");
-        RUN(tld_json_obj_alloc(&r));
-        RUN(tld__json_search(n, key, r));
+        TLD__ASSERT(n != NULL, "No object");
+        TLD__ASSERT(key != NULL, "No key");
+        TLD__ASSERT(ret != NULL, "No output pointer");
+        TLD__RUN(tld_json_obj_alloc(&r));
+        TLD__RUN(tld__json_search(n, key, r));
         *ret = r;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(r){
                 tld_json_obj_free(r);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3768,7 +3814,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
         int first = 1;
 
         if(root == NULL || path == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
 
         if(*p == '['){
@@ -3781,7 +3827,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         }
                 }
                 if(v == NULL || v->type != TLD_JSON_ARR){
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 o = NULL;
                 a = v->value.arr;
@@ -3795,18 +3841,18 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         p++;
                         while(*p >= '0' && *p <= '9'){
                                 if(digits >= 9){
-                                        return FAIL;
+                                        return TLD_FAIL;
                                 }
                                 idx = idx * 10 + (*p - '0');
                                 digits++;
                                 p++;
                         }
                         if(!digits || *p != ']'){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         p++;
                         if(a == NULL || idx >= a->n){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         v = a->v[idx];
                 }else{
@@ -3815,7 +3861,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         tld_json_val* found = NULL;
                         if(!first){
                                 if(*p != '.'){
-                                        return FAIL;
+                                        return TLD_FAIL;
                                 }
                                 p++;
                         }
@@ -3825,7 +3871,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                         }
                         klen = (int)(p - k);
                         if(klen == 0 || o == NULL){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         for(int i = 0; i < o->n; i++){
                                 if(o->key[i]->len == klen &&
@@ -3835,7 +3881,7 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                                 }
                         }
                         if(found == NULL){
-                                return FAIL;
+                                return TLD_FAIL;
                         }
                         v = found;
                 }
@@ -3849,35 +3895,35 @@ int tld__json_path_resolve(tld_json_obj *root, const char *path, tld_json_val **
                 }
         }
         *out = v;
-        return OK;
+        return TLD_OK;
 }
 
 int tld_json_get_str(tld_json_obj *obj, const char *path, const char **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type != TLD_JSON_STR || v->value.str == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = TLD_STR(v->value.str);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_num(tld_json_obj *obj, const char *path, double *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_DBL){
                 if(out){
@@ -3888,20 +3934,20 @@ int tld_json_get_num(tld_json_obj *obj, const char *path, double *out)
                         *out = (double)v->value.i_num;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_int(tld_json_obj *obj, const char *path, int64_t *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_INT){
                 if(out){
@@ -3912,26 +3958,26 @@ int tld_json_get_int(tld_json_obj *obj, const char *path, int64_t *out)
                 /* only integral values inside the int64_t range */
                 if(!isfinite(d) || d != floor(d) ||
                    d < -9223372036854775808.0 || d >= 9223372036854775808.0){
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 if(out){
                         *out = (int64_t)d;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_bool(tld_json_obj *obj, const char *path, int *out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type == TLD_JSON_BOOL_TRUE){
                 if(out){
@@ -3942,56 +3988,56 @@ int tld_json_get_bool(tld_json_obj *obj, const char *path, int *out)
                         *out = 0;
                 }
         }else{
-                return FAIL;
+                return TLD_FAIL;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_obj(tld_json_obj *obj, const char *path, tld_json_obj **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK){
+                return TLD_FAIL;
         }
         if(v == NULL){
                 /* empty path: the object itself */
                 if(out){
                         *out = obj;
                 }
-                return OK;
+                return TLD_OK;
         }
         if(v->type != TLD_JSON_OBJ || v->value.obj == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = v->value.obj;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_get_arr(tld_json_obj *obj, const char *path, tld_json_arr **out)
 {
-        ASSERT(obj != NULL, "No object");
-        ASSERT(path != NULL, "No path");
+        TLD__ASSERT(obj != NULL, "No object");
+        TLD__ASSERT(path != NULL, "No path");
         tld_json_val* v = NULL;
-        if(tld__json_path_resolve(obj, path, &v) != OK || v == NULL){
-                return FAIL;
+        if(tld__json_path_resolve(obj, path, &v) != TLD_OK || v == NULL){
+                return TLD_FAIL;
         }
         if(v->type != TLD_JSON_ARR || v->value.arr == NULL){
-                return FAIL;
+                return TLD_FAIL;
         }
         if(out){
                 *out = v->value.arr;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Make sure obj (allocated here when NULL) has a free slot at index n BEFORE anything is
@@ -4000,38 +4046,38 @@ static int tld__json_obj_slot(tld_json_obj *obj, tld_json_obj **np)
 {
         tld_json_obj *n = obj;
         if(n == NULL){
-                RUN(tld_json_obj_alloc(&n));
+                TLD__RUN(tld_json_obj_alloc(&n));
         }
         if(n->n >= n->n_alloc){
-                RUN(tld__json_obj_realloc(n));
+                TLD__RUN(tld__json_obj_realloc(n));
         }
         *np = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(obj == NULL && n){
                 tld_json_obj_free(n);
         }
         *np = NULL;
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int tld__json_arr_slot(tld_json_arr *arr, tld_json_arr **np)
 {
         tld_json_arr *n = arr;
         if(n == NULL){
-                RUN(tld_json_arr_alloc(&n));
+                TLD__RUN(tld_json_arr_alloc(&n));
         }
         if(n->n >= n->n_alloc){
-                RUN(tld__json_arr_realloc(n));
+                TLD__RUN(tld__json_arr_realloc(n));
         }
         *np = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(arr == NULL && n){
                 tld_json_arr_free(n);
         }
         *np = NULL;
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Set the value at path (same syntax as the tld_json_get_* getters) to a deep copy of v.
@@ -4046,9 +4092,9 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
         char* prefix = NULL;
         size_t plen;
 
-        ASSERT(n != NULL, "No JSON object");
-        ASSERT(path != NULL && *path, "No path");
-        ASSERT(v != NULL, "No value");
+        TLD__ASSERT(n != NULL, "No JSON object");
+        TLD__ASSERT(path != NULL && *path, "No path");
+        TLD__ASSERT(v != NULL, "No value");
 
         /* the last step starts at the last '.' or '[' (keys contain neither) */
         for(const char* c = path; *c; c++){
@@ -4070,24 +4116,24 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                         }
                 }
                 if(pv == NULL || pv->type != TLD_JSON_ARR){
-                        ERROR_MSG("Path %s: no top-level array", path);
+                        TLD__ERROR_MSG("Path %s: no top-level array", path);
                 }
                 pa = pv->value.arr;
         }else if(plen == 0){
                 po = n;
         }else{
-                MMALLOC(prefix, plen + 1);
+                TLD__MMALLOC(prefix, plen + 1);
                 memcpy(prefix, path, plen);
                 prefix[plen] = 0;
-                if(tld__json_path_resolve(n, prefix, &pv) != OK || pv == NULL){
-                        ERROR_MSG("Path %s: %s does not exist", path, prefix);
+                if(tld__json_path_resolve(n, prefix, &pv) != TLD_OK || pv == NULL){
+                        TLD__ERROR_MSG("Path %s: %s does not exist", path, prefix);
                 }
                 if(pv->type == TLD_JSON_OBJ){
                         po = pv->value.obj;
                 }else if(pv->type == TLD_JSON_ARR){
                         pa = pv->value.arr;
                 }
-                MFREE(prefix);
+                TLD__MFREE(prefix);
         }
 
         if(*last == '['){
@@ -4100,22 +4146,22 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                         c++;
                 }
                 if(!digits || *c != ']' || c[1] != 0){
-                        ERROR_MSG("Path %s: bad array index", path);
+                        TLD__ERROR_MSG("Path %s: bad array index", path);
                 }
                 if(pa == NULL){
-                        ERROR_MSG("Path %s: not an array", path);
+                        TLD__ERROR_MSG("Path %s: not an array", path);
                 }
                 if(idx < pa->n){
-                        RUN(tld_json_val_copy(pa->v[idx], v));
+                        TLD__RUN(tld_json_val_copy(pa->v[idx], v));
                 }else if(idx == pa->n){
                         tld_json_arr* r = NULL;
-                        RUN(tld__json_arr_slot(pa, &r));
-                        RUN(tld_json_val_copy(pa->v[pa->n], v));
+                        TLD__RUN(tld__json_arr_slot(pa, &r));
+                        TLD__RUN(tld_json_val_copy(pa->v[pa->n], v));
                         pa->n++;
                 }else{
-                        ERROR_MSG("Path %s: index %ld is past the end (%d entries)", path, idx, pa->n);
+                        TLD__ERROR_MSG("Path %s: index %ld is past the end (%d entries)", path, idx, pa->n);
                 }
-                return OK;
+                return TLD_OK;
         }
 
         {
@@ -4123,27 +4169,27 @@ int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v)
                 int klen = (int)strlen(k);
                 tld_json_obj* r = NULL;
                 if(klen == 0){
-                        ERROR_MSG("Path %s: empty key", path);
+                        TLD__ERROR_MSG("Path %s: empty key", path);
                 }
                 if(po == NULL){
-                        ERROR_MSG("Path %s: not an object", path);
+                        TLD__ERROR_MSG("Path %s: not an object", path);
                 }
                 for(int i = 0; i < po->n; i++){
                         if(po->key[i]->len == klen && memcmp(po->key[i]->str, k, klen) == 0){
-                                RUN(tld_json_val_copy(po->v[i], v));
-                                return OK;
+                                TLD__RUN(tld_json_val_copy(po->v[i], v));
+                                return TLD_OK;
                         }
                 }
-                RUN(tld__json_obj_slot(po, &r));
+                TLD__RUN(tld__json_obj_slot(po, &r));
                 tld_strbuf_clear(po->key[po->n]);
-                RUN(tld_strbuf_append(po->key[po->n], k));
-                RUN(tld_json_val_copy(po->v[po->n], v));
+                TLD__RUN(tld_strbuf_append(po->key[po->n], k));
+                TLD__RUN(tld_json_val_copy(po->v[po->n], v));
                 po->n++;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(prefix);
-        return FAIL;
+        TLD__MFREE(prefix);
+        return TLD_FAIL;
 }
 
 static void tld__json_free_unattached(tld_json_decoration *kvs, int from, int count)
@@ -4166,10 +4212,10 @@ static void tld__json_free_unattached(tld_json_decoration *kvs, int from, int co
 tld_json_obj *tld__json_obj_add_entry(tld_json_obj *obj, tld_json_decoration *d)
 {
         tld_json_obj* n = NULL;
-        RUN(tld__json_obj_slot(obj, &n));
+        TLD__RUN(tld__json_obj_slot(obj, &n));
         tld_strbuf_clear(n->key[n->n]);
-        RUN(tld_strbuf_append(n->key[n->n], d->key ? d->key : ""));
-        RUN(tld__json_val_from_decoration(n->v[n->n], d));
+        TLD__RUN(tld_strbuf_append(n->key[n->n], d->key ? d->key : ""));
+        TLD__RUN(tld__json_val_from_decoration(n->v[n->n], d));
         n->n++;
         return n;
 ERROR:
@@ -4183,8 +4229,8 @@ ERROR:
 tld_json_arr *tld__json_arr_add_entry(tld_json_arr *arr, tld_json_decoration *d)
 {
         tld_json_arr* n = NULL;
-        RUN(tld__json_arr_slot(arr, &n));
-        RUN(tld__json_val_from_decoration(n->v[n->n], d));
+        TLD__RUN(tld__json_arr_slot(arr, &n));
+        TLD__RUN(tld__json_val_from_decoration(n->v[n->n], d));
         n->n++;
         return n;
 ERROR:
@@ -4228,17 +4274,17 @@ int tld__json_add_val(char *buf, int len, tld_json_val *val)
                 val->value.b_num = 0;
                 break;
         case TLD_JSON_STR:
-                RUN(tld__json_val_set_str(val, buf, len));
+                TLD__RUN(tld__json_val_set_str(val, buf, len));
                 break;
         case TLD_JSON_ARR:
         case TLD_JSON_OBJ:
         case TLD_JSON_NULL:
-                ERROR_MSG("This should never happen!!@");
+                TLD__ERROR_MSG("This should never happen!!@");
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Fill an empty (TLD_JSON_NULL) slot from a decoration of any kind. An object or
@@ -4248,7 +4294,7 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
         switch(d->type){
         case TLD__JVAL_AUTO:{
                 char* s = (char*)d->value;
-                RUN(tld__json_add_val(s, (int)strlen(s), v));
+                TLD__RUN(tld__json_add_val(s, (int)strlen(s), v));
                 break;
         }
         case TLD__JVAL_OBJ:
@@ -4261,7 +4307,7 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
                 break;
         case TLD__JVAL_STR:{
                 const char* s = (const char*)d->value;
-                RUN(tld__json_val_set_str(v, s, (int)strlen(s)));
+                TLD__RUN(tld__json_val_set_str(v, s, (int)strlen(s)));
                 break;
         }
         case TLD__JVAL_NUM:
@@ -4284,12 +4330,12 @@ int tld__json_val_from_decoration(tld_json_val *v, tld_json_decoration *d)
                 v->type = TLD_JSON_NULL;
                 break;
         default:
-                ERROR_MSG("Unexpected decoration type %d", (int)d->type);
+                TLD__ERROR_MSG("Unexpected decoration type %d", (int)d->type);
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* TLD_JSON_OBJECT / TLD_JSON_ARRAY back ends. They stop at the first entry that cannot be added and
@@ -4305,13 +4351,13 @@ tld_json_obj *tld__json_obj_build(tld_json_obj *obj, tld_json_decoration *kvs, i
                 int before = obj ? obj->n : 0;
                 if(kvs[i].value == NULL){
                         if(kvs[i].type == TLD__JVAL_OBJ || kvs[i].type == TLD__JVAL_ARR){
-                                ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
+                                TLD__ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
                         }
                         continue;
                 }
                 obj = tld__json_obj_add_entry(obj, &kvs[i]);
                 if(obj == NULL || obj->n != before + 1){
-                        ERROR_MSG("Could not add entry %d", i + 1);
+                        TLD__ERROR_MSG("Could not add entry %d", i + 1);
                 }
         }
         return obj;
@@ -4331,13 +4377,13 @@ tld_json_arr *tld__json_arr_build(tld_json_arr *arr, tld_json_decoration *kvs, i
                 int before = arr ? arr->n : 0;
                 if(kvs[i].value == NULL){
                         if(kvs[i].type == TLD__JVAL_OBJ || kvs[i].type == TLD__JVAL_ARR){
-                                ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
+                                TLD__ERROR_MSG("Entry %d holds no object or array (did a nested TLD_JSON_OBJECT / TLD_JSON_ARRAY fail?)", i + 1);
                         }
                         continue;
                 }
                 arr = tld__json_arr_add_entry(arr, &kvs[i]);
                 if(arr == NULL || arr->n != before + 1){
-                        ERROR_MSG("Could not add entry %d", i + 1);
+                        TLD__ERROR_MSG("Could not add entry %d", i + 1);
                 }
         }
         return arr;
@@ -4358,7 +4404,7 @@ int tld__json_dump_str(tld_strbuf *b, const uint8_t *s, int len)
         char* out = NULL;
         int o = 0;
 
-        MMALLOC(out, (size_t)len * 6 + 3);
+        TLD__MMALLOC(out, (size_t)len * 6 + 3);
         out[o++] = '"';
         for(int i = 0; i < len; i++){
                 uint8_t c = s[i];
@@ -4396,14 +4442,14 @@ int tld__json_dump_str(tld_strbuf *b, const uint8_t *s, int len)
         }
         out[o++] = '"';
         out[o] = 0;
-        RUN(tld_strbuf_append(b, out));
-        MFREE(out);
-        return OK;
+        TLD__RUN(tld_strbuf_append(b, out));
+        TLD__MFREE(out);
+        return TLD_OK;
 ERROR:
         if(out){
-                MFREE(out);
+                TLD__MFREE(out);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
@@ -4411,18 +4457,18 @@ int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
         char buf[40];
         if(val->type == TLD_JSON_STR){
                 if(val->value.str){
-                        RUN(tld__json_dump_str(b, val->value.str->str, val->value.str->len));
+                        TLD__RUN(tld__json_dump_str(b, val->value.str->str, val->value.str->len));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else if(val->type == TLD_JSON_INT) {
                 snprintf(buf, sizeof(buf), "%d", val->value.i_num);
-                RUN(tld_strbuf_append(b, buf));
+                TLD__RUN(tld_strbuf_append(b, buf));
         }else if(val->type == TLD_JSON_DBL){
                 double d = val->value.d_num;
                 if(!isfinite(d)){
                         /* inf / nan are not valid JSON */
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }else{
                         /* shortest of %.15g .. %.17g that reads back exactly */
                         for(int prec = 15; prec <= 17; prec++){
@@ -4431,18 +4477,18 @@ int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
                                         break;
                                 }
                         }
-                        RUN(tld_strbuf_append(b, buf));
+                        TLD__RUN(tld_strbuf_append(b, buf));
                 }
         }else if(val->type == TLD_JSON_BOOL_TRUE){
-                RUN(tld_strbuf_append(b, "true"));
+                TLD__RUN(tld_strbuf_append(b, "true"));
         }else if(val->type == TLD_JSON_BOOL_FALSE){
-                RUN(tld_strbuf_append(b, "false"));
+                TLD__RUN(tld_strbuf_append(b, "false"));
         }else{
-                RUN(tld_strbuf_append(b, "null"));
+                TLD__RUN(tld_strbuf_append(b, "null"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__json_add_indent(tld_strbuf *b, int indent)
@@ -4451,12 +4497,12 @@ int tld__json_add_indent(tld_strbuf *b, int indent)
         const int n_spaces = (int) sizeof spaces - 1;
         while(indent > 0){
                 int k = indent < n_spaces ? indent : n_spaces;
-                RUN(tld_strbuf_append(b, spaces + n_spaces - k));
+                TLD__RUN(tld_strbuf_append(b, spaces + n_spaces - k));
                 indent -= k;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4469,112 +4515,112 @@ static int tld__json_dump_any(tld_json_val *v, tld_strbuf *b, int indent)
 {
         if(v->type == TLD_JSON_ARR){
                 if(v->value.arr){
-                        RUN(tld_json_dump_arr(v->value.arr, b, indent));
+                        TLD__RUN(tld_json_dump_arr(v->value.arr, b, indent));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else if(v->type == TLD_JSON_OBJ){
                 if(v->value.obj){
-                        RUN(tld_json_dump(v->value.obj, b, indent));
+                        TLD__RUN(tld_json_dump(v->value.obj, b, indent));
                 }else{
-                        RUN(tld_strbuf_append(b, "null"));
+                        TLD__RUN(tld_strbuf_append(b, "null"));
                 }
         }else{
-                RUN(tld__json_dump_val(v, b));
+                TLD__RUN(tld__json_dump_val(v, b));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_dump(tld_json_obj *n, tld_strbuf *b,int indent)
 {
         const int compact = indent < 0;
         const int inner = compact ? TLD_JSON_COMPACT : indent + 4;
-        ASSERT(b != NULL, "No output buffer");
+        TLD__ASSERT(b != NULL, "No output buffer");
         if(n && n->top_level_arr && n->n == 1 && n->v[0]->type == TLD_JSON_ARR && n->v[0]->value.arr){
                 /* a parsed top-level array goes back out as the array */
                 return tld_json_dump_arr(n->v[0]->value.arr, b, indent);
         }
         if(n){
-                RUN(tld_strbuf_append(b, compact ? "{" : "{\n"));
+                TLD__RUN(tld_strbuf_append(b, compact ? "{" : "{\n"));
                 for(int i = 0; i < n->n;i++){
-                        RUN(tld__json_add_indent(b, inner));
-                        RUN(tld__json_dump_str(b, n->key[i]->str, n->key[i]->len));
-                        RUN(tld_strbuf_append(b, compact ? ":" : ": "));
-                        RUN(tld__json_dump_any(n->v[i], b, inner));
+                        TLD__RUN(tld__json_add_indent(b, inner));
+                        TLD__RUN(tld__json_dump_str(b, n->key[i]->str, n->key[i]->len));
+                        TLD__RUN(tld_strbuf_append(b, compact ? ":" : ": "));
+                        TLD__RUN(tld__json_dump_any(n->v[i], b, inner));
                         if (i < n->n - 1) {
-                                RUN(tld_strbuf_append(b, ","));
+                                TLD__RUN(tld_strbuf_append(b, ","));
                         }
                         if(!compact){
-                                RUN(tld_strbuf_append(b, "\n"));
+                                TLD__RUN(tld_strbuf_append(b, "\n"));
                         }
                 }
-                RUN(tld__json_add_indent(b, indent));
-                RUN(tld_strbuf_append(b, "}"));
+                TLD__RUN(tld__json_add_indent(b, indent));
+                TLD__RUN(tld_strbuf_append(b, "}"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_dump_arr(tld_json_arr *n, tld_strbuf *b,int indent)
 {
         const int compact = indent < 0;
         const int inner = compact ? TLD_JSON_COMPACT : indent + 4;
-        ASSERT(b != NULL, "No output buffer");
+        TLD__ASSERT(b != NULL, "No output buffer");
         if(n){
-                RUN(tld_strbuf_append(b, compact ? "[" : "[\n"));
+                TLD__RUN(tld_strbuf_append(b, compact ? "[" : "[\n"));
                 for (int i = 0; i < n->n; i++) {
-                        RUN(tld__json_add_indent(b, inner));
-                        RUN(tld__json_dump_any(n->v[i], b, inner));
+                        TLD__RUN(tld__json_add_indent(b, inner));
+                        TLD__RUN(tld__json_dump_any(n->v[i], b, inner));
                         if (i < n->n - 1) {
-                                RUN(tld_strbuf_append(b, ","));
+                                TLD__RUN(tld_strbuf_append(b, ","));
                         }
                         if(!compact){
-                                RUN(tld_strbuf_append(b, "\n"));
+                                TLD__RUN(tld_strbuf_append(b, "\n"));
                         }
                 }
-                RUN(tld__json_add_indent(b, indent));
-                RUN(tld_strbuf_append(b, "]"));
+                TLD__RUN(tld__json_add_indent(b, indent));
+                TLD__RUN(tld_strbuf_append(b, "]"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_obj_add(tld_json_obj **obj, tld_json_decoration entry)
 {
         tld_json_obj *r = NULL;
-        ASSERT(obj != NULL, "No object pointer");
+        TLD__ASSERT(obj != NULL, "No object pointer");
         if(entry.value == NULL && (entry.type == TLD__JVAL_AUTO || entry.type == TLD__JVAL_STR)){
-                return OK;      /* skipped, as in a build */
+                return TLD_OK;      /* skipped, as in a build */
         }
         r = tld__json_obj_build(*obj, &entry, 1);
         if(r == NULL){
-                ERROR_MSG("Could not add an entry to the object");
+                TLD__ERROR_MSG("Could not add an entry to the object");
         }
         *obj = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_json_arr_add(tld_json_arr **arr, tld_json_decoration entry)
 {
         tld_json_arr *r = NULL;
-        ASSERT(arr != NULL, "No array pointer");
+        TLD__ASSERT(arr != NULL, "No array pointer");
         if(entry.value == NULL && (entry.type == TLD__JVAL_AUTO || entry.type == TLD__JVAL_STR)){
-                return OK;      /* skipped, as in a build */
+                return TLD_OK;      /* skipped, as in a build */
         }
         r = tld__json_arr_build(*arr, &entry, 1);
         if(r == NULL){
-                ERROR_MSG("Could not add a value to the array");
+                TLD__ERROR_MSG("Could not add a value to the array");
         }
         *arr = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef TLD__JSON_MAX_DEPTH
@@ -4598,20 +4644,20 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
 
         *type = TLD_JSON_STR;
         if(s == NULL || len <= 0){
-                return OK;
+                return TLD_OK;
         }
 
         if(len == 4 && (strncmp(s, "true", 4) == 0 ||
                         strncmp(s, "True", 4) == 0 ||
                         strncmp(s, "TRUE", 4) == 0)){
                 *type = TLD_JSON_BOOL_TRUE;
-                return OK;
+                return TLD_OK;
         }
         if(len == 5 && (strncmp(s, "false", 5) == 0 ||
                         strncmp(s, "False", 5) == 0 ||
                         strncmp(s, "FALSE", 5) == 0)){
                 *type = TLD_JSON_BOOL_FALSE;
-                return OK;
+                return TLD_OK;
         }
 
         if(s[i] == '+' || s[i] == '-'){
@@ -4630,7 +4676,7 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
                 }
         }
         if(!mant){
-                return OK;
+                return TLD_OK;
         }
         if(i < len && (s[i] == 'e' || s[i] == 'E')){
                 int ex = 0;
@@ -4644,14 +4690,14 @@ int tld__json_detect_type(char*s, int len, tld_json_type* type)
                         ex++;
                 }
                 if(!ex){
-                        return OK;
+                        return TLD_OK;
                 }
         }
         if(i != len){
-                return OK;
+                return TLD_OK;
         }
         *type = is_int ? TLD_JSON_INT : TLD_JSON_DBL;
-        return OK;
+        return TLD_OK;
 }
 /* ---- src/template/tld-template.c ---- */
 
@@ -4706,16 +4752,16 @@ static int tld__template_parse_strbuf(tld_strbuf *txt, tld__template_node **root
 {
         tld__template_node* r = NULL;
         tld__template_parser parser = {TLD_STR(txt), 0, ""};
-        if(tld__template_parse(&parser, &r) != OK){
+        if(tld__template_parse(&parser, &r) != TLD_OK){
                 if(parser.error[0] != '\0'){
-                        ERROR_MSG("Error parsing template: %s", parser.error);
+                        TLD__ERROR_MSG("Error parsing template: %s", parser.error);
                 }
-                ERROR_MSG("Could not parse the template");
+                TLD__ERROR_MSG("Could not parse the template");
         }
         *root = r;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* out)
@@ -4723,20 +4769,20 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
         switch(node->type){
         case TLD__NODE_ROOT:
                 for(int i = 0; i < node->n; i++){
-                        RUN(tld__template_process(node->children[i], hash, out));
+                        TLD__RUN(tld__template_process(node->children[i], hash, out));
                 }
                 break;
 
         case TLD__NODE_TEXT:
-                RUN(tld_strbuf_append(out, TLD_STR(node->content)));
+                TLD__RUN(tld_strbuf_append(out, TLD_STR(node->content)));
                 break;
 
         case TLD__NODE_VARIABLE:
         {
                 const char* replacement = NULL;
                 /* an absent name gives no output */
-                if(tld_hash_get(hash, TLD_STR(node->content), &replacement) == OK){
-                        RUN(tld_strbuf_append(out, replacement));
+                if(tld_hash_get(hash, TLD_STR(node->content), &replacement) == TLD_OK){
+                        TLD__RUN(tld_strbuf_append(out, replacement));
                 }
         }
         break;
@@ -4750,7 +4796,7 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
 
                 if(condition_met){
                         for(int i = 0; i < node->n; i++){
-                                RUN(tld__template_process(node->children[i], hash, out));
+                                TLD__RUN(tld__template_process(node->children[i], hash, out));
                         }
                 }else if(node->parent != NULL){
                         /* The parser places an IF's own ELSE directly after
@@ -4763,7 +4809,7 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
                                         if(i + 1 < parent->n && parent->children[i + 1]->type == TLD__NODE_ELSE){
                                                 tld__template_node* else_node = parent->children[i + 1];
                                                 for(int j = 0; j < else_node->n; j++){
-                                                        RUN(tld__template_process(else_node->children[j], hash, out));
+                                                        TLD__RUN(tld__template_process(else_node->children[j], hash, out));
                                                 }
                                         }
                                         break;
@@ -4778,9 +4824,9 @@ int tld__template_process(tld__template_node *node, tld_hash *hash, tld_strbuf* 
                 /* handled by the IF they belong to */
                 break;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__template_node_free(tld__template_node *node)
@@ -4790,13 +4836,13 @@ void tld__template_node_free(tld__template_node *node)
                 for(int i = 0; i < node->n; i++){
                         tld__template_node_free(node->children[i]);
                 }
-                MFREE(node->children);
-                MFREE(node);
+                TLD__MFREE(node->children);
+                TLD__MFREE(node);
         }
 }
 
 /* Build the tree: text and variables are children of the innermost open IF (or
-   ELSE, or the root). A syntax error sets parser->error and returns FAIL, as does
+   ELSE, or the root). A syntax error sets parser->error and returns TLD_FAIL, as does
    running out of memory (error left empty). */
 int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
 {
@@ -4806,20 +4852,20 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
         tld__template_node** stack = NULL;
         int stack_top = 0;
         int stack_size = 10;
-        MMALLOC(stack, sizeof(tld__template_node*) * stack_size);
+        TLD__MMALLOC(stack, sizeof(tld__template_node*) * stack_size);
 
-        RUN(tld__template_node_create(&root, TLD__NODE_ROOT, NULL));
+        TLD__RUN(tld__template_node_create(&root, TLD__NODE_ROOT, NULL));
         current = root;
 
         while(parser->input[parser->position] != '\0'){
                 int at = parser->position;
                 if(strncmp(parser->input + parser->position, "{{", 2) != 0){
-                        RUN(tld__template_parse_text(parser, &child));
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_parse_text(parser, &child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         child = NULL;
                         continue;
                 }
-                if(tld__template_parse_tag(parser, &child) != OK){
+                if(tld__template_parse_tag(parser, &child) != TLD_OK){
                         goto ERROR;
                 }
                 switch(child->type){
@@ -4831,9 +4877,9 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                         }
                         if(stack_top >= stack_size){
                                 stack_size = stack_size + stack_size / 2;
-                                MREALLOC(stack, sizeof(tld__template_node*) * stack_size);
+                                TLD__MREALLOC(stack, sizeof(tld__template_node*) * stack_size);
                         }
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         stack[stack_top++] = current;
                         current = child;
                         break;
@@ -4842,7 +4888,7 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "ELSE without matching IF at byte %d", at);
                                 goto ERROR;
                         }
-                        RUN(tld__template_node_add_child(stack[stack_top - 1], child));
+                        TLD__RUN(tld__template_node_add_child(stack[stack_top - 1], child));
                         current = child;
                         break;
                 case TLD__NODE_ENDIF:
@@ -4854,7 +4900,7 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                         current = stack[--stack_top];
                         break;
                 default:
-                        RUN(tld__template_node_add_child(current, child));
+                        TLD__RUN(tld__template_node_add_child(current, child));
                         break;
                 }
                 child = NULL;
@@ -4863,14 +4909,14 @@ int tld__template_parse(tld__template_parser *parser, tld__template_node **node)
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "IF without ENDIF (%d still open at the end)", stack_top);
                 goto ERROR;
         }
-        MFREE(stack);
+        TLD__MFREE(stack);
         *node = root;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(child);
-        MFREE(stack);
+        TLD__MFREE(stack);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Make child the last child of parent. The parent owns it afterwards; if that
@@ -4878,13 +4924,13 @@ ERROR:
 int tld__template_node_add_child(tld__template_node *parent, tld__template_node *child)
 {
         if(parent->n == parent->n_alloc){
-                RUN(tld__template_node_resize(parent));
+                TLD__RUN(tld__template_node_resize(parent));
         }
         parent->children[parent->n++] = child;
         child->parent = parent;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Text up to the next {{ (or the end) as a new text node in *node. */
@@ -4896,14 +4942,14 @@ int tld__template_parse_text(tld__template_parser *parser, tld__template_node **
         while(start[length] != '\0' && (start[length] != '{' || start[length + 1] != '{')){
                 length++;
         }
-        RUN(tld__template_node_create(&n, TLD__NODE_TEXT, ""));
-        RUN(tld_strbuf_append_n(n->content, start, (size_t) length));
+        TLD__RUN(tld__template_node_create(&n, TLD__NODE_TEXT, ""));
+        TLD__RUN(tld_strbuf_append_n(n->content, start, (size_t) length));
         parser->position += length;
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The {{...}} tag at the parser's position as a new node in *node. A malformed tag
@@ -4918,12 +4964,12 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
         while(!(p[0] == '}' && p[1] == '}')){
                 if(p[0] == '\0'){
                         snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "Tag at byte %d is not closed with }}", at);
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 if(i == TLD__TEMPLATE_MAX_NAME - 1){
                         snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR,
                                  "Tag at byte %d is longer than %d characters", at, TLD__TEMPLATE_MAX_NAME - 1);
-                        return FAIL;
+                        return TLD_FAIL;
                 }
                 tag[i++] = *p++;
         }
@@ -4932,7 +4978,7 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
 
         if(i == 0){
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "Empty tag {{}} at byte %d", at);
-                return FAIL;
+                return TLD_FAIL;
         }
         if(strcmp(tag, "ELSE") == 0){
                 return tld__template_node_create(node, TLD__NODE_ELSE, NULL);
@@ -4942,7 +4988,7 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
         }
         if(strcmp(tag, "IF") == 0 || strcmp(tag, "IF ") == 0){
                 snprintf(parser->error, TLD__TEMPLATE_MAX_ERROR, "IF without a name at byte %d", at);
-                return FAIL;
+                return TLD_FAIL;
         }
         if(strncmp(tag, "IF ", 3) == 0){
                 return tld__template_node_create(node, TLD__NODE_IF, tag + 3);
@@ -4953,17 +4999,17 @@ int tld__template_parse_tag(tld__template_parser *parser, tld__template_node **n
 int tld__template_node_create(tld__template_node **node, tld__template_node_type type, const char *content)
 {
         tld__template_node* n = NULL;
-        MMALLOC(n, sizeof(tld__template_node));      /* zeroed: no children, no content */
+        TLD__MMALLOC(n, sizeof(tld__template_node));      /* zeroed: no children, no content */
         n->type = type;
         if(content){
-                RUN(tld_strbuf_alloc(&n->content, 16));
-                RUN(tld_strbuf_append(n->content, content));
+                TLD__RUN(tld_strbuf_alloc(&n->content, 16));
+                TLD__RUN(tld_strbuf_append(n->content, content));
         }
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__template_node_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Room for more children: 4 at first, then half as many again. n_alloc changes only
@@ -4971,65 +5017,65 @@ ERROR:
 int tld__template_node_resize(tld__template_node *node)
 {
         int new_size = node->n_alloc ? node->n_alloc + node->n_alloc / 2 : 4;
-        MREALLOC(node->children, sizeof(tld__template_node*) * new_size);
+        TLD__MREALLOC(node->children, sizeof(tld__template_node*) * new_size);
         node->n_alloc = new_size;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_template_apply(tld_strbuf *txt, tld_hash *hash)
 {
         tld__template_node* root = NULL;
         tld_strbuf* out = NULL;
-        ASSERT(txt != NULL, "No template text");
-        ASSERT(hash != NULL, "No map");
+        TLD__ASSERT(txt != NULL, "No template text");
+        TLD__ASSERT(hash != NULL, "No map");
 
-        RUN(tld__template_parse_strbuf(txt, &root));
-        RUN(tld_strbuf_alloc(&out, 256));
-        RUN(tld__template_process(root, hash, out));
-        RUN(tld_strbuf_copy(txt, out));
+        TLD__RUN(tld__template_parse_strbuf(txt, &root));
+        TLD__RUN(tld_strbuf_alloc(&out, 256));
+        TLD__RUN(tld__template_process(root, hash, out));
+        TLD__RUN(tld_strbuf_copy(txt, out));
 
         tld__template_node_free(root);
         tld_strbuf_free(out);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(out);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__template_get_vars(tld__template_node *node, tld_hash* h)
 {
         if(node->type == TLD__NODE_VARIABLE || node->type == TLD__NODE_IF){
-                RUN(tld_hash_add(&h, TLD_STR(node->content), TLD_STR(node->content)));
+                TLD__RUN(tld_hash_add(&h, TLD_STR(node->content), TLD_STR(node->content)));
         }
         for(int i = 0; i < node->n; i++){
-                RUN(tld__template_get_vars(node->children[i], h));
+                TLD__RUN(tld__template_get_vars(node->children[i], h));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_template_vars(tld_strbuf *txt, tld_hash **hash)
 {
         tld_hash* h = NULL;
         tld__template_node* root = NULL;
-        ASSERT(txt != NULL, "No template text");
-        ASSERT(hash != NULL, "No output pointer");
+        TLD__ASSERT(txt != NULL, "No template text");
+        TLD__ASSERT(hash != NULL, "No output pointer");
 
-        RUN(tld__template_parse_strbuf(txt, &root));
-        RUN(tld_hash_alloc(&h,1024));
-        RUN(tld__template_get_vars(root, h));
+        TLD__RUN(tld__template_parse_strbuf(txt, &root));
+        TLD__RUN(tld_hash_alloc(&h,1024));
+        TLD__RUN(tld__template_get_vars(root, h));
 
         tld__template_node_free(root);
         *hash = h;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
         tld__template_node_free(root);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 #undef TLD__TEMPLATE_MAX_ERROR
@@ -5127,9 +5173,9 @@ static double tld__rng_gauss(struct tld_rng* rng);
 int tld_rng_alloc(struct tld_rng** rng,uint64_t seed)
 {
         struct tld_rng* s = NULL;
-        ASSERT(rng != NULL, "No output pointer");
+        TLD__ASSERT(rng != NULL, "No output pointer");
 
-        MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
+        TLD__MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
         s->gauss = 0.0;
         s->has_gauss = 0;
 
@@ -5140,9 +5186,9 @@ int tld_rng_alloc(struct tld_rng** rng,uint64_t seed)
         tld_rng_set_seed(s, seed);
 
         *rng = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static inline uint64_t tld__rng_rotl(const uint64_t x,  uint64_t k) {
@@ -5214,9 +5260,9 @@ int tld_rng_split(struct tld_rng** target, struct tld_rng* rng)
 {
         struct tld_rng* s = NULL;
         int i = 0;
-        ASSERT(rng != NULL, "No generator");
-        ASSERT(target != NULL, "No output pointer");
-        MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
+        TLD__ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(target != NULL, "No output pointer");
+        TLD__MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
 
         for(i = 0; i < 4;i++){
                 s->s[i] = rng->s[i];
@@ -5227,14 +5273,14 @@ int tld_rng_split(struct tld_rng** target, struct tld_rng* rng)
         s->has_gauss = 0;
         tld__rng_jump(rng);
         *target = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_rng_set_seed(struct tld_rng *s, uint64_t seed)
 {
-        ASSERT(s != NULL, "No rng allocated in set seed");
+        TLD__ASSERT(s != NULL, "No rng allocated in set seed");
         s->gauss = 0.0;
         s->has_gauss = 0;
         /* splitmix64 fills the state; xoshiro needs it not all zero */
@@ -5244,15 +5290,15 @@ int tld_rng_set_seed(struct tld_rng *s, uint64_t seed)
                         s->s[i] = tld__rng_mix64(seed);
                 }
         }while(!(s->s[0] | s->s[1] | s->s[2] | s->s[3]));
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_rng_free(struct tld_rng* rng)
 {
         if(rng){
-                MFREE(rng);
+                TLD__MFREE(rng);
         }
 }
 
@@ -5294,7 +5340,7 @@ static uint64_t tld__rng_entropy_seed(void)
 double tld_rng_double(struct tld_rng* rng)
 {
         uint64_t x = 0U;
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         do{
                 x = tld__rng_next(rng) >> 11U;
         }while (x == 0U);
@@ -5305,7 +5351,7 @@ ERROR:
 
 double tld_rng_gaussian(struct tld_rng* rng, double mu, double sigma)
 {
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         return mu + sigma * tld__rng_gauss(rng);
 ERROR:
         return NAN;
@@ -5405,7 +5451,7 @@ double tld__rng_gauss(struct tld_rng* rng)
 
 double tld_rng_gamma(struct tld_rng* rng, double shape, double scale)
 {
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         return scale * tld__rng_standard_gamma(rng, shape);
 ERROR:
         return NAN;
@@ -5418,7 +5464,7 @@ int tld_rng_int(struct tld_rng* rng,int a)
         uint64_t n = 0U;
         uint64_t threshold = 0U;
         uint64_t x = 0U;
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         if(a <= 1){
                 return 0;
         }
@@ -5444,30 +5490,28 @@ int tld_rng_dist_alloc(struct tld_rng_dist** dist, double* w, int n)
         double sum = 0.0;
         int a = 0;
         int g = 0;
-        ASSERT(dist != NULL, "No dist pointer");
-        ASSERT(w != NULL, "No weights");
-        ASSERT(n > 0, "Number of weights must be positive (got %d)", n);
-        MMALLOC_ALIGNED(d, sizeof(struct tld_rng_dist), _Alignof(struct tld_rng_dist));
+        TLD__ASSERT(dist != NULL, "No dist pointer");
+        TLD__ASSERT(w != NULL, "No weights");
+        TLD__ASSERT(n > 0, "Number of weights must be positive (got %d)", n);
+        TLD__MMALLOC_ALIGNED(d, sizeof(struct tld_rng_dist), _Alignof(struct tld_rng_dist));
         d->p = NULL;
         d->a = NULL;
         d->n = n;
 
-        galloc(&d->p, d->n);
-        galloc(&d->a, d->n);
-
-        galloc(&p,n);
-        galloc(&s,n);
-        galloc(&l,n);
-
+        TLD__RUN(tld_galloc(&d->p, d->n));
+        TLD__RUN(tld_galloc(&d->a, d->n));
+        TLD__RUN(tld_galloc(&p,n));
+        TLD__RUN(tld_galloc(&s,n));
+        TLD__RUN(tld_galloc(&l,n));
         sum = 0.0;
 
         for(int i = 0; i < n;i++){
                 if(!(w[i] >= 0.0)){
-                        ERROR_MSG("invalid weight: w[%d] = %f", i, w[i]);
+                        TLD__ERROR_MSG("invalid weight: w[%d] = %f", i, w[i]);
                 }
                 sum += w[i];
         }
-        ASSERT(sum > 0.0 && isfinite(sum), "Sum of weights is zero or not finite.");
+        TLD__ASSERT(sum > 0.0 && isfinite(sum), "Sum of weights is zero or not finite.");
 
         for(int i = 0; i < n;i++){
                 p[i] = w[i] * (double) n / sum;
@@ -5508,24 +5552,24 @@ int tld_rng_dist_alloc(struct tld_rng_dist** dist, double* w, int n)
         while(n_s){
                 d->p[s[--n_s]] = 1.0;
         }
-        gfree(p);
-        gfree(s);
-        gfree(l);
+        tld_gfree(p);
+        tld_gfree(s);
+        tld_gfree(l);
 
         *dist = d;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(p){
-                gfree(p);
+                tld_gfree(p);
         }
         if(s){
-                gfree(s);
+                tld_gfree(s);
         }
         if(l){
-                gfree(l);
+                tld_gfree(l);
         }
         tld_rng_dist_free(d);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_rng_dist_sample(struct tld_rng_dist* d, struct tld_rng* rng)
@@ -5533,8 +5577,8 @@ int tld_rng_dist_sample(struct tld_rng_dist* d, struct tld_rng* rng)
         double r1 = 0.0;
         double r2 = 0.0;
         int i = 0;
-        ASSERT(d != NULL, "No table");
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(d != NULL, "No table");
+        TLD__ASSERT(rng != NULL, "No generator");
         r1 = tld_rng_double(rng);
         r2 = tld_rng_double(rng);
         i = (int) (d->n * r1);
@@ -5550,12 +5594,12 @@ void tld_rng_dist_free(struct tld_rng_dist* d)
 {
         if(d){
                 if(d->p){
-                        gfree(d->p);
+                        tld_gfree(d->p);
                 }
                 if(d->a){
-                        gfree(d->a);
+                        tld_gfree(d->a);
                 }
-                MFREE(d);
+                TLD__MFREE(d);
         }
 }
 
@@ -5568,7 +5612,7 @@ void tld_rng_dist_free(struct tld_rng_dist* d)
         int tld_sort_desc_##type(type *a, int len)                      \
         {                                                           \
                 qsort(a, len, sizeof(type), tld__sort_cmp_desc_##type);      \
-                return OK;                                          \
+                return TLD_OK;                                          \
         }                                                           \
                                                                     \
         int tld__sort_cmp_desc_##type (const void *a, const void *b)          \
@@ -5583,7 +5627,7 @@ void tld_rng_dist_free(struct tld_rng_dist* d)
         int tld_sort_asc_##type(type *a, int len)                       \
         {                                                           \
                 qsort(a, len, sizeof(type), tld__sort_cmp_asc_##type);       \
-                return OK;                                          \
+                return TLD_OK;                                          \
         }                                                           \
                                                                     \
         int tld__sort_cmp_asc_##type (const void *a, const void *b)           \
@@ -5619,7 +5663,7 @@ TLD__SORT_DESC_FUNC(double)
                         arr[j] = arr[i];                                \
                         arr[i] = tmp;                                   \
                 }                                                       \
-                return OK;                                              \
+                return TLD_OK;                                              \
         }
 
 TLD__SHUFFLE_FUNC(char)
@@ -5642,16 +5686,16 @@ int tld_shannon(double *vec, int n, double *entropy)
 {
         double t = 0.0;
         double s = 0.0;
-        ASSERT(vec != NULL, "No vector");
-        ASSERT(entropy != NULL, "No output pointer");
-        ASSERT(n > 0, "Need at least one value");
+        TLD__ASSERT(vec != NULL, "No vector");
+        TLD__ASSERT(entropy != NULL, "No output pointer");
+        TLD__ASSERT(n > 0, "Need at least one value");
         for(int i = 0; i < n;i++){
-                ASSERT(vec[i] >= 0.0, "Value %d is negative or NaN", i);
+                TLD__ASSERT(vec[i] >= 0.0, "Value %d is negative or NaN", i);
                 t += vec[i];
         }
         if(t == 0.0){
                 *entropy = 0.0;
-                return OK;
+                return TLD_OK;
         }
         for(int i = 0; i < n;i++){
                 if(vec[i]){
@@ -5662,25 +5706,25 @@ int tld_shannon(double *vec, int n, double *entropy)
 
         s = s * -1.0;
         *entropy = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_mean(double *vec, int n, double *mean)
 {
-        ASSERT(vec != NULL, "No vector");
-        ASSERT(mean != NULL, "No output pointer");
-        ASSERT(n > 0, "Need at least one value");
+        TLD__ASSERT(vec != NULL, "No vector");
+        TLD__ASSERT(mean != NULL, "No output pointer");
+        TLD__ASSERT(n > 0, "Need at least one value");
         double m = 0.0;
         for(int i = 0; i < n;i++){
                 m += vec[i];
         }
         m /= (double) n;
         *mean = m;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* sum of (a[i] - mean(a)) * (b[i] - mean(b)): n times the population covariance, and
@@ -5690,38 +5734,38 @@ static int tld__stats_codev(const double *a, const double *b, int n, double *sum
         double mean_a = 0.0;
         double mean_b = 0.0;
         double c = 0.0;
-        RUN(tld_mean((double *) a, n, &mean_a));
-        RUN(tld_mean((double *) b, n, &mean_b));
+        TLD__RUN(tld_mean((double *) a, n, &mean_a));
+        TLD__RUN(tld_mean((double *) b, n, &mean_b));
         for(int i = 0; i < n; i++){
                 c += (a[i] - mean_a) * (b[i] - mean_b);
         }
         *sum = c;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_pop_variance(double *vec, int n, double *variance)
 {
         double v = 0.0;
-        ASSERT(variance != NULL, "No output pointer");
-        RUN(tld__stats_codev(vec, vec, n, &v));
+        TLD__ASSERT(variance != NULL, "No output pointer");
+        TLD__RUN(tld__stats_codev(vec, vec, n, &v));
         *variance = v / (double) n;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_sample_variance(double *vec, int n, double *variance)
 {
         double v = 0.0;
-        ASSERT(variance != NULL, "No output pointer");
-        ASSERT(n > 1, "Sample variance needs at least two values");
-        RUN(tld__stats_codev(vec, vec, n, &v));
+        TLD__ASSERT(variance != NULL, "No output pointer");
+        TLD__ASSERT(n > 1, "Sample variance needs at least two values");
+        TLD__RUN(tld__stats_codev(vec, vec, n, &v));
         *variance = v / (double) (n - 1);
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_standardise(double *vec, int n, double *mean, double *stdev)
@@ -5729,15 +5773,15 @@ int tld_standardise(double *vec, int n, double *mean, double *stdev)
         double m;
         double variance;
         double s;
-        ASSERT(mean != NULL, "No output pointer");
-        ASSERT(stdev != NULL, "No output pointer");
+        TLD__ASSERT(mean != NULL, "No output pointer");
+        TLD__ASSERT(stdev != NULL, "No output pointer");
 
-        RUN(tld_mean(vec, n, &m));
-        RUN(tld_sample_variance(vec, n, &variance));
+        TLD__RUN(tld_mean(vec, n, &m));
+        TLD__RUN(tld_sample_variance(vec, n, &variance));
 
         s = sqrt(variance);
         if(s == 0.0){
-                ERROR_MSG("Standard deviation is zero");
+                TLD__ERROR_MSG("Standard deviation is zero");
         }
         for(int i = 0; i < n;i++){
                 vec[i] = (vec[i] -m) / s;
@@ -5745,32 +5789,32 @@ int tld_standardise(double *vec, int n, double *mean, double *stdev)
 
         *mean = m;
         *stdev = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_sample_covariance(double *vec_a, double *vec_b, int n, double *cov)
 {
         double c = 0.0;
-        ASSERT(cov != NULL, "No output pointer");
-        ASSERT(n > 1, "Sample covariance needs at least two values");
-        RUN(tld__stats_codev(vec_a, vec_b, n, &c));
+        TLD__ASSERT(cov != NULL, "No output pointer");
+        TLD__ASSERT(n > 1, "Sample covariance needs at least two values");
+        TLD__RUN(tld__stats_codev(vec_a, vec_b, n, &c));
         *cov = c / (double) (n - 1);
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_pop_covariance(double *vec_a, double *vec_b, int n, double *cov)
 {
         double c = 0.0;
-        ASSERT(cov != NULL, "No output pointer");
-        RUN(tld__stats_codev(vec_a, vec_b, n, &c));
+        TLD__ASSERT(cov != NULL, "No output pointer");
+        TLD__RUN(tld__stats_codev(vec_a, vec_b, n, &c));
         *cov = c / (double) n;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_pearson_corr(double *vec_a, double *vec_b, int n, double *corr)
@@ -5780,11 +5824,11 @@ int tld_pearson_corr(double *vec_a, double *vec_b, int n, double *corr)
 
         double cov;
         double c;
-        ASSERT(corr != NULL, "No output pointer");
-        RUN(tld_pop_variance(vec_a, n, &var_a));
-        RUN(tld_pop_variance(vec_b, n, &var_b));
+        TLD__ASSERT(corr != NULL, "No output pointer");
+        TLD__RUN(tld_pop_variance(vec_a, n, &var_a));
+        TLD__RUN(tld_pop_variance(vec_b, n, &var_b));
 
-        RUN(tld_pop_covariance(vec_a, vec_b, n, &cov));
+        TLD__RUN(tld_pop_covariance(vec_a, vec_b, n, &cov));
 
         c = sqrt(var_a * var_b);
         if(c == 0){
@@ -5794,9 +5838,9 @@ int tld_pearson_corr(double *vec_a, double *vec_b, int n, double *corr)
         }
 
         *corr = c;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_sigmoid(double x, double *out)
@@ -5805,11 +5849,11 @@ int tld_sigmoid(double x, double *out)
         const double MAX_X = 709.782712893384; /* Approximately log(DBL_MAX) */
         const double MIN_X = -709.782712893384; /* Approximately log(DBL_MIN) */
         double y;
-        ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(out != NULL, "No output pointer");
         if(isnan(x)){
                 y = NAN;
                 *out = y;
-                return OK;
+                return TLD_OK;
         }
 
         /* Handle positive and negative infinity */
@@ -5817,12 +5861,12 @@ int tld_sigmoid(double x, double *out)
                 if (x > 0){
                         y = 1.0;
                         *out = y;
-                        return OK;
+                        return TLD_OK;
 
                 }else{
                         y = 0.0;
                         *out = y;
-                        return OK;
+                        return TLD_OK;
                 }
         }
 
@@ -5830,11 +5874,11 @@ int tld_sigmoid(double x, double *out)
         if(x > MAX_X){
                 y = 1.0;
                 *out = y;
-                return OK;
+                return TLD_OK;
         }else if(x < MIN_X){
                 y = 0.0;
                 *out = y;
-                return OK;
+                return TLD_OK;
         }
 
         /* Compute sigmoid in a numerically stable way */
@@ -5846,23 +5890,23 @@ int tld_sigmoid(double x, double *out)
                 y = 1.0 / (1.0 + exp(-x));
         }
         *out = y;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_normal_pdf(double x, double mu, double sigma, double* p)
 {
         double z;
-        ASSERT(p != NULL, "No output pointer");
-        ASSERT(sigma > 0.0, "stdev must be positive.");
+        TLD__ASSERT(p != NULL, "No output pointer");
+        TLD__ASSERT(sigma > 0.0, "stdev must be positive.");
         z = (x - mu) / sigma;
 
         *p = exp(-z*z*0.5) / (sigma * sqrt(2. * 3.14159265358979323846264338328));
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/stats/tld-kde.c ---- */
 #include <math.h>
@@ -5885,26 +5929,26 @@ int tld_kde_pdf(double *data, int data_len, int n_steps, double ***out)
 
         double** ladder = NULL;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(data_len > 0,"No data len?");
-        ASSERT(n_steps > 0,"Number of steps must be positive");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(data_len > 0,"No data len?");
+        TLD__ASSERT(n_steps > 0,"Number of steps must be positive");
 
-        RUN(tld__kde_default_bandwidth(data,NULL,data_len,&band));
+        TLD__RUN(tld__kde_default_bandwidth(data,NULL,data_len,&band));
 
-        RUN(tld__kde_create_steps(data,data_len, n_steps, band, &ladder));
+        TLD__RUN(tld__kde_create_steps(data,data_len, n_steps, band, &ladder));
 
         total_cnt = data_len;
-        RUN(tld__kde_eval(ladder, n_steps, data, NULL, data_len, band, total_cnt));
+        TLD__RUN(tld__kde_eval(ladder, n_steps, data, NULL, data_len, band, total_cnt));
 
         *out = ladder;
 
-        return OK;
+        return TLD_OK;
 ERROR:
         if(ladder){
-                gfree(ladder);
+                tld_gfree(ladder);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out)
@@ -5914,32 +5958,32 @@ int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out)
 
         double** ladder = NULL;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(cnt != NULL, "No counts");
-        ASSERT(out != NULL, "No output pointer");
-        ASSERT(data_len > 0,"No data len?");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(cnt != NULL, "No counts");
+        TLD__ASSERT(out != NULL, "No output pointer");
+        TLD__ASSERT(data_len > 0,"No data len?");
 
         total_cnt = 0.0;
         for(int i = 0; i < data_len; i++){
-                ASSERT(cnt[i] >= 0.0, "Count %d is negative or NaN", i);
+                TLD__ASSERT(cnt[i] >= 0.0, "Count %d is negative or NaN", i);
                 total_cnt += cnt[i];
         }
-        ASSERT(total_cnt > 0.0, "Total count is zero");
+        TLD__ASSERT(total_cnt > 0.0, "Total count is zero");
 
-        RUN(tld__kde_copy_steps(data,data_len, &ladder ));
+        TLD__RUN(tld__kde_copy_steps(data,data_len, &ladder ));
 
-        RUN(tld__kde_default_bandwidth(data,cnt,data_len,&band));
+        TLD__RUN(tld__kde_default_bandwidth(data,cnt,data_len,&band));
 
-        RUN(tld__kde_eval(ladder, data_len, data, cnt, data_len, band, total_cnt));
+        TLD__RUN(tld__kde_eval(ladder, data_len, data, cnt, data_len, band, total_cnt));
 
         *out = ladder;
 
-        return OK;
+        return TLD_OK;
 ERROR:
         if(ladder){
-                gfree(ladder);
+                tld_gfree(ladder);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ladder[i][1] = sum over j of w[j] * N(ladder[i][0]; data[j], band) / total, for
@@ -5950,34 +5994,33 @@ int tld__kde_eval(double **ladder, int n_pts, const double *data, const double *
                 double d = 0.0;
                 for(int j = 0; j < data_len; j++){
                         double add_d = 0.0;
-                        RUN(tld_normal_pdf(ladder[i][0], data[j], band, &add_d));
+                        TLD__RUN(tld_normal_pdf(ladder[i][0], data[j], band, &add_d));
                         /* two statements: one expression may be fused into an fma */
                         add_d = add_d * (cnt ? cnt[j] : 1.0);
                         d += add_d;
                 }
                 ladder[i][1] = d / total;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__kde_copy_steps(double *data, int data_len, double ***ret)
 {
         double** x = NULL;
-        galloc(&x, data_len,2);
-
+        TLD__RUN(tld_galloc(&x, data_len,2));
         for(int i = 0; i < data_len;i++){
                 x[i][0] = data[i];
                 x[i][1] = 0.0;
         }
         *ret = x;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Evaluation points: n_steps bin centres spanning [min, max]. When all
@@ -6001,19 +6044,18 @@ int tld__kde_create_steps(double *data, int data_len, int n_steps, double band, 
                 max = max + 4.0 * band;
         }
         step = (max- min)  / (double)(n_steps);
-        galloc(&x, n_steps,2);
-
+        TLD__RUN(tld_galloc(&x, n_steps,2));
         for(int i = 0; i < n_steps;i++){
                 x[i][0] = min + (double) i * step + step / 2.0;
                 x[i][1] = 0.0;
         }
         *ret = x;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -6037,9 +6079,9 @@ int tld__kde_default_bandwidth(double *x,double* cnt, int len, double* band)
                 sum_x += w * x[i];
                 sum += w;
         }
-        ASSERT(sum > 0.0, "Total weight is zero");
+        TLD__ASSERT(sum > 0.0, "Total weight is zero");
         mean = sum_x / sum;
-        ASSERT(isfinite(mean), "Data contain NaN or infinite values");
+        TLD__ASSERT(isfinite(mean), "Data contain NaN or infinite values");
 
         for(int i = 0; i < len; i++){
                 double w = cnt ? cnt[i] : 1.0;
@@ -6059,11 +6101,11 @@ int tld__kde_default_bandwidth(double *x,double* cnt, int len, double* band)
                         b = 1.0;
                 }
         }
-        ASSERT(isfinite(b), "Bandwidth is not finite");
+        TLD__ASSERT(isfinite(b), "Bandwidth is not finite");
         *band = b;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/stats/tld-quantile.c ---- */
 
@@ -6087,18 +6129,18 @@ int tld_quantile_normalise(double **data, int n, int m)
 
         double sum = 0.0;
 
-        ASSERT(data != NULL, "No data");
-        ASSERT(n > 0, "Need at least one row");
-        ASSERT(m > 0, "Need at least one column");
+        TLD__ASSERT(data != NULL, "No data");
+        TLD__ASSERT(n > 0, "Need at least one row");
+        TLD__ASSERT(m > 0, "Need at least one column");
 
         for(int i = 0; i < n; i++){
                 for(int j = 0; j < m; j++){
-                        ASSERT(!isnan(data[i][j]), "NaN at row %d column %d", i, j);
+                        TLD__ASSERT(!isnan(data[i][j]), "NaN at row %d column %d", i, j);
                 }
         }
 
-        galloc(&data_rank,n,m);
-        MMALLOC(l, sizeof(tld__qnorm_item) * (size_t) n);
+        TLD__RUN(tld_galloc(&data_rank,n,m));
+        TLD__MMALLOC(l, sizeof(tld__qnorm_item) * (size_t) n);
 
         /* Sorted values of each column */
         for(int column = 0; column < m; column++){
@@ -6148,17 +6190,17 @@ int tld_quantile_normalise(double **data, int n, int m)
                 }
         }
 
-        gfree(data_rank);
-        MFREE(l);
-        return OK;
+        tld_gfree(data_rank);
+        TLD__MFREE(l);
+        return TLD_OK;
 ERROR:
         if(data_rank){
-                gfree(data_rank);
+                tld_gfree(data_rank);
         }
         if(l){
-                MFREE(l);
+                TLD__MFREE(l);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__qnorm_item_cmp (const void *a, const void *b)
@@ -6223,18 +6265,18 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         int total_positive = 0;
         int total_negative = 0;
 
-        ASSERT(n > 0, "TLD auc needs more than 0 datapoints");
-        ASSERT(Y != NULL, "No labels");
-        ASSERT(Y_hat != NULL, "No predictions");
+        TLD__ASSERT(n > 0, "TLD auc needs more than 0 datapoints");
+        TLD__ASSERT(Y != NULL, "No labels");
+        TLD__ASSERT(Y_hat != NULL, "No predictions");
 
-        MMALLOC(l, sizeof(struct tld__auc_pt) * (size_t) n);
+        TLD__MMALLOC(l, sizeof(struct tld__auc_pt) * (size_t) n);
 
         for(int i = 0; i < n; i++) {
                 if(!(Y[i] >= 0.0 && Y[i] <= 1.0)) {
-                        ERROR_MSG("label %d out of range: %f", i, Y[i]);
+                        TLD__ERROR_MSG("label %d out of range: %f", i, Y[i]);
                 }
                 if(isnan(Y_hat[i])) {
-                        ERROR_MSG("prediction %d is NaN", i);
+                        TLD__ERROR_MSG("prediction %d is NaN", i);
                 }
                 l[i].Y = Y[i];
                 l[i].Y_hat = Y_hat[i];
@@ -6246,7 +6288,7 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         }
 
         if(total_positive == 0 || total_negative == 0) {
-                ERROR_MSG("AUC needs both classes (%d positive, %d negative)", total_positive, total_negative);
+                TLD__ERROR_MSG("AUC needs both classes (%d positive, %d negative)", total_positive, total_negative);
         }
 
         qsort(l, (size_t) n, sizeof(struct tld__auc_pt), tld__auc_pt_sort);
@@ -6278,13 +6320,13 @@ int tld__auc_sweep(double *Y, double *Y_hat, int n, double *auc_out, double *thr
         *auc_out = auc;
         *thres_out = thres;
 
-        MFREE(l);
-        return OK;
+        TLD__MFREE(l);
+        return TLD_OK;
 ERROR:
         if(l){
-                MFREE(l);
+                TLD__MFREE(l);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The best threshold is the score closest to the (0,1) corner of the ROC curve;
@@ -6293,16 +6335,16 @@ int tld_auc(double *Y, double *Y_hat, int n, double *t, double *auc)
 {
         double thres = 0.0;
         double area = 0.0;
-        RUN(tld__auc_sweep(Y, Y_hat, n, &area, &thres));
+        TLD__RUN(tld__auc_sweep(Y, Y_hat, n, &area, &thres));
         if(t){
                 *t = thres;
         }
         if(auc){
                 *auc = area;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 /* ---- src/logsum/tld-logsum.c ---- */
 #include <pthread.h>
@@ -6440,34 +6482,34 @@ static void tld__kdtree_node_free(tld__kdtree_node *n);
 int tld__kdtree_node_alloc(tld__kdtree_node **node, int size)
 {
         tld__kdtree_node* n = NULL;
-        MMALLOC(n, sizeof(tld__kdtree_node));
-        galloc(&n->p, size);
+        TLD__MMALLOC(n, sizeof(tld__kdtree_node));
+        TLD__RUN(tld_galloc(&n->p, size));
         *node = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__kdtree_node_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__kdtree_node_free(tld__kdtree_node *n)
 {
         if(n){
-                gfree(n->p);
-                MFREE(n);
+                tld_gfree(n->p);
+                TLD__MFREE(n);
         }
 }
 
 int tld__kdyard_alloc(struct tld__kdyard ** yard, int size, int len)
 {
         struct tld__kdyard* n = NULL;
-        MMALLOC(n, sizeof(struct tld__kdyard));
+        TLD__MMALLOC(n, sizeof(struct tld__kdyard));
         n->vec_len = len;
-        RUN(tld__kdyard_reserve(n, size));
+        TLD__RUN(tld__kdyard_reserve(n, size));
         *yard = n;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__kdyard_free(n);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Room for n more nodes after the ones in the tree, growing by at least half. On
@@ -6476,24 +6518,24 @@ int tld__kdyard_reserve(struct tld__kdyard *y, int n)
 {
         int need = 0;
         int new_size = 0;
-        ASSERT(n >= 0 && y->n_node <= INT32_MAX - n, "Too many points (%d more after %d)", n, y->n_node);
+        TLD__ASSERT(n >= 0 && y->n_node <= INT32_MAX - n, "Too many points (%d more after %d)", n, y->n_node);
         need = y->n_node + n;
         if(need <= y->n_alloc){
-                return OK;
+                return TLD_OK;
         }
         new_size = y->n_alloc + y->n_alloc / 2 + 1;
         if(new_size < need || new_size < y->n_alloc){
                 new_size = need;
         }
-        MREALLOC(y->nodes, sizeof(tld__kdtree_node*) * (size_t) new_size);
+        TLD__MREALLOC(y->nodes, sizeof(tld__kdtree_node*) * (size_t) new_size);
         while(y->n_alloc < new_size){
                 y->nodes[y->n_alloc] = NULL;
-                RUN(tld__kdtree_node_alloc(&y->nodes[y->n_alloc], y->vec_len));
+                TLD__RUN(tld__kdtree_node_alloc(&y->nodes[y->n_alloc], y->vec_len));
                 y->n_alloc++;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__kdyard_free(struct tld__kdyard *n)
@@ -6502,46 +6544,46 @@ void tld__kdyard_free(struct tld__kdyard *n)
                 for(int i = 0; i < n->n_alloc; i++){
                         tld__kdtree_node_free(n->nodes[i]);
                 }
-                MFREE(n->nodes);
-                MFREE(n);
+                TLD__MFREE(n->nodes);
+                TLD__MFREE(n);
         }
 }
 
 int tld_kdtree_alloc(tld_kdtree **tree, int dim)
 {
         tld_kdtree* t = NULL;
-        ASSERT(tree != NULL, "No output pointer");
-        ASSERT(dim > 0, "Number of dimensions must be positive (got %d)", dim);
-        MMALLOC(t, sizeof(tld_kdtree));
+        TLD__ASSERT(tree != NULL, "No output pointer");
+        TLD__ASSERT(dim > 0, "Number of dimensions must be positive (got %d)", dim);
+        TLD__MMALLOC(t, sizeof(tld_kdtree));
         t->rebalance_at = 10000;
         t->vec_len = dim;
-        RUN(tld__kdyard_alloc(&t->yard, 1024, dim));
+        TLD__RUN(tld__kdyard_alloc(&t->yard, 1024, dim));
         *tree = t;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_kdtree_free(t);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_kdtree_free(tld_kdtree *t)
 {
         if(t){
                 tld__kdyard_free(t->yard);
-                MFREE(t);
+                TLD__MFREE(t);
         }
 }
 
 int tld_kdtree_reset(tld_kdtree *t)
 {
-        ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(t != NULL, "No tree");
         t->root = NULL;
         t->yard->n_node = 0;
         t->depth = 0;
         t->max_depth = 0;
         t->min_depth = 0;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Put point x (the tree's vec_len doubles) and id into the free node n. */
@@ -6619,21 +6661,21 @@ void tld__kdtree_relink(tld_kdtree *t)
 
 int tld_kdtree_build(tld_kdtree *t, double **x, uint32_t *ids, int n)
 {
-        ASSERT(t != NULL, "No tree");
-        ASSERT(n >= 0, "Negative number of points (%d)", n);
-        ASSERT(n == 0 || (x != NULL && ids != NULL), "No points or ids");
+        TLD__ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(n >= 0, "Negative number of points (%d)", n);
+        TLD__ASSERT(n == 0 || (x != NULL && ids != NULL), "No points or ids");
         for(int i = 0; i < n; i++){
-                ASSERT(x[i] != NULL, "Point %d is NULL", i);
+                TLD__ASSERT(x[i] != NULL, "Point %d is NULL", i);
         }
-        RUN(tld__kdyard_reserve(t->yard, n));
+        TLD__RUN(tld__kdyard_reserve(t->yard, n));
         for(int i = 0; i < n; i++){
                 tld__kdtree_node_set(t, t->yard->nodes[t->yard->n_node + i], x[i], ids[i]);
         }
         t->yard->n_node += n;
         tld__kdtree_relink(t);
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id)
@@ -6641,10 +6683,10 @@ int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id)
         tld__kdtree_node* n = NULL;
         tld__kdtree_node** slot = NULL;
         int depth = 0;
-        ASSERT(t != NULL, "No tree");
-        ASSERT(x != NULL, "No point");
+        TLD__ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(x != NULL, "No point");
 
-        RUN(tld__kdyard_reserve(t->yard, 1));
+        TLD__RUN(tld__kdyard_reserve(t->yard, 1));
         n = t->yard->nodes[t->yard->n_node];
         tld__kdtree_node_set(t, n, x, id);
         t->yard->n_node++;
@@ -6673,18 +6715,18 @@ int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id)
                         tld__kdtree_relink(t);
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_kdtree_rebalance(tld_kdtree *t)
 {
-        ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(t != NULL, "No tree");
         tld__kdtree_relink(t);
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Depth-first nearest-neighbour search below n (at depth). The tree is only read, so
@@ -6696,7 +6738,7 @@ int tld__kdtree_nn(const tld_kdtree *t, const tld__kdtree_node* n, const double 
         int near_left = 0;
 
         if(n == NULL){
-                return OK;
+                return TLD_OK;
         }
         d = tld__kdtree_dist(n->p, x, t->vec_len);
         if(d < *min_d){
@@ -6711,22 +6753,22 @@ int tld__kdtree_nn(const tld_kdtree *t, const tld__kdtree_node* n, const double 
         if((n->p[cd] - x[cd]) * (n->p[cd] - x[cd]) < *min_d){
                 tld__kdtree_nn(t, near_left ? n->right : n->left, x, depth + 1, min_d, id);
         }
-        return OK;
+        return TLD_OK;
 }
 
 int tld_kdtree_nn_search(tld_kdtree *t, double *x, uint32_t *id)
 {
         double min_d = DBL_MAX;
         uint32_t best = 0;
-        ASSERT(t != NULL, "No tree");
-        ASSERT(x != NULL, "No point");
-        ASSERT(id != NULL, "No id");
-        ASSERT(t->root != NULL, "The tree is empty");
-        RUN(tld__kdtree_nn(t, t->root, x, 0, &min_d, &best));
+        TLD__ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(x != NULL, "No point");
+        TLD__ASSERT(id != NULL, "No id");
+        TLD__ASSERT(t->root != NULL, "The tree is empty");
+        TLD__RUN(tld__kdtree_nn(t, t->root, x, 0, &min_d, &best));
         *id = best;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id)
@@ -6734,10 +6776,10 @@ int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id)
         double min_d = DBL_MAX;
         double d = 0.0;
         uint32_t best = 0;
-        ASSERT(t != NULL, "No tree");
-        ASSERT(x != NULL, "No point");
-        ASSERT(id != NULL, "No id");
-        ASSERT(t->yard->n_node > 0, "The tree is empty");
+        TLD__ASSERT(t != NULL, "No tree");
+        TLD__ASSERT(x != NULL, "No point");
+        TLD__ASSERT(id != NULL, "No id");
+        TLD__ASSERT(t->yard->n_node > 0, "The tree is empty");
         for(int i = 0; i < t->yard->n_node; i++){
                 d = tld__kdtree_dist(x, t->yard->nodes[i]->p, t->vec_len);
                 if(d < min_d){
@@ -6746,9 +6788,9 @@ int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id)
                 }
         }
         *id = best;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Squared Euclidean distance between a and b (vec_len doubles). */
@@ -6860,11 +6902,11 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
         tld_bpm *b = NULL;
         const uint8_t *p = (const uint8_t *)pattern;
         size_t words = 0;
-        ASSERT(bpm != NULL, "No output pointer");
-        ASSERT(pattern != NULL, "No pattern");
-        ASSERT(len > 0, "Pattern length must be positive (got %d)", len);
-        ASSERT((flags & ~(TLD_BPM_NOCASE | TLD_BPM_PLAIN)) == 0, "Unknown flags 0x%x", (unsigned)flags);
-        MMALLOC(b, sizeof(tld_bpm));
+        TLD__ASSERT(bpm != NULL, "No output pointer");
+        TLD__ASSERT(pattern != NULL, "No pattern");
+        TLD__ASSERT(len > 0, "Pattern length must be positive (got %d)", len);
+        TLD__ASSERT((flags & ~(TLD_BPM_NOCASE | TLD_BPM_PLAIN)) == 0, "Unknown flags 0x%x", (unsigned)flags);
+        TLD__MMALLOC(b, sizeof(tld_bpm));
         b->m = len;
         b->nw = (int)(((int64_t)len + 63) / 64);
         b->nwp = (b->nw + 3) & ~3;
@@ -6885,8 +6927,8 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
                 b->n_class++;
         }
         words = (size_t)b->n_class * (size_t)b->nwp;
-        MMALLOC(b->peq, words * sizeof(uint64_t));
-        MMALLOC(b->rpeq, words * sizeof(uint64_t));
+        TLD__MMALLOC(b->peq, words * sizeof(uint64_t));
+        TLD__MMALLOC(b->rpeq, words * sizeof(uint64_t));
         for(int i = 0; i < len; i++){
                 const size_t row = (size_t)b->map[p[i]] * (size_t)b->nwp;
                 const int ri = len - 1 - i;
@@ -6906,24 +6948,24 @@ int tld_bpm_alloc(tld_bpm **bpm, const char *pattern, int len, int flags)
 #endif
         }
         *bpm = b;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_bpm_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_bpm_free(tld_bpm *b)
 {
         if(b){
-                MFREE(b->peq);
-                MFREE(b->rpeq);
-                MFREE(b);
+                TLD__MFREE(b->peq);
+                TLD__MFREE(b->rpeq);
+                TLD__MFREE(b);
         }
 }
 
 const char *tld_bpm_kernel(const tld_bpm *b)
 {
-        ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(b != NULL, "No pattern");
         switch(b->kernel){
         case TLD__BPM_WORD: return "word";
         case TLD__BPM_BLOCK: return "block";
@@ -7409,19 +7451,19 @@ static int tld__bpm_work_alloc(const tld_bpm *b, struct tld__bpm_work *w)
         w->ws_fwd = NULL;
         w->ws_rev = NULL;
         w->rbuf = NULL;
-        MMALLOC(w->ws_fwd, 2 * words * sizeof(uint64_t));
+        TLD__MMALLOC(w->ws_fwd, 2 * words * sizeof(uint64_t));
         w->ws_rev = w->ws_fwd + words;
-        MMALLOC(w->rbuf, 2 * (size_t)b->m);
-        return OK;
+        TLD__MMALLOC(w->rbuf, 2 * (size_t)b->m);
+        return TLD_OK;
 ERROR:
-        MFREE(w->ws_fwd);
-        return FAIL;
+        TLD__MFREE(w->ws_fwd);
+        return TLD_FAIL;
 }
 
 static void tld__bpm_work_free(struct tld__bpm_work *w)
 {
-        MFREE(w->ws_fwd);
-        MFREE(w->rbuf);
+        TLD__MFREE(w->ws_fwd);
+        TLD__MFREE(w->rbuf);
 }
 
 struct tld__bpm_start_ctx {
@@ -7458,13 +7500,13 @@ static int tld__bpm_start(const tld_bpm *b, const uint8_t *t, int64_t e, int32_t
         }
         c.d = d;
         c.j = d == b->m ? 0 : -1;       /* j = 0, the empty stretch, has distance m */
-        RUN(tld__bpm_scan(b, 1, w->rbuf, len, 1, 0, w->ws_rev, tld__bpm_start_sink, &c) == 0 ? OK : FAIL);
-        ASSERT(c.j >= 0, "Internal error: no start for the match ending at %lld (distance %d)",
+        TLD__RUN(tld__bpm_scan(b, 1, w->rbuf, len, 1, 0, w->ws_rev, tld__bpm_start_sink, &c) == 0 ? TLD_OK : TLD_FAIL);
+        TLD__ASSERT(c.j >= 0, "Internal error: no start for the match ending at %lld (distance %d)",
                (long long)e, (int)d);
         *start = e - c.j;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The candidate test for the end positions of one stretch of text: an end in [lo, hi)
@@ -7522,25 +7564,25 @@ static int tld__bpm_candidate(struct tld__bpm_find_ctx *c, int64_t e, int32_t d)
         int64_t j;
         h.end = e;
         h.dist = (int)d;
-        RUN(tld__bpm_start(c->b, c->t, e, d, c->w, &h.start));
+        TLD__RUN(tld__bpm_start(c->b, c->t, e, d, c->w, &h.start));
         /* kept matches end in order, so the ones overlapping h are the last few */
         j = c->n_hits;
         while(j > 0 && c->hits[j - 1].end > h.start){
                 if(!tld__bpm_better(&h, &c->hits[j - 1])){
-                        return OK;
+                        return TLD_OK;
                 }
                 j--;
         }
         c->n_hits = j;
         if(c->n_hits == c->n_alloc){
                 int64_t na = c->n_alloc ? c->n_alloc * 2 : 16;
-                MREALLOC(c->hits, (size_t)na * sizeof(tld_bpm_hit));
+                TLD__MREALLOC(c->hits, (size_t)na * sizeof(tld_bpm_hit));
                 c->n_alloc = na;
         }
         c->hits[c->n_hits++] = h;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static void tld__bpm_det_init(struct tld__bpm_det *s, int64_t lo, int64_t hi, int32_t m)
@@ -7562,23 +7604,23 @@ static int tld__bpm_det_step(struct tld__bpm_det *s, int64_t e, int32_t d, struc
                         if(out){
                                 if(out->n == out->n_alloc){
                                         int64_t na = out->n_alloc ? out->n_alloc * 2 : 64;
-                                        MREALLOC(out->x, (size_t)na * sizeof(struct tld__bpm_cand));
+                                        TLD__MREALLOC(out->x, (size_t)na * sizeof(struct tld__bpm_cand));
                                         out->n_alloc = na;
                                 }
                                 out->x[out->n].e = s->ep;
                                 out->x[out->n].d = s->dp;
                                 out->n++;
                         }else{
-                                RUN(tld__bpm_candidate(c, s->ep, s->dp));
+                                TLD__RUN(tld__bpm_candidate(c, s->ep, s->dp));
                         }
                 }
                 s->dl = s->dp;
         }
         s->ep = e;
         s->dp = d;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Feed a chunk. When every distance in it is above k no position in it is a candidate:
@@ -7589,20 +7631,20 @@ static int tld__bpm_det_chunk(struct tld__bpm_det *s, const int32_t *d, int64_t 
                               struct tld__bpm_find_ctx *c, struct tld__bpm_cands *out)
 {
         if(dmin > c->k){
-                RUN(tld__bpm_det_step(s, e0, d[0], c, out));
+                TLD__RUN(tld__bpm_det_step(s, e0, d[0], c, out));
                 if(cnt > 1){
                         s->dl = d[cnt - 2];
                         s->ep = e0 + cnt - 1;
                         s->dp = d[cnt - 1];
                 }
-                return OK;
+                return TLD_OK;
         }
         for(int i = 0; i < cnt; i++){
-                RUN(tld__bpm_det_step(s, e0 + i, d[i], c, out));
+                TLD__RUN(tld__bpm_det_step(s, e0 + i, d[i], c, out));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* every later match starts at or after e - (m + k), so the first kept match is final */
@@ -7615,13 +7657,13 @@ static int tld__bpm_find_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, 
 {
         struct tld__bpm_find_ctx *c = ctx;
         if(!c->first_only || dmin > c->k){
-                if(tld__bpm_det_chunk(&c->det, d, e0, cnt, dmin, c, NULL) != OK){
+                if(tld__bpm_det_chunk(&c->det, d, e0, cnt, dmin, c, NULL) != TLD_OK){
                         return -1;
                 }
                 return c->first_only && tld__bpm_settled(c, e0 + cnt - 1) ? 1 : 0;
         }
         for(int i = 0; i < cnt; i++){
-                if(tld__bpm_det_step(&c->det, e0 + i, d[i], c, NULL) != OK){
+                if(tld__bpm_det_step(&c->det, e0 + i, d[i], c, NULL) != TLD_OK){
                         return -1;
                 }
                 if(tld__bpm_settled(c, e0 + i)){
@@ -7650,9 +7692,9 @@ static int tld__bpm_find_seg(struct tld__bpm_find_ctx *c, int64_t lo, int64_t hi
         }else{
                 st = tld__bpm_scan(b, 0, c->t + a, end - a, 0, a, c->w->ws_fwd, tld__bpm_find_sink, c);
         }
-        ASSERT(st >= 0, "Search failed");
+        TLD__ASSERT(st >= 0, "Search failed");
         if(st == 0 && hi > c->n && c->det.ep >= 0){     /* the last position has no right neighbour */
-                RUN(tld__bpm_det_step(&c->det, c->det.ep + 1, INT32_MAX, c, NULL));
+                TLD__RUN(tld__bpm_det_step(&c->det, c->det.ep + 1, INT32_MAX, c, NULL));
         }
         return st;
 ERROR:
@@ -7668,7 +7710,7 @@ struct tld__bpm_seg_ctx {
 static int tld__bpm_seg_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, int32_t dmin)
 {
         struct tld__bpm_seg_ctx *g = ctx;
-        return tld__bpm_det_chunk(&g->det, d, e0, cnt, dmin, g->c, g->out) == OK ? 0 : -1;
+        return tld__bpm_det_chunk(&g->det, d, e0, cnt, dmin, g->c, g->out) == TLD_OK ? 0 : -1;
 }
 
 /* m <= 64: candidates ending in [R, R + 4Q), four stretches of Q ends at once; each also
@@ -7691,15 +7733,15 @@ static int tld__bpm_find_word4(struct tld__bpm_find_ctx *c, int64_t R, int64_t Q
                 sinks[j] = tld__bpm_seg_sink;
                 ctxs[j] = &g[j];
         }
-        ASSERT(tld__bpm_scan_word4(c->b, c->t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_scan_word4(c->b, c->t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
         for(int j = 0; j < 4; j++){
                 for(int64_t i = 0; i < out[j].n; i++){
-                        RUN(tld__bpm_candidate(c, out[j].x[i].e, out[j].x[i].d));
+                        TLD__RUN(tld__bpm_candidate(c, out[j].x[i].e, out[j].x[i].d));
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static void tld__bpm_find_init(struct tld__bpm_find_ctx *c, const tld_bpm *b, const uint8_t *t, int64_t n,
@@ -7726,28 +7768,28 @@ static int tld__bpm_find_all(struct tld__bpm_find_ctx *c)
         const int64_t n = c->n;
         int64_t R = 2 * (int64_t)c->b->m + 1;
         if(c->b->kernel != TLD__BPM_WORD || n - R < 4 * (int64_t)TLD__BPM_IL_QMIN){
-                ASSERT(tld__bpm_find_seg(c, 1, n + 1) == 0, "Search failed");
-                return OK;
+                TLD__ASSERT(tld__bpm_find_seg(c, 1, n + 1) == 0, "Search failed");
+                return TLD_OK;
         }
-        ASSERT(tld__bpm_find_seg(c, 1, R) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_find_seg(c, 1, R) == 0, "Search failed");
         while(n - R >= 4 * (int64_t)TLD__BPM_IL_QMIN){
                 int64_t Q = (n - R) / 4;
                 if(Q > TLD__BPM_IL_QMAX){
                         Q = TLD__BPM_IL_QMAX;
                 }
-                RUN(tld__bpm_find_word4(c, R, Q, out));
+                TLD__RUN(tld__bpm_find_word4(c, R, Q, out));
                 R += 4 * Q;
         }
-        ASSERT(tld__bpm_find_seg(c, R, n + 1) == 0, "Search failed");
+        TLD__ASSERT(tld__bpm_find_seg(c, R, n + 1) == 0, "Search failed");
         for(int j = 0; j < 4; j++){
-                MFREE(out[j].x);
+                TLD__MFREE(out[j].x);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
         for(int j = 0; j < 4; j++){
-                MFREE(out[j].x);
+                TLD__MFREE(out[j].x);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits)
@@ -7755,31 +7797,31 @@ int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm
         struct tld__bpm_work w = { NULL, NULL, NULL };
         struct tld__bpm_find_ctx c;
         c.hits = NULL;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(hits != NULL, "No output pointer for the matches");
-        ASSERT(n_hits != NULL, "No output pointer for the number of matches");
-        ASSERT(*hits == NULL, "*hits must be NULL");
-        ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
-        ASSERT(k >= 0, "k must not be negative (got %d)", k);
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(hits != NULL, "No output pointer for the matches");
+        TLD__ASSERT(n_hits != NULL, "No output pointer for the number of matches");
+        TLD__ASSERT(*hits == NULL, "*hits must be NULL");
+        TLD__ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
+        TLD__ASSERT(k >= 0, "k must not be negative (got %d)", k);
         *n_hits = 0;
         if(k > b->m){
                 k = b->m;
         }
         if(len == 0){
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld__bpm_work_alloc(b, &w));
+        TLD__RUN(tld__bpm_work_alloc(b, &w));
         tld__bpm_find_init(&c, b, (const uint8_t *)text, len, k, 0, &w);
-        RUN(tld__bpm_find_all(&c));
+        TLD__RUN(tld__bpm_find_all(&c));
         tld__bpm_work_free(&w);
         *hits = c.hits;
         *n_hits = c.n_hits;
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 struct tld__bpm_min_ctx {
@@ -7820,11 +7862,11 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
         mc->lo = 1;
         mc->hi = n + 1;
         if(b->kernel != TLD__BPM_WORD || n - R < 4 * (int64_t)TLD__BPM_IL_QMIN){
-                ASSERT(tld__bpm_scan(b, 0, t, n, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
-                return OK;
+                TLD__ASSERT(tld__bpm_scan(b, 0, t, n, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
+                return TLD_OK;
         }
         mc->hi = R;
-        ASSERT(tld__bpm_scan(b, 0, t, R - 1, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
+        TLD__ASSERT(tld__bpm_scan(b, 0, t, R - 1, 0, 0, ws, tld__bpm_min_sink, mc) >= 0, "Search failed");
         while(mc->d > 0 && n - R >= 4 * (int64_t)TLD__BPM_IL_QMIN){
                 struct tld__bpm_min_ctx g[4];
                 tld__bpm_sink sinks[4];
@@ -7843,7 +7885,7 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
                         sinks[j] = tld__bpm_min_sink;
                         ctxs[j] = &g[j];
                 }
-                ASSERT(tld__bpm_scan_word4(b, t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
+                TLD__ASSERT(tld__bpm_scan_word4(b, t, a, Q + warm, sinks, ctxs) == 0, "Search failed");
                 for(int j = 0; j < 4; j++){
                         if(g[j].e >= 0 && g[j].d < mc->d){
                                 mc->d = g[j].d;
@@ -7859,15 +7901,15 @@ static int tld__bpm_min_all(const tld_bpm *b, const uint8_t *t, int64_t n, uint6
                 g.e = -1;
                 g.lo = R;
                 g.hi = n + 1;
-                ASSERT(tld__bpm_scan(b, 0, t + a, n - a, 0, a, ws, tld__bpm_min_sink, &g) >= 0, "Search failed");
+                TLD__ASSERT(tld__bpm_scan(b, 0, t + a, n - a, 0, a, ws, tld__bpm_min_sink, &g) >= 0, "Search failed");
                 if(g.e >= 0 && g.d < mc->d){
                         mc->d = g.d;
                         mc->e = g.e;
                 }
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *hit)
@@ -7877,32 +7919,32 @@ int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *h
         struct tld__bpm_min_ctx mc;
         const uint8_t *t = (const uint8_t *)text;
         c.hits = NULL;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(hit != NULL, "No output pointer");
-        ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(hit != NULL, "No output pointer");
+        TLD__ASSERT(len >= 0, "Text length must not be negative (got %lld)", (long long)len);
         if(len == 0){
                 hit->start = 0;
                 hit->end = 0;
                 hit->dist = b->m;
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld__bpm_work_alloc(b, &w));
+        TLD__RUN(tld__bpm_work_alloc(b, &w));
         /* pass 1: the smallest distance and where it first occurs */
-        RUN(tld__bpm_min_all(b, t, len, w.ws_fwd, &mc));
+        TLD__RUN(tld__bpm_min_all(b, t, len, w.ws_fwd, &mc));
         /* pass 2: the first match with that distance, which ends at mc.e or later (none
          * before mc.e is that small) */
         tld__bpm_find_init(&c, b, t, len, mc.d, 1, &w);
-        ASSERT(tld__bpm_find_seg(&c, mc.e, len + 1) >= 0, "Search failed");
-        ASSERT(c.n_hits > 0, "Internal error: no match with distance %d", (int)mc.d);
+        TLD__ASSERT(tld__bpm_find_seg(&c, mc.e, len + 1) >= 0, "Search failed");
+        TLD__ASSERT(c.n_hits > 0, "Internal error: no match with distance %d", (int)mc.d);
         *hit = c.hits[0];
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(c.hits);
+        TLD__MFREE(c.hits);
         tld__bpm_work_free(&w);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int tld__bpm_last_sink(void *ctx, const int32_t *d, int64_t e0, int cnt, int32_t dmin)
@@ -7919,25 +7961,25 @@ int tld_bpm_distance(const tld_bpm *b, const char *text, int64_t len, int *dist)
 {
         uint64_t *ws = NULL;
         int32_t d;
-        ASSERT(b != NULL, "No pattern");
-        ASSERT(text != NULL, "No text");
-        ASSERT(dist != NULL, "No output pointer");
-        ASSERT(len >= 0 && len <= (int64_t)INT32_MAX - b->m,
+        TLD__ASSERT(b != NULL, "No pattern");
+        TLD__ASSERT(text != NULL, "No text");
+        TLD__ASSERT(dist != NULL, "No output pointer");
+        TLD__ASSERT(len >= 0 && len <= (int64_t)INT32_MAX - b->m,
                "Text length must be 0 to %lld (got %lld)", (long long)INT32_MAX - b->m, (long long)len);
         d = b->m;
         if(len > 0){
                 if(b->kernel != TLD__BPM_WORD){         /* the word kernel needs no working memory */
-                        MMALLOC(ws, 4 * (size_t)b->nwp * sizeof(uint64_t));
+                        TLD__MMALLOC(ws, 4 * (size_t)b->nwp * sizeof(uint64_t));
                 }
-                ASSERT(tld__bpm_scan(b, 0, (const uint8_t *)text, len, 1, 0, ws, tld__bpm_last_sink, &d) == 0,
+                TLD__ASSERT(tld__bpm_scan(b, 0, (const uint8_t *)text, len, 1, 0, ws, tld__bpm_last_sink, &d) == 0,
                        "Distance failed");
-                MFREE(ws);
+                TLD__MFREE(ws);
         }
         *dist = (int)d;
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(ws);
-        return FAIL;
+        TLD__MFREE(ws);
+        return TLD_FAIL;
 }
 
 #undef TLD__BPM_HAVE_AVX2
@@ -8014,7 +8056,7 @@ int tld__work_queue_push(struct tld__work_queue *q, void (*func_ptr)(tld_thread_
         struct tld__work_item* new = NULL;
 
         if(q->store == NULL){
-                RUN(tld__work_queue_add_storage(q, 1024));
+                TLD__RUN(tld__work_queue_add_storage(q, 1024));
         }
 
         new = q->store;
@@ -8037,9 +8079,9 @@ int tld__work_queue_push(struct tld__work_queue *q, void (*func_ptr)(tld_thread_
                 q->tail = q->tail->next;
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_pool*,void *, int64_t, int64_t , int), void **data,int64_t* start, int64_t* end)
@@ -8048,8 +8090,8 @@ int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_
         struct tld__work_item* tmp = NULL;
 
         if(q->head == NULL){
-                WARNING_MSG("Queue is empty");
-                return OK;
+                tld_warn("Queue is empty");
+                return TLD_OK;
         }
 
         tmp = q->head;
@@ -8063,31 +8105,31 @@ int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_
         tmp->next = q->store;
         q->store = tmp;
 
-        return OK;
+        return TLD_OK;
 }
 
 int tld__work_queue_add_storage(struct tld__work_queue *q, int size)
 {
         struct tld__work_item* n = NULL;
         if(q->store == NULL){
-                RUN(tld__work_item_alloc(&n));
+                TLD__RUN(tld__work_item_alloc(&n));
                 q->store = n;
         }
         for(int i = 0; i < size;i++){
-                RUN(tld__work_item_alloc(&n));
+                TLD__RUN(tld__work_item_alloc(&n));
                 n->next = q->store;
                 q->store = n;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__work_queue_alloc(struct tld__work_queue **queue, int size)
 {
         struct tld__work_queue* q = NULL;
 
-        MMALLOC(q, sizeof(struct tld__work_queue));
+        TLD__MMALLOC(q, sizeof(struct tld__work_queue));
 
         q->n_alloc = size;
         q->n = -1;
@@ -8097,13 +8139,13 @@ int tld__work_queue_alloc(struct tld__work_queue **queue, int size)
         q->head = NULL;
         q->tail = NULL;
 
-        RUN(tld__work_queue_add_storage(q, q->n_alloc));
+        TLD__RUN(tld__work_queue_add_storage(q, q->n_alloc));
 
         *queue = q;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__work_queue_free(q);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__work_queue_free(struct tld__work_queue *q)
@@ -8125,29 +8167,29 @@ void tld__work_queue_free(struct tld__work_queue *q)
                         tld__work_item_free(tmp);
                 }
 
-                MFREE(q);
+                TLD__MFREE(q);
         }
 }
 
 int tld__work_item_alloc(struct tld__work_item **work)
 {
         struct tld__work_item* w = NULL;
-        MMALLOC(w, sizeof(struct tld__work_item));
+        TLD__MMALLOC(w, sizeof(struct tld__work_item));
         w->next = NULL;
         w->func_ptr = NULL;
         w->start = 0;
         w->end = 0;
         w->status = TLD__WORK_EMPTY;
         *work = w;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__work_item_free(struct tld__work_item *w)
 {
         if(w){
-                MFREE(w);
+                TLD__MFREE(w);
         }
 }
 
@@ -8266,18 +8308,18 @@ static void tld__pool_shutdown(tld_thread_pool *p, int n_started)
         for(int t = 0; t < n_started; t++) {
                 int rc = pthread_join(p->threads[t], NULL);
                 if(rc){
-                        WARNING_MSG("pthread_join() failed with return code %d", rc);
+                        tld_warn("pthread_join() failed with return code %d", rc);
                 }
         }
 
-        MFREE(p->threads);
-        gfree(p->thread_id_map);
+        TLD__MFREE(p->threads);
+        tld_gfree(p->thread_id_map);
         tld__work_queue_free(p->work);
         pthread_attr_destroy(&p->attr);
         pthread_mutex_destroy(&p->lock);
         pthread_cond_destroy(&p->work_cond);
         pthread_cond_destroy(&p->working_cond);
-        MFREE(p);
+        TLD__MFREE(p);
 }
 
 int tld__pool_test_runtime(time_t internal_time,time_t* stop_watch,double maxtime,int* run)
@@ -8296,7 +8338,7 @@ int tld__pool_test_runtime(time_t internal_time,time_t* stop_watch,double maxtim
         if(diff_t > maxtime){
                 *run = 1;
         }
-        return OK;
+        return TLD_OK;
 }
 
 int tld__pool_get_tid(tld_thread_pool *p)
@@ -8326,8 +8368,8 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
         tld_thread_pool* p = NULL;
         int n_started = 0;
         int sync_init = 0;
-        ASSERT(pool != NULL, "No pool pointer");
-        MMALLOC(p, sizeof(tld_thread_pool));
+        TLD__ASSERT(pool != NULL, "No pool pointer");
+        TLD__MMALLOC(p, sizeof(tld_thread_pool));
 
         if(n_threads < 2){
                 n_threads = 2;
@@ -8343,10 +8385,10 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
 
         p->thread_id_map = NULL;
         p->threads = NULL;
-        galloc(&p->thread_id_map,p->n_threads);
+        TLD__RUN(tld_galloc(&p->thread_id_map,p->n_threads));
         p->thread_id_idx = 0;
-        MMALLOC(p->threads, sizeof(pthread_t) * p->n_threads);
-        RUN(tld__work_queue_alloc(&p->work, 1024));
+        TLD__MMALLOC(p->threads, sizeof(pthread_t) * p->n_threads);
+        TLD__RUN(tld__work_queue_alloc(&p->work, 1024));
 
         pthread_mutex_init(&p->lock, NULL);
         pthread_cond_init(&p->work_cond, NULL);
@@ -8368,36 +8410,36 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
                         pthread_mutex_lock(&p->lock);
                         p->n_active_threads--;
                         pthread_mutex_unlock(&p->lock);
-                        ERROR_MSG("pthread_create() failed with return code %d", rc);
+                        TLD__ERROR_MSG("pthread_create() failed with return code %d", rc);
                 }
                 n_started++;
         }
 
         *pool = p;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(p){
                 if(sync_init){
                         tld__pool_shutdown(p, n_started);
                 }else{
                         if(p->threads){
-                                MFREE(p->threads);
+                                TLD__MFREE(p->threads);
                         }
                         if(p->thread_id_map){
-                                gfree(p->thread_id_map);
+                                tld_gfree(p->thread_id_map);
                         }
                         tld__work_queue_free(p->work);
-                        MFREE(p);
+                        TLD__MFREE(p);
                 }
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end)
 {
-        int status = OK;
-        ASSERT(p != NULL, "No thread pool");
-        ASSERT(func_ptr != NULL, "No job function");
+        int status = TLD_OK;
+        TLD__ASSERT(p != NULL, "No thread pool");
+        TLD__ASSERT(func_ptr != NULL, "No job function");
         pthread_mutex_lock(&p->lock);
         if(atomic_load(&tld__pool_stop_all) && !p->stop){
                 tld__pool_set_stop_locked(p);
@@ -8406,17 +8448,17 @@ int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,vo
                 /* refused: the job will not run, so data is still the caller's */
                 p->n_dropped++;
                 pthread_mutex_unlock(&p->lock);
-                return FAIL;
+                return TLD_FAIL;
         }
         status = tld__work_queue_push(p->work, func_ptr, data, start, end);
-        if(status == OK){
+        if(status == TLD_OK){
                 pthread_cond_broadcast(&p->work_cond);
         }
         pthread_mutex_unlock(&p->lock);
-        RUN(status);
-        return OK;
+        TLD__RUN(status);
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_thread_pool_wait(tld_thread_pool *p)
@@ -8448,7 +8490,7 @@ int tld_thread_pool_wait(tld_thread_pool *p)
                 dropped = p->n_dropped;
                 pthread_mutex_unlock(&p->lock);
         }
-        return dropped ? FAIL : OK;
+        return dropped ? TLD_FAIL : TLD_OK;
 }
 
 void tld_thread_pool_free(tld_thread_pool *p)

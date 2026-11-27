@@ -17,6 +17,17 @@
 #define JA 11
 #define MACRO_MIN 12
 #define LOGSUM_SIZE 13
+/* the names of the macros tld.h had before every name got its prefix */
+#define OK 14
+#define FAIL 15
+#define RUN(x) (x)
+#define ASSERT(c) (c)
+#define ERROR_MSG 16
+#define LOG_MSG 17
+#define MMALLOC 18
+#define MFREE 19
+#define galloc 20
+#define gfree 21
 
 typedef struct { int x; } Parser;
 typedef struct { int y; } template_node;

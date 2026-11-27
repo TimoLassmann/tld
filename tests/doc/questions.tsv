@@ -12,8 +12,8 @@ c04	covered	write a json object back out as text	tld_json_dump
 c05	covered	build a json object with a string field and an integer field	TLD_JSON_OBJECT,TLD_JSTR,TLD_JINT,tld_json_obj_add	
 c06	covered	deep copy a json value	tld_json_val_copy,tld_json_obj_copy,tld_json_arr_copy	
 c07	covered	what are the type tags of a json value	tld_json_type,tld_json_val	
-c08	covered	allocate a zeroed 2D matrix of doubles	galloc	
-c09	covered	how do I resize memory I allocated with MMALLOC	MREALLOC	
+c08	covered	allocate a zeroed 2D matrix of doubles	tld_galloc	
+c09	covered	how do I free a matrix I allocated with tld_galloc	tld_gfree	
 c10	covered	show a progress bar in the terminal	tld_progress	
 c11	covered	append text to a growable string buffer	tld_strbuf_append,tld_strbuf_append_n	
 c12	covered	read a whole file into memory	tld_path_read	

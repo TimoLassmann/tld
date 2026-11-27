@@ -25,7 +25,7 @@ void tld__vlog( uint8_t type, FILE* f_ptr,const char *file, int line,const char 
                 return;
         }
 
-        if(tld__get_time(time_string,BUFSIZ) != OK){
+        if(tld__get_time(time_string,BUFSIZ) != TLD_OK){
                 fprintf(stderr,"notime");
         }
         fprintf(f_ptr,"%*s: ",TLD__MESSAGE_MARGIN,time_string);
@@ -76,9 +76,9 @@ int tld__get_time(char* time_ptr, int size)
                 fprintf(stderr," (%s)\n",TLD__AT);
                 goto ERROR;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__message(uint8_t type, const char *format, ...)
@@ -174,7 +174,7 @@ void tld__kv(const char *key, const char *format, ...)
         errno = saved_errno;
 }
 
-void tld__ok(const char *format, ...)
+void tld__success(const char *format, ...)
 {
         int saved_errno = errno;
         va_list argp;

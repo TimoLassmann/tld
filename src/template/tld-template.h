@@ -14,14 +14,14 @@ typedef struct tld_hash tld_hash;
  * braces is the key as written (no trimming, 1 to 63 characters). map must not be NULL.
  * A malformed template (unclosed IF or tag, ELSE or ENDIF without IF, an empty {{}}, an
  * IF with no name, IFs nested deeper than 512) prints the reason with its byte offset
- * and returns FAIL with txt unchanged.
+ * and returns TLD_FAIL with txt unchanged.
  *
  *   tld_hash *m = NULL;
  *   tld_strbuf *txt = NULL;
- *   RUN(tld_hash_add(&m, "who", "world"));
- *   RUN(tld_strbuf_alloc(&txt, 64));
- *   RUN(tld_strbuf_append(txt, "Hello {{who}}{{IF excl}}!{{ENDIF}}"));
- *   RUN(tld_template_apply(txt, m));        // txt is now "Hello world"
+ *   if(tld_hash_add(&m, "who", "world") != TLD_OK) return 1;
+ *   if(tld_strbuf_alloc(&txt, 64) != TLD_OK) return 1;
+ *   if(tld_strbuf_append(txt, "Hello {{who}}{{IF excl}}!{{ENDIF}}") != TLD_OK) return 1;
+ *   if(tld_template_apply(txt, m) != TLD_OK) return 1;      // txt is now "Hello world"
  *   tld_strbuf_free(txt);
  *   tld_hash_free(m);
  */

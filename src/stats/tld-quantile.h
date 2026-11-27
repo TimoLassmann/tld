@@ -5,7 +5,7 @@
 #include "../core/tld-core.h"
 
 /* Quantile-normalise, in place, the m columns of the n x m matrix data (data[i][j] is
- * row i, column j; e.g. from galloc(&data, n, m)). Afterwards every column has the same
+ * row i, column j; e.g. from tld_galloc(&data, n, m)). Afterwards every column has the same
  * distribution: the mean over columns of the sorted values. Tied values in a column
  * share the mean of their positions. NaN is an error. */
 TLD_API int tld_quantile_normalise(double** data, int n, int m);

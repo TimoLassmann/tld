@@ -24,7 +24,7 @@ TLD_API void tld_bitfield_free(tld_bitfield *b);
 /* Clear every bit. */
 TLD_API  int tld_bitfield_reset(tld_bitfield *b);
 
-/* Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. FAIL, without a
+/* Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. TLD_FAIL, without a
  * message, when index is outside [0, len). */
 TLD_API  int tld_bitfield_set(tld_bitfield *b, int32_t index);
 TLD_API  int tld_bitfield_get(tld_bitfield *b, int32_t index, uint8_t* bit);

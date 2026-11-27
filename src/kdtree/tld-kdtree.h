@@ -33,11 +33,11 @@ TLD_API int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id);
 /* Rebuild the tree balanced from the points it holds (allocates nothing). */
 TLD_API int tld_kdtree_rebalance(tld_kdtree *t);
 
-/* The id of the stored point nearest to x (dim doubles) into *id. FAIL (with an error)
+/* The id of the stored point nearest to x (dim doubles) into *id. TLD_FAIL (with an error)
  * when the tree is empty. */
 TLD_API int tld_kdtree_nn_search(tld_kdtree *t, double *x, uint32_t *id);
 
-/* Brute force: the id of the stored point nearest to x, comparing every point; FAIL
+/* Brute force: the id of the stored point nearest to x, comparing every point; TLD_FAIL
  * (with an error) when the tree is empty. For checking tld_kdtree_nn_search. */
 TLD_API int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id);
 

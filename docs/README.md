@@ -40,7 +40,7 @@ that a run that changes nothing writes nothing.
   `file - what it is`) and sections headed by a line in capitals (`USAGE`, `ERRORS`, ...),
   their text indented beneath.
 - Write what the code does, checked against the implementation: parameters, the return
-  value (OK/FAIL, NULL, -1, ...), who frees what, thread-safety and edge cases. Usually 1 to
+  value (TLD_OK/TLD_FAIL, NULL, -1, ...), who frees what, thread-safety and edge cases. Usually 1 to
   4 lines. Plain text; lines indented further than the text around them, or aligned with
   runs of spaces, are shown verbatim (use this for examples).
 - A code example is a block shown as C (a line ends in `;`, `{` or `}`, or is a
@@ -49,8 +49,9 @@ that a run that changes nothing writes nothing.
   server), so it must
   declare what it uses and succeed when run; a blank line ends it, and output it pictures goes after
   `//`. `#define` lines and top-level invocations such as `AI_CHOICE(...)` are placed at
-  file scope, the rest in a function with an `ERROR:` label; blocks with an `#include`
-  are not compiled.
+  file scope, the rest in a function returning int that ends in `return 0;`, so an
+  example leaves with `return 1;` when a call fails; blocks with an `#include` are not
+  compiled.
 - Not documented (and not required): declarations inside `#if ..._IMPLEMENTATION`, `static`
   declarations, names starting with `_` or containing `__`, include guards, macros
   `#undef`'d in the same header, and forward declarations without a comment.

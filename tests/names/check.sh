@@ -4,8 +4,10 @@
 #   global symbols                     tld_...   (internals tld__...)
 #   static symbols                     tld__...
 #   macros (user view and TLD_IMPLEMENTATION view)
-#                                      TLD_... / TLD__..., galloc, gfree, or one of the
-#                                      idiom names OK FAIL RUN ASSERT *_MSG MMALLOC ...
+#                                      TLD_... / TLD__..., or tld_... for a macro that is
+#                                      used like a function (tld_log, tld_galloc, ...)
+#   no public macro returns, jumps or exits: only the internal TLD__ ones may hold a
+#   goto or return, directly or through a macro they use
 #   types, constants and variables     tld_... / TLD_... (from the index of docs/tld.md)
 # the same rules for what tld_doc.h adds to tld.h, with the prefixes
 # tld_doc_ / tld__doc_ / TLD_DOC_ / TLD__DOC_ (index of docs/tld_doc.md),
@@ -19,8 +21,6 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/tld-names.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 fail=0
 bad() { echo "FAIL  $*"; fail=1; }
-
-IDIOM='^(OK|FAIL|RUN|ASSERT|ERROR_MSG|WARNING_MSG|LOG_MSG|DEBUG_MSG|SECTION_MSG|KV_MSG|OK_MSG|MMALLOC|MMALLOC_ALIGNED|MREALLOC|MFREE|galloc|gfree)$'
 
 printf '#define TLD_IMPLEMENTATION\n#include "tld.h"\n' > "$T/impl.c"
 printf '#include "tld.h"\n' > "$T/use.c"
@@ -55,10 +55,30 @@ macros() { $CC -std=c11 -dM -E -I"$SRC" "$1" | awk '$1 == "#define" {sub(/\(.*/,
 for view in use impl; do
         macros "$T/sys_$view.c" > "$T/m_sys_$view"
         macros "$T/$view.c" | comm -23 - "$T/m_sys_$view" > "$T/m_$view"
-        grep -vE "^(TLD_|TLD__)" "$T/m_$view" | grep -vE "$IDIOM" > "$T/badmac_$view"
+        grep -vE "^(TLD_|TLD__|tld_)" "$T/m_$view" > "$T/badmac_$view"
         if [ -s "$T/badmac_$view" ]; then bad "macros outside TLD_ in the $view view:"; sed 's/^/        /' "$T/badmac_$view"
-        else echo "ok    $(wc -l < "$T/m_$view" | tr -d ' ') macros in the $view view: TLD_, TLD__ or idiom"; fi
+        else echo "ok    $(wc -l < "$T/m_$view" | tr -d ' ') macros in the $view view: TLD_, TLD__ or tld_"; fi
 done
+
+# control flow: a macro "jumps" when its body holds goto, return, exit( or abort(, or
+# names a macro that jumps; only TLD__ macros may
+$CC -std=c11 -dM -E -I"$SRC" "$T/impl.c" | awk '
+        $1 == "#define" { name = $2; sub(/\(.*/, "", name); body = $0; sub(/^#define [^ ]+ ?/, "", body); b[name] = body }
+        END {
+                for (n in b) if (b[n] ~ /(^|[^A-Za-z0-9_])(goto|return)([^A-Za-z0-9_]|$)/ || b[n] ~ /(^|[^A-Za-z0-9_])(exit|abort) *\(/) j[n] = 1
+                do {
+                        changed = 0
+                        for (n in b) if (!(n in j)) {
+                                k = split(b[n], w, /[^A-Za-z0-9_]+/)
+                                for (i = 1; i <= k; i++) if (w[i] in j) { j[n] = 1; changed = 1; break }
+                        }
+                } while (changed)
+                for (n in j) print n
+        }' | sort > "$T/jumping"
+comm -12 "$T/jumping" "$T/m_impl" | grep -vE '^TLD__' > "$T/badjump"
+if [ -s "$T/badjump" ]; then bad "public macros that return, jump or exit:"; sed 's/^/        /' "$T/badjump"
+elif ! grep -qx 'TLD__RUN' "$T/jumping"; then bad "the control-flow check does not see TLD__RUN jump"
+else echo "ok    no public macro returns, jumps or exits ($(comm -12 "$T/jumping" "$T/m_impl" | wc -l | tr -d ' ') internal TLD__ macros do)"; fi
 # TLD__FEATURES and TLD__IMPLEMENTED stay defined on purpose (they guard the feature
 # macros and the implementation against a second inclusion)
 grep -E '^TLD__' "$T/m_impl" | comm -23 - "$T/m_use" | grep -vE '^TLD__(FEATURES|IMPLEMENTED)$' > "$T/leak"
@@ -67,11 +87,11 @@ if [ -s "$T/leak" ]; then bad "implementation-only macros not #undef'd:"; sed 's
 # types, constants, variables and functions from the manual's index
 if [ -f "$SRC/docs/tld.md" ]; then
         sed -n 's/^| \[`\([^`]*\)`\]([^)]*) | \([a-z]*\) |.*/\1 \2/p' "$SRC/docs/tld.md" > "$T/index"
-        awk '($2 == "macro" || $2 == "constant") && $1 !~ /^TLD_[A-Z0-9_]+$/ {print}
-             ($2 == "type" || $2 == "function" || $2 == "variable") && $1 !~ /^tld_[a-z0-9_]+$/ {print}' "$T/index" |
-                grep -vE "^($(echo "$IDIOM" | tr -d '^$()')) " > "$T/badidx"
+        awk '$2 == "macro" && $1 !~ /^TLD_[A-Z0-9_]+$/ && $1 !~ /^tld_[a-z0-9_]+$/ {print}
+             $2 == "constant" && $1 !~ /^TLD_[A-Z0-9_]+$/ {print}
+             ($2 == "type" || $2 == "function" || $2 == "variable") && $1 !~ /^tld_[a-z0-9_]+$/ {print}' "$T/index" > "$T/badidx"
         if [ -s "$T/badidx" ]; then bad "documented names outside the rules:"; sed 's/^/        /' "$T/badidx"
-        else echo "ok    $(wc -l < "$T/index" | tr -d ' ') documented names: tld_ / TLD_ or idiom"; fi
+        else echo "ok    $(wc -l < "$T/index" | tr -d ' ') documented names: tld_ / TLD_"; fi
 fi
 
 # tld_doc.h: what it adds to tld.h follows the same rules with its own
@@ -108,10 +128,10 @@ if [ -f "$SRC/tld_doc.h" ]; then
         # a file that only includes tld_doc.h gets no tld.h: its interface is plain C
         if [ -f "$SRC/tld_ai.h" ]; then
                 printf '#include "tld_ai.h"\n' > "$T/ai_use.c"
-                if macros "$T/ai_use.c" | grep -qxE 'TLD_H|OK|FAIL|RUN'; then bad "tld_ai.h gives tld.h to a file that only includes it"
+                if macros "$T/ai_use.c" | grep -qxE 'TLD_H|TLD_OK|TLD_FAIL|tld_log'; then bad "tld_ai.h gives tld.h to a file that only includes it"
                 else echo "ok    tld_ai.h: a plain include does not include tld.h"; fi
         fi
-        if macros "$T/doc_use.c" | grep -qxE 'TLD_H|OK|FAIL|RUN'; then bad "tld_doc.h gives tld.h to a file that only includes it"
+        if macros "$T/doc_use.c" | grep -qxE 'TLD_H|TLD_OK|TLD_FAIL|tld_log'; then bad "tld_doc.h gives tld.h to a file that only includes it"
         else echo "ok    tld_doc.h: a plain include does not include tld.h"; fi
         comm -23 "$T/dm_impl" "$T/dm_use" | grep -E '^TLD__DOC_' | grep -vE '^TLD__DOC_IMPLEMENTED$' > "$T/dleak"
         if [ -s "$T/dleak" ]; then bad "tld_doc.h implementation-only macros not #undef'd:"; sed 's/^/        /' "$T/dleak"

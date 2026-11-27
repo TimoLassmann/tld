@@ -27,37 +27,37 @@ static int demo(int n, char **args)
         tld_hash *hash = NULL;
         const char *key = NULL;
         const char *value = NULL;
-        RUN(tld_hash_alloc(&hash, 4));
-        SECTION_MSG("add");
+        TEST_RUN(tld_hash_alloc(&hash, 4));
+        tld_section("add");
         for (int i = 0; i < n; i++) {
                 char *eq = strchr(args[i], '=');
                 if (!eq) continue;
                 *eq = 0;
-                RUN(tld_hash_add(&hash, args[i], eq + 1));
-                KV_MSG(args[i], "%s", eq + 1);
+                TEST_RUN(tld_hash_add(&hash, args[i], eq + 1));
+                tld_kv(args[i], "%s", eq + 1);
                 *eq = '=';
         }
-        DEBUG_MSG("%d entries, table size %d", hash->n, hash->table_size);
-        SECTION_MSG("look up");
+        tld_debug("%d entries, table size %d", hash->n, hash->table_size);
+        tld_section("look up");
         for (int i = 0; i < n; i++) {
                 if (strchr(args[i], '=')) continue;
-                if (tld_hash_get(hash, args[i], &value) == OK) {
+                if (tld_hash_get(hash, args[i], &value) == TLD_OK) {
                         fprintf(stdout, "get %s = %s\n", args[i], value);
                 } else {
                         fprintf(stdout, "get %s: not found\n", args[i]);
                 }
         }
-        SECTION_MSG("all entries");
-        RUN(tld_hash_iter_init(hash));
-        while (tld_hash_iter_next(hash, &key, &value) == OK) {
+        tld_section("all entries");
+        TEST_RUN(tld_hash_iter_init(hash));
+        while (tld_hash_iter_next(hash, &key, &value) == TLD_OK) {
                 fprintf(stdout, "%s=%s\n", key, value);
         }
-        OK_MSG("%d entries", hash->n);
+        tld_success("%d entries", hash->n);
         tld_hash_free(hash);
-        return OK;
+        return TLD_OK;
 ERROR:
         if (hash) tld_hash_free(hash);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 // Main function to run all tests
@@ -69,7 +69,7 @@ int main(int argc, char *argv[]) {
                   "each bare KEY, then lists all entries with the iterator.\n"
                   "Example: unit-hash a=1 b=2 a=3 a c");
         if (argc > 1) {
-                return demo(argc - 1, argv + 1) == OK ? EXIT_SUCCESS : EXIT_FAILURE;
+                return demo(argc - 1, argv + 1) == TLD_OK ? EXIT_SUCCESS : EXIT_FAILURE;
         }
         static const struct { const char *name; int (*fn)(void); } tests[] = {
                 {"Initialization", test_initialization},
@@ -85,9 +85,9 @@ int main(int argc, char *argv[]) {
         int failed = 0;
 
         for (int i = 0; i < n_tests; i++) {
-                SECTION_MSG("%s", tests[i].name);
+                tld_section("%s", tests[i].name);
                 if (tests[i].fn() == 0) {
-                        OK_MSG("passed");
+                        tld_success("passed");
                 } else {
                         fprintf(stderr, "Test %s: FAILED\n", tests[i].name);
                         failed++;
@@ -106,7 +106,7 @@ int test_initialization(void)
         tld_hash *hash = NULL;
         int initial_size = 52; // Starting with a prime number
 
-        if (tld_hash_alloc(&hash, initial_size) != OK) {
+        if (tld_hash_alloc(&hash, initial_size) != TLD_OK) {
                 fprintf(stderr, "Error: Hash initialization failed!\n");
                 return -1;
         }
@@ -125,15 +125,15 @@ int test_add_and_get(void)
         tld_hash_alloc(&hash, 53);
 
         // Adding key-value pairs
-        ASSERT_TEST(tld_hash_add(&hash, "key1", "value1") == OK, "Failed to add key1.");
-        ASSERT_TEST(tld_hash_add(&hash, "key2", "value2") == OK, "Failed to add key2.");
-        ASSERT_TEST(tld_hash_add(&hash, "key3", "value3") == OK, "Failed to add key3.");
+        ASSERT_TEST(tld_hash_add(&hash, "key1", "value1") == TLD_OK, "Failed to add key1.");
+        ASSERT_TEST(tld_hash_add(&hash, "key2", "value2") == TLD_OK, "Failed to add key2.");
+        ASSERT_TEST(tld_hash_add(&hash, "key3", "value3") == TLD_OK, "Failed to add key3.");
 
         // Retrieving and verifying values
         const char *value = NULL;
-        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == OK && strcmp(value, "value1") == 0, "Incorrect value for key1.");
-        ASSERT_TEST(tld_hash_get(hash, "key2", &value) == OK && strcmp(value, "value2") == 0, "Incorrect value for key2.");
-        ASSERT_TEST(tld_hash_get(hash, "key3", &value) == OK && strcmp(value, "value3") == 0, "Incorrect value for key3.");
+        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == TLD_OK && strcmp(value, "value1") == 0, "Incorrect value for key1.");
+        ASSERT_TEST(tld_hash_get(hash, "key2", &value) == TLD_OK && strcmp(value, "value2") == 0, "Incorrect value for key2.");
+        ASSERT_TEST(tld_hash_get(hash, "key3", &value) == TLD_OK && strcmp(value, "value3") == 0, "Incorrect value for key3.");
 
         tld_hash_free(hash);
         return 0;
@@ -145,14 +145,14 @@ int test_overwrite(void) {
         tld_hash_alloc(&hash, 53);
 
         // Add a key
-        ASSERT_TEST(tld_hash_add(&hash, "key1", "value1") == OK, "Failed to add key1.");
+        ASSERT_TEST(tld_hash_add(&hash, "key1", "value1") == TLD_OK, "Failed to add key1.");
 
         // Overwrite the key
-        ASSERT_TEST(tld_hash_add(&hash, "key1", "new_value1") == OK, "Failed to overwrite key1.");
+        ASSERT_TEST(tld_hash_add(&hash, "key1", "new_value1") == TLD_OK, "Failed to overwrite key1.");
 
         // Verify the new value
         const char *value = NULL;
-        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == OK && strcmp(value, "new_value1") == 0, "Overwrite failed for key1.");
+        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == TLD_OK && strcmp(value, "new_value1") == 0, "Overwrite failed for key1.");
 
         tld_hash_free(hash);
         return 0;
@@ -168,14 +168,14 @@ int test_deletion(void) {
         tld_hash_add(&hash, "key2", "value2");
 
         // Delete key2
-        ASSERT_TEST(tld_hash_del(hash, "key2") == OK, "Failed to delete key2.");
+        ASSERT_TEST(tld_hash_del(hash, "key2") == TLD_OK, "Failed to delete key2.");
 
         // Verify deletion
         const char *value = NULL;
-        ASSERT_TEST(tld_hash_get(hash, "key2", &value) == FAIL, "key2 should have been deleted.");
+        ASSERT_TEST(tld_hash_get(hash, "key2", &value) == TLD_FAIL, "key2 should have been deleted.");
 
         // Ensure key1 still exists
-        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == OK && strcmp(value, "value1") == 0, "key1 should still exist.");
+        ASSERT_TEST(tld_hash_get(hash, "key1", &value) == TLD_OK && strcmp(value, "value1") == 0, "key1 should still exist.");
 
         tld_hash_free(hash);
         return 0;
@@ -193,7 +193,7 @@ int test_collision_handling(void) {
                 char val[32];
                 snprintf(key, sizeof(key), "key%d", i);
                 snprintf(val, sizeof(val), "value%d", i);
-                ASSERT_TEST(tld_hash_add(&hash, key, val) == OK, "Failed to add colliding key.");
+                ASSERT_TEST(tld_hash_add(&hash, key, val) == TLD_OK, "Failed to add colliding key.");
         }
 
         // Verify all keys
@@ -201,7 +201,7 @@ int test_collision_handling(void) {
         for (int i = 0; i < 10; i++) {
                 char key[32];
                 snprintf(key, sizeof(key), "key%d", i);
-                ASSERT_TEST(tld_hash_get(hash, key, &value) == OK, "Failed to retrieve colliding key.");
+                ASSERT_TEST(tld_hash_get(hash, key, &value) == TLD_OK, "Failed to retrieve colliding key.");
                 char expected_val[32];
                 snprintf(expected_val, sizeof(expected_val), "value%d", i);
                 ASSERT_TEST(strcmp(value, expected_val) == 0, "Incorrect value for colliding key.");
@@ -230,7 +230,7 @@ int test_dynamic_resizing(void)
                 char val[32];
                 snprintf(key, sizeof(key), "resize_key%d", i);
                 snprintf(val, sizeof(val), "resize_val%d", i);
-                ASSERT_TEST(tld_hash_add(&hash, key, val) == OK, "Failed to add key for resizing.");
+                ASSERT_TEST(tld_hash_add(&hash, key, val) == TLD_OK, "Failed to add key for resizing.");
         }
         // Check if the table has resized
         ASSERT_TEST(hash->table_size > initial_size, "Hash table did not resize as expected.");
@@ -240,7 +240,7 @@ int test_dynamic_resizing(void)
         for (int i = 0; i < entries_to_add; i++) {
                 char key[32];
                 snprintf(key, sizeof(key), "resize_key%d", i);
-                ASSERT_TEST(tld_hash_get(hash, key, &value) == OK, "Failed to retrieve key after resizing.");
+                ASSERT_TEST(tld_hash_get(hash, key, &value) == TLD_OK, "Failed to retrieve key after resizing.");
                 char expected_val[32];
                 snprintf(expected_val, sizeof(expected_val), "resize_val%d", i);
                 ASSERT_TEST(strcmp(value, expected_val) == 0, "Incorrect value after resizing.");
@@ -262,7 +262,7 @@ int test_stress(void) {
         for (int i = 0; i < total_entries; i++) {
                 snprintf(key, sizeof(key), "stress_key_%d", i);
                 snprintf(val, sizeof(val), "stress_val_%d", i);
-                ASSERT_TEST(tld_hash_add(&hash, key, val) == OK, "Failed to add key during stress test.");
+                ASSERT_TEST(tld_hash_add(&hash, key, val) == TLD_OK, "Failed to add key during stress test.");
         }
 
         // Verify a subset of entries
@@ -270,12 +270,12 @@ int test_stress(void) {
                 snprintf(key, sizeof(key), "stress_key_%d", i);
                 snprintf(val, sizeof(val), "stress_val_%d", i);
                 const char *retrieved_val = NULL;
-                ASSERT_TEST(tld_hash_get(hash, key, &retrieved_val) == OK, "Failed to retrieve key during stress test.");
+                ASSERT_TEST(tld_hash_get(hash, key, &retrieved_val) == TLD_OK, "Failed to retrieve key during stress test.");
                 ASSERT_TEST(strcmp(retrieved_val, val) == 0, "Incorrect value during stress test.");
         }
 
         // Optionally, print the total number of entries
-        KV_MSG("entries", "%d", hash->n);
+        tld_kv("entries", "%d", hash->n);
 
         tld_hash_free(hash);
         return 0;

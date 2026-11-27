@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
                    "  longreview                a too-long review directory fails with AI_EARG\n"
                    "HOST must be a local mock (TLD_AI_HOST wins over it).\n"
                    "Example: ai-defaults afterexit");
-    if (argc >= 2) SECTION_MSG("ai_defaults: %s", argv[1]);
+    if (argc >= 2) tld_section("ai_defaults: %s", argv[1]);
     if (argc >= 6 && !strcmp(argv[1], "set")) return mode_set(argv[2], argv[3], argv[4], argv[5]);
     if (argc >= 3 && !strcmp(argv[1], "reset")) return mode_reset(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "timeout")) return mode_timeout(argv[2]);

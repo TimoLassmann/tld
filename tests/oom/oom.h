@@ -267,7 +267,7 @@ DONE:
         }else if(n_found == 0){
                 const char *v = getenv("TLD_VERBOSE");
                 unlink(path);
-                if(!v || strcmp(v, "0") != 0){  /* tld.h comes after this file: no OK_MSG */
+                if(!v || strcmp(v, "0") != 0){  /* tld.h comes after this file: no tld_success */
                         if(s->stride > 1){
                                 fprintf(stderr, " OK %s: %ld allocations, the first and last %d and every "
                                         "%ld-th failed\n", s->name, total, OOM_DENSE, s->stride);

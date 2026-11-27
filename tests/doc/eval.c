@@ -254,7 +254,7 @@ int main(int argc, char *argv[])
         verbose = getenv("TLD_VERBOSE") && atoi(getenv("TLD_VERBOSE")) > 0;
         colour = tld_term_has_color() && isatty(fileno(stdout));
         snprintf(path, sizeof path, "%s/tests/doc/questions.tsv", TLD_DOC_TEST_ROOT);
-        RUN(tld_path_read(argc > 1 ? argv[1] : path, &set));
+        TEST_RUN(tld_path_read(argc > 1 ? argv[1] : path, &set));
         o.top_n = TOP;
 
         s = TLD_STR(set);
@@ -271,18 +271,18 @@ int main(int argc, char *argv[])
                         continue;
                 }
                 nf = split(s, f, 5);
-                ASSERT(nf >= 4, "Line \"%s\": fewer than 4 fields", s);
+                TEST_ASSERT(nf >= 4, "Line \"%s\": fewer than 4 fields", s);
                 for(k = 0; k < 3 && strcmp(f[1], kinds[k]) != 0; k++){
                 }
-                ASSERT(k < 3, "Question %s: unknown kind %s", f[0], f[1]);
+                TEST_ASSERT(k < 3, "Question %s: unknown kind %s", f[0], f[1]);
                 total[k]++;
-                RUN(tld_doc_ask(f[2], &o, &a));
+                TEST_RUN(tld_doc_ask(f[2], &o, &a));
                 if(k < 2){
                         const char *bad = NULL;
                         size_t bad_n = 0;
                         int marked = nf == 5 && strncmp(f[4], "miss:", 5) == 0;
                         int rank;
-                        ASSERT(expected_known(f[3], &bad, &bad_n), "Question %s: expected %.*s is not a name in "
+                        TEST_ASSERT(expected_known(f[3], &bad, &bad_n), "Question %s: expected %.*s is not a name in "
                                "the corpus", f[0], (int)bad_n, bad);
                         rank = expected_rank(a, f[3]);
                         top1[k] += rank == 1;
@@ -351,7 +351,7 @@ int main(int argc, char *argv[])
                         n_marked * 5 > total[0] + total[1] ? "; more than 20% of the questions are marked" : "");
                 return EXIT_FAILURE;
         }
-        OK_MSG("doc-eval: no unmarked miss");
+        tld_success("doc-eval: no unmarked miss");
         return EXIT_SUCCESS;
 ERROR:
         tld_doc_answer_free(a);

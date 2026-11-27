@@ -24,15 +24,15 @@ TLD_API int  tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int 
 /* Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in
  * [0, n_threads). start and end are passed through (e.g. a slice of an index range).
  * Thread-safe; may be called from inside a job. Once the pool has stopped (time limit
- * or tld_thread_pool_stop_all) the job is refused: FAIL without a message, and data is still
+ * or tld_thread_pool_stop_all) the job is refused: TLD_FAIL without a message, and data is still
  * the caller's to free. */
 TLD_API int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end);
 
 /* Block until the queue is empty and no job is running (after a stop: until every
- * worker has exited). OK when every job added to the pool has run; FAIL, without a
+ * worker has exited). TLD_OK when every job added to the pool has run; TLD_FAIL, without a
  * message, when a stop refused or abandoned jobs (they did not run, so whatever they
  * would have done or freed did not happen). A running pool can take more jobs
- * afterwards. NULL is ignored (OK). */
+ * afterwards. NULL is ignored (TLD_OK). */
 TLD_API int tld_thread_pool_wait(tld_thread_pool *p);
 
 /* Run every job still queued, then stop and join the workers and free the pool. NULL

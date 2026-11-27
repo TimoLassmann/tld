@@ -91,9 +91,9 @@ static double tld__rng_gauss(struct tld_rng* rng);
 int tld_rng_alloc(struct tld_rng** rng,uint64_t seed)
 {
         struct tld_rng* s = NULL;
-        ASSERT(rng != NULL, "No output pointer");
+        TLD__ASSERT(rng != NULL, "No output pointer");
 
-        MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
+        TLD__MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
         s->gauss = 0.0;
         s->has_gauss = 0;
 
@@ -104,9 +104,9 @@ int tld_rng_alloc(struct tld_rng** rng,uint64_t seed)
         tld_rng_set_seed(s, seed);
 
         *rng = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static inline uint64_t tld__rng_rotl(const uint64_t x,  uint64_t k) {
@@ -178,9 +178,9 @@ int tld_rng_split(struct tld_rng** target, struct tld_rng* rng)
 {
         struct tld_rng* s = NULL;
         int i = 0;
-        ASSERT(rng != NULL, "No generator");
-        ASSERT(target != NULL, "No output pointer");
-        MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
+        TLD__ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(target != NULL, "No output pointer");
+        TLD__MMALLOC_ALIGNED(s, sizeof(struct tld_rng), _Alignof(struct tld_rng));
 
         for(i = 0; i < 4;i++){
                 s->s[i] = rng->s[i];
@@ -191,14 +191,14 @@ int tld_rng_split(struct tld_rng** target, struct tld_rng* rng)
         s->has_gauss = 0;
         tld__rng_jump(rng);
         *target = s;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_rng_set_seed(struct tld_rng *s, uint64_t seed)
 {
-        ASSERT(s != NULL, "No rng allocated in set seed");
+        TLD__ASSERT(s != NULL, "No rng allocated in set seed");
         s->gauss = 0.0;
         s->has_gauss = 0;
         /* splitmix64 fills the state; xoshiro needs it not all zero */
@@ -208,15 +208,15 @@ int tld_rng_set_seed(struct tld_rng *s, uint64_t seed)
                         s->s[i] = tld__rng_mix64(seed);
                 }
         }while(!(s->s[0] | s->s[1] | s->s[2] | s->s[3]));
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_rng_free(struct tld_rng* rng)
 {
         if(rng){
-                MFREE(rng);
+                TLD__MFREE(rng);
         }
 }
 
@@ -258,7 +258,7 @@ static uint64_t tld__rng_entropy_seed(void)
 double tld_rng_double(struct tld_rng* rng)
 {
         uint64_t x = 0U;
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         do{
                 x = tld__rng_next(rng) >> 11U;
         }while (x == 0U);
@@ -269,7 +269,7 @@ ERROR:
 
 double tld_rng_gaussian(struct tld_rng* rng, double mu, double sigma)
 {
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         return mu + sigma * tld__rng_gauss(rng);
 ERROR:
         return NAN;
@@ -369,7 +369,7 @@ double tld__rng_gauss(struct tld_rng* rng)
 
 double tld_rng_gamma(struct tld_rng* rng, double shape, double scale)
 {
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         return scale * tld__rng_standard_gamma(rng, shape);
 ERROR:
         return NAN;
@@ -382,7 +382,7 @@ int tld_rng_int(struct tld_rng* rng,int a)
         uint64_t n = 0U;
         uint64_t threshold = 0U;
         uint64_t x = 0U;
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(rng != NULL, "No generator");
         if(a <= 1){
                 return 0;
         }
@@ -408,30 +408,28 @@ int tld_rng_dist_alloc(struct tld_rng_dist** dist, double* w, int n)
         double sum = 0.0;
         int a = 0;
         int g = 0;
-        ASSERT(dist != NULL, "No dist pointer");
-        ASSERT(w != NULL, "No weights");
-        ASSERT(n > 0, "Number of weights must be positive (got %d)", n);
-        MMALLOC_ALIGNED(d, sizeof(struct tld_rng_dist), _Alignof(struct tld_rng_dist));
+        TLD__ASSERT(dist != NULL, "No dist pointer");
+        TLD__ASSERT(w != NULL, "No weights");
+        TLD__ASSERT(n > 0, "Number of weights must be positive (got %d)", n);
+        TLD__MMALLOC_ALIGNED(d, sizeof(struct tld_rng_dist), _Alignof(struct tld_rng_dist));
         d->p = NULL;
         d->a = NULL;
         d->n = n;
 
-        galloc(&d->p, d->n);
-        galloc(&d->a, d->n);
-
-        galloc(&p,n);
-        galloc(&s,n);
-        galloc(&l,n);
-
+        TLD__RUN(tld_galloc(&d->p, d->n));
+        TLD__RUN(tld_galloc(&d->a, d->n));
+        TLD__RUN(tld_galloc(&p,n));
+        TLD__RUN(tld_galloc(&s,n));
+        TLD__RUN(tld_galloc(&l,n));
         sum = 0.0;
 
         for(int i = 0; i < n;i++){
                 if(!(w[i] >= 0.0)){
-                        ERROR_MSG("invalid weight: w[%d] = %f", i, w[i]);
+                        TLD__ERROR_MSG("invalid weight: w[%d] = %f", i, w[i]);
                 }
                 sum += w[i];
         }
-        ASSERT(sum > 0.0 && isfinite(sum), "Sum of weights is zero or not finite.");
+        TLD__ASSERT(sum > 0.0 && isfinite(sum), "Sum of weights is zero or not finite.");
 
         for(int i = 0; i < n;i++){
                 p[i] = w[i] * (double) n / sum;
@@ -472,24 +470,24 @@ int tld_rng_dist_alloc(struct tld_rng_dist** dist, double* w, int n)
         while(n_s){
                 d->p[s[--n_s]] = 1.0;
         }
-        gfree(p);
-        gfree(s);
-        gfree(l);
+        tld_gfree(p);
+        tld_gfree(s);
+        tld_gfree(l);
 
         *dist = d;
-        return OK;
+        return TLD_OK;
 ERROR:
         if(p){
-                gfree(p);
+                tld_gfree(p);
         }
         if(s){
-                gfree(s);
+                tld_gfree(s);
         }
         if(l){
-                gfree(l);
+                tld_gfree(l);
         }
         tld_rng_dist_free(d);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_rng_dist_sample(struct tld_rng_dist* d, struct tld_rng* rng)
@@ -497,8 +495,8 @@ int tld_rng_dist_sample(struct tld_rng_dist* d, struct tld_rng* rng)
         double r1 = 0.0;
         double r2 = 0.0;
         int i = 0;
-        ASSERT(d != NULL, "No table");
-        ASSERT(rng != NULL, "No generator");
+        TLD__ASSERT(d != NULL, "No table");
+        TLD__ASSERT(rng != NULL, "No generator");
         r1 = tld_rng_double(rng);
         r2 = tld_rng_double(rng);
         i = (int) (d->n * r1);
@@ -514,12 +512,12 @@ void tld_rng_dist_free(struct tld_rng_dist* d)
 {
         if(d){
                 if(d->p){
-                        gfree(d->p);
+                        tld_gfree(d->p);
                 }
                 if(d->a){
-                        gfree(d->a);
+                        tld_gfree(d->a);
                 }
-                MFREE(d);
+                TLD__MFREE(d);
         }
 }
 

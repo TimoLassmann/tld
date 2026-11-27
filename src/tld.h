@@ -1,4 +1,4 @@
-/* tld.h - single-header C toolbox: allocation and error macros, terminal messages,
+/* tld.h - single-header C toolbox: terminal messages, typed arrays and matrices,
  * strings, a hash map, JSON, random numbers, statistics, sorting, a k-d tree,
  * approximate string search, a thread pool, text templates and file helpers.
  *
@@ -16,41 +16,40 @@
  *   realpath); macOS and Linux. Build: cc -std=c11 prog.c -lm -lpthread.
  *
  * ERRORS
- *   A function that can fail returns int: OK (0) on success, FAIL (1) on failure, with
- *   its results in pointer arguments; one that returns a pointer returns NULL on
+ *   A function that can fail returns int: TLD_OK (0) on success, TLD_FAIL (1) on failure,
+ *   with its results in pointer arguments; one that returns a pointer returns NULL on
  *   failure. Failures print an ERROR line (time, message, file and line) to stderr;
- *   lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return FAIL
+ *   lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return TLD_FAIL
  *   silently. Yes/no questions (tld_path_exists, tld_path_is_dir, tld_nearly_equal_*,
  *   tld_term_has_color) return 1 or 0, and a few functions return a plain value; each
  *   one says so. Nothing exits or aborts.
  *
  *   A NULL pointer argument is an error unless the function's comment allows it: an
- *   ERROR line and the failure value (FAIL, NULL, 0 for a 1/0 answer, NaN for a double
- *   result, -1 for an index). The free functions ignore NULL, like free().
+ *   ERROR line and the failure value (TLD_FAIL, NULL, 0 for a 1/0 answer, NaN for a
+ *   double result, -1 for an index). The free functions ignore NULL, like free().
  *
- *   RUN(call), ASSERT(test, fmt, ...), ERROR_MSG(fmt, ...) and the allocation macros
- *   MMALLOC, MREALLOC, MMALLOC_ALIGNED and galloc jump to a label named ERROR in the
- *   calling function on failure. The usual shape of a function:
+ *   Error handling is plain C: check each call and write what happens next. No macro of
+ *   tld.h returns, jumps or exits. The usual shape of a function that owns something:
  *
  *       int load(const char *path, tld_strbuf **out)
  *       {
  *               tld_strbuf *b = NULL;
- *               ASSERT(path != NULL, "No path");
- *               RUN(tld_strbuf_alloc(&b, 256));
- *               RUN(tld_strbuf_append(b, path));
+ *               if(tld_strbuf_alloc(&b, 256) != TLD_OK) goto fail;
+ *               if(tld_strbuf_append(b, path) != TLD_OK) goto fail;
  *               *out = b;
- *               return OK;
- *       ERROR:
+ *               return TLD_OK;
+ *       fail:
  *               tld_strbuf_free(b);
- *               return FAIL;
+ *               return TLD_FAIL;
  *       }
  *
- *   Initialise every pointer to NULL: MMALLOC refuses a non-NULL pointer, and the
- *   cleanup after ERROR: may run before an allocation happened.
+ *   Initialise every pointer to NULL, so the cleanup may run before an allocation
+ *   happened. The failing call has already printed why; to add a line of your own use
+ *   tld_error(fmt, ...), which prints and does nothing else.
  *
- *   LOG_MSG, WARNING_MSG, ERROR_MSG, ASSERT and the rich-output calls take a printf
- *   format, checked by the compiler. Print text from users or files with "%s", never as
- *   the format itself: LOG_MSG("%s", line), not LOG_MSG(line).
+ *   tld_log, tld_warn, tld_error and the rich-output calls take a printf format, checked
+ *   by the compiler. Print text from users or files with "%s", never as the format
+ *   itself: tld_log("%s", line), not tld_log(line).
  *
  * MEMORY
  *   Objects come from an allocator (tld_strbuf_alloc(&b, ...), tld_hash_alloc,
@@ -58,8 +57,10 @@
  *   to the caller, who frees them with the matching free function (tld_strbuf_free,
  *   tld_hash_free, tld_kdtree_free, tld_rng_free, tld_json_obj_free, ...); every free
  *   function accepts NULL.
- *   galloc memory is freed with gfree, MMALLOC memory with MFREE, never with free();
- *   both set the pointer to NULL, so freeing again on an error path is harmless.
+ *   tld_galloc memory is freed with tld_gfree, never with free(); tld_gfree sets the
+ *   pointer to NULL, so freeing again on a cleanup path is harmless. A plain array a
+ *   function hands back (the matches of tld_bpm_find) is freed with free(); each such
+ *   function says so.
  *   Pointers handed out by an object (tld_hash_get, tld_json_get_str, ...) are borrowed
  *   and const: valid until that object changes or is freed; never write through them
  *   or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
@@ -71,7 +72,7 @@
  *   timer keep global state.
  *
  * ENVIRONMENT
- *   TLD_VERBOSE  0 errors only, 1 normal (default), 2 also DEBUG_MSG lines
+ *   TLD_VERBOSE  0 errors only, 1 normal (default), 2 also tld_debug lines
  *   NO_COLOR     set and non-empty: no colour on stderr (likewise TERM=dumb)
  *
  * LIMITATIONS

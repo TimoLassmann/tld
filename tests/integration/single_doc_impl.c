@@ -19,16 +19,16 @@ int main(int argc, char *argv[])
                   "Built from the single headers ./tld_doc.h and ./tld.h in two translation\n"
                   "units (implementations here, declarations only in single_doc_use.c). Asks\n"
                   "tld_doc_ask one question and reads the corpus and tld.h from the second unit.");
-        SECTION_MSG("tld_doc.h single header");
-        RUN(tld_doc_ask("how do I parse a JSON string", &o, &a));
-        ASSERT(a->n_hits > 0, "no hits");
-        ASSERT(a->text != NULL && strlen(a->text) <= 2048, "text over the budget");
-        OK_MSG("%d hits, first %s", a->n_hits, a->hits[0].entry->names);
+        tld_section("tld_doc.h single header");
+        TEST_RUN(tld_doc_ask("how do I parse a JSON string", &o, &a));
+        TEST_ASSERT(a->n_hits > 0, "no hits");
+        TEST_ASSERT(a->text != NULL && strlen(a->text) <= 2048, "text over the budget");
+        tld_success("%d hits, first %s", a->n_hits, a->hits[0].entry->names);
         tld_doc_answer_free(a);
         a = NULL;
-        RUN(single_doc_use());
-        OK_MSG("corpus and tld.h in the second translation unit");
-        OK_MSG("single-header-doc: ok");
+        TEST_RUN(single_doc_use());
+        tld_success("corpus and tld.h in the second translation unit");
+        tld_success("single-header-doc: ok");
         return EXIT_SUCCESS;
 ERROR:
         tld_doc_answer_free(a);

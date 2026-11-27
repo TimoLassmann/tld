@@ -12,7 +12,7 @@
         int tld_sort_asc_##type (type* a, int len);
 
 /* Sort len elements of a in place, descending (sort_desc_*) or ascending (sort_asc_*),
- * with qsort (not stable). Always OK. Arrays holding NaN have no defined order. */
+ * with qsort (not stable). Always TLD_OK. Arrays holding NaN have no defined order. */
 TLD__SORT_HEADER(char)
         TLD__SORT_HEADER(int8_t)
         TLD__SORT_HEADER(uint8_t)

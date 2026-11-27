@@ -20,7 +20,7 @@ int tld__work_queue_push(struct tld__work_queue *q, void (*func_ptr)(tld_thread_
         struct tld__work_item* new = NULL;
 
         if(q->store == NULL){
-                RUN(tld__work_queue_add_storage(q, 1024));
+                TLD__RUN(tld__work_queue_add_storage(q, 1024));
         }
 
         new = q->store;
@@ -43,9 +43,9 @@ int tld__work_queue_push(struct tld__work_queue *q, void (*func_ptr)(tld_thread_
                 q->tail = q->tail->next;
         }
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_pool*,void *, int64_t, int64_t , int), void **data,int64_t* start, int64_t* end)
@@ -54,8 +54,8 @@ int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_
         struct tld__work_item* tmp = NULL;
 
         if(q->head == NULL){
-                WARNING_MSG("Queue is empty");
-                return OK;
+                tld_warn("Queue is empty");
+                return TLD_OK;
         }
 
         tmp = q->head;
@@ -69,31 +69,31 @@ int tld__work_queue_pop(struct tld__work_queue *q, void (**func_ptr)(tld_thread_
         tmp->next = q->store;
         q->store = tmp;
 
-        return OK;
+        return TLD_OK;
 }
 
 int tld__work_queue_add_storage(struct tld__work_queue *q, int size)
 {
         struct tld__work_item* n = NULL;
         if(q->store == NULL){
-                RUN(tld__work_item_alloc(&n));
+                TLD__RUN(tld__work_item_alloc(&n));
                 q->store = n;
         }
         for(int i = 0; i < size;i++){
-                RUN(tld__work_item_alloc(&n));
+                TLD__RUN(tld__work_item_alloc(&n));
                 n->next = q->store;
                 q->store = n;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld__work_queue_alloc(struct tld__work_queue **queue, int size)
 {
         struct tld__work_queue* q = NULL;
 
-        MMALLOC(q, sizeof(struct tld__work_queue));
+        TLD__MMALLOC(q, sizeof(struct tld__work_queue));
 
         q->n_alloc = size;
         q->n = -1;
@@ -103,13 +103,13 @@ int tld__work_queue_alloc(struct tld__work_queue **queue, int size)
         q->head = NULL;
         q->tail = NULL;
 
-        RUN(tld__work_queue_add_storage(q, q->n_alloc));
+        TLD__RUN(tld__work_queue_add_storage(q, q->n_alloc));
 
         *queue = q;
-        return OK;
+        return TLD_OK;
 ERROR:
         tld__work_queue_free(q);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__work_queue_free(struct tld__work_queue *q)
@@ -131,28 +131,28 @@ void tld__work_queue_free(struct tld__work_queue *q)
                         tld__work_item_free(tmp);
                 }
 
-                MFREE(q);
+                TLD__MFREE(q);
         }
 }
 
 int tld__work_item_alloc(struct tld__work_item **work)
 {
         struct tld__work_item* w = NULL;
-        MMALLOC(w, sizeof(struct tld__work_item));
+        TLD__MMALLOC(w, sizeof(struct tld__work_item));
         w->next = NULL;
         w->func_ptr = NULL;
         w->start = 0;
         w->end = 0;
         w->status = TLD__WORK_EMPTY;
         *work = w;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld__work_item_free(struct tld__work_item *w)
 {
         if(w){
-                MFREE(w);
+                TLD__MFREE(w);
         }
 }
