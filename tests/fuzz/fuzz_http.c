@@ -1,8 +1,6 @@
 /* Whole client path against a fake server that answers every request with the input. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
 #include "tld.h"
-#include "tld_ai.h"
 #include <netinet/in.h>
 #include <arpa/inet.h>
 static int lfd = -1;

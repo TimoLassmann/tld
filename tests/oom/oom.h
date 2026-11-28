@@ -1,6 +1,6 @@
 /* tests/oom/oom.h - allocation-failure sweep for the single headers (not part of the library).
  *
- * Include this before the implementation of tld.h (and tld_ai.h): every malloc, calloc,
+ * Include this before the implementation of tld.h: every malloc, calloc,
  * realloc, aligned_alloc and free in that translation unit then goes through the
  * wrappers below. A scenario is a function that uses the library and returns 0 when it
  * worked. oom_main runs each scenario once to count its allocations, then once per
@@ -9,7 +9,7 @@
  *   LEAK       blocks still allocated after the run;
  *   SWALLOWED  the scenario returned 0 although an allocation failed, unless the run
  *              printed the scenario's `allowed` text (a best-effort step that warns
- *              and carries on, such as tld_ai.h's cache write);
+ *              and carries on, such as the ai module's cache write);
  * and a crash shows as a failing test, with the sanitizer's report in oom-NAME.err.
  *
  * Arguments: scenario names (default all), or NAME:INDEX to run one failing index

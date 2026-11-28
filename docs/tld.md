@@ -2,7 +2,7 @@
 
 # tld.h
 
-Single-header C toolbox: terminal messages, typed arrays and matrices, strings, a hash map, JSON, random numbers, statistics, sorting, a k-d tree, approximate string search, a thread pool, text templates and file helpers.
+Single-header C library: a toolbox (terminal messages, typed arrays and matrices, strings, a hash map, JSON, random numbers, statistics, sorting, a k-d tree, approximate string search, a thread pool, text templates and file helpers) and local AI models (LLMs, decision models and embeddings) called as ordinary C functions.
 
 This file is the library: the declarations of every module first, each under a
 "---- name ----" banner, then the implementation in the same order, between
@@ -20,8 +20,14 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [Threads](#sec-threads)
 - [Environment](#sec-environment)
 - [Limitations](#sec-limitations)
+- [Local models](#sec-local-models)
+- [Server memory](#sec-server-memory)
+- [Defaults set in code](#sec-defaults-set-in-code)
+- [Cloud models](#sec-cloud-models)
+- [Cache and replay](#sec-cache-and-replay)
+- [Human review](#sec-human-review)
 - [Licence](#sec-licence)
-- [core](#mod-core): 15 symbols
+- [core](#mod-core): 16 symbols
 - [alloc](#mod-alloc): 4 symbols
 - [string](#mod-string): 11 symbols
 - [path](#mod-path): 8 symbols
@@ -30,6 +36,20 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [hash](#mod-hash): 9 symbols
 - [json](#mod-json): 39 symbols
 - [template](#mod-template): 2 symbols
+- [ai](#mod-ai): 9 symbols
+- [ai: options](#mod-ai-options): 6 symbols
+- [ai: program-set defaults](#mod-ai-program-set-defaults): 3 symbols
+- [ai: plain calls](#mod-ai-plain-calls): 4 symbols
+- [ai: embeddings](#mod-ai-embeddings): 9 symbols
+- [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 6 symbols
+- [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label): 1 symbol
+- [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale): 1 symbol
+- [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes): 6 symbols
+- [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time): 8 symbols
+- [ai: asking a person](#mod-ai-asking-a-person): 1 symbol
+- [ai: errors and the last call](#mod-ai-errors-and-the-last-call): 4 symbols
+- [ai: library memory](#mod-ai-library-memory): 2 symbols
+- [ai: parallel work](#mod-ai-parallel-work): 1 symbol
 - [rng](#mod-rng): 13 symbols
 - [sort](#mod-sort): 24 symbols
 - [shuffle](#mod-shuffle): 12 symbols
@@ -56,6 +76,7 @@ data      bitfield  fixed-length bit sets
           hash      a string-to-string hash map
           json      parse, build, read, update and write JSON
           template  fill {{name}} placeholders in text
+models    ai        text, typed structs, decisions and embeddings from local models
 numerics  rng       random numbers and sampling from a distribution
           sort      sort arrays of any numeric type
           shuffle   shuffle arrays of any numeric type
@@ -77,8 +98,14 @@ In exactly one .c file of your program, before any other #include:
 #include "tld.h"
 ```
 
-and plain #include "tld.h" everywhere else. C11 plus POSIX (pthreads, stat,
-realpath); macOS and Linux. Build: cc -std=c11 prog.c -lm -lpthread.
+and plain #include "tld.h" everywhere else. Build: cc -std=c11 prog.c -lm -lpthread.
+Nothing else: no libcurl, no SQLite, no cJSON (HTTP, JSON, the cache and the reviews
+of the ai module are done here).
+
+C11 plus POSIX (pthreads, stat, realpath, sockets, poll, flock); macOS and Linux. In
+the TLD_IMPLEMENTATION file tld.h asks for POSIX.1-2008 itself (it defines
+_POSIX_C_SOURCE, _DEFAULT_SOURCE and _DARWIN_C_SOURCE when they are not set), so
+nothing needs -D flags; that is why tld.h comes before every system header there.
 
 <a id="sec-errors"></a>
 
@@ -119,7 +146,15 @@ tld_error(fmt, ...), which prints and does nothing else.
 
 tld_log, tld_warn, tld_error and the rich-output calls take a printf format, checked
 by the compiler. Print text from users or files with "%s", never as the format
-itself: tld_log("%s", line), not tld_log(line).
+itself: tld_log("%s", line), not tld_log(line). The same holds for the prompts of
+the ai module: ai_text("%s", prompt).
+
+The ai_* calls return their failure values too (TLD_FAIL, NULL, .x == NULL,
+.ok == 0, or -1 for a probability, as documented per call) but print nothing: ai_status() gives this thread's last code
+(AI_OK, AI_ENOSERVER, AI_EHTTP, ...) and ai_error() the message. Their warnings (an
+ignored environment value, a cache line that cannot be read or written, too many
+kept results) and the review notices are WARNING and LOG lines on stderr, so
+TLD_VERBOSE=0 silences them.
 
 <a id="sec-memory"></a>
 
@@ -139,6 +174,13 @@ and const: valid until that object changes or is freed; never write through them
 or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
 and refuses to grow past that.
 
+What the ai_* calls return (strings, vectors and the strings in an AI_STRUCT) belongs
+to the library: it is const, so the compiler warns when it is passed to free(). It
+stays valid until ai_reset() or exit, which means memory grows with every call. A
+program that calls in a loop should call ai_reset() each round, once it has used or
+copied that round's results. When 100000 values are kept without an ai_reset(), the
+library prints a warning to stderr.
+
 <a id="sec-threads"></a>
 
 ## Threads
@@ -146,6 +188,8 @@ and refuses to grow past that.
 Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*
 calls and tld_logsum_init are thread-safe; tld_progress and the TLD_START_TIMER
 timer keep global state.
+Every ai_* function may be called from any thread. Call ai_reset() only when no
+thread still uses returned values. Error text, status and ai_last() are per thread.
 
 <a id="sec-environment"></a>
 
@@ -155,6 +199,33 @@ timer keep global state.
 TLD_VERBOSE  0 errors only, 1 normal (default), 2 also tld_debug lines
 NO_COLOR     set and non-empty: no colour on stderr (likewise TERM=dumb)
 ```
+
+For the ai module, all optional; read once, at the first ai_* call, so a later
+setenv() has no effect:
+
+```text
+TLD_AI_HOST      Ollama base URL                      default http://localhost:11434
+                 (plain http only; https:// fails with AI_EHTTP)
+TLD_AI_LLM       default LLM                          default inkling-2-mini:latest
+TLD_AI_DECIDER   default decision model               default autotrust-jev:latest
+TLD_AI_EMBEDDER  default embedding model              default embeddinggemma-2:latest
+TLD_AI_NUM_CTX   context length sent with every LLM and embedding call that does not
+                 set .num_ctx                         default: not sent (server decides)
+TLD_AI_TIMEOUT   seconds per HTTP request             default 300
+TLD_AI_FRESH     1 = ignore the cache                 default 0
+TLD_AI_DB        cache file (JSON lines)              default: no cache; "off" turns
+                 off a cache set with ai_defaults(.db = ...)
+TLD_AI_REVIEWS   directory for ai_review files        default ai-reviews
+```
+
+TLD_AI_FRESH accepts 1/0, true/false, yes/no, on/off (any case); TLD_AI_NUM_CTX and
+TLD_AI_TIMEOUT must be positive integers. A value that does not parse is ignored with a
+warning.
+
+TLD_AI_TIMEOUT bounds a whole request: loading the model and generating every token.
+On a slow machine, or with a thinking model that writes long answers, raise it (for
+example TLD_AI_TIMEOUT=1800). Two waits stay short whatever it says: opening the
+connection gives up after 5 s, and listing the server's models after 30 s.
 
 <a id="sec-limitations"></a>
 
@@ -167,6 +238,91 @@ rejected. JSON keys containing '.' or '[' cannot be addressed by path.
 tld_progress keeps one bar at a time and is not for concurrent use from threads.
 POSIX only (macOS, Linux, other Unix); not Windows except through WSL.
 
+<a id="sec-local-models"></a>
+
+## Local models
+
+The ai module calls LLMs, decision models and embedding models through the Ollama
+server on this machine, as ordinary C functions:
+
+#define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
+AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
+#define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
+AI_STRUCT(fix, FIX)
+const char *ticket = "The app crashes on start and I want my money back.";
+const char *s = ai_text("Summarise:\n%s", ticket);
+double p = ai_yesno("Is a refund being requested?", ticket);
+struct team_answer t = ai_choose(team, ticket);
+struct fix f;
+int rc = ai_fill(&f, fix, "Propose a fix for:\n%s", ticket);
+ai_vec v = ai_embed(ticket);
+
+Every call that needs the server probes GET /api/version first; with no server
+every such call fails fast with AI_ENOSERVER, and the probe is retried at most
+every 5 s.
+
+<a id="sec-server-memory"></a>
+
+## Server memory
+
+On a machine that can hold only one model, start Ollama with
+OLLAMA_MAX_LOADED_MODELS=1; the server then swaps models safely between requests.
+
+<a id="sec-defaults-set-in-code"></a>
+
+## Defaults set in code
+
+```c
+ai_defaults(AI_CONFIG(.host = "http://localhost:11434", .llm = "inkling-2-mini",
+                      .decider = "autotrust-jev", .embedder = "embeddinggemma-2",
+                      .opts = AI_OPTS(.temperature = AI_F(0.2))));
+```
+
+Each field that is set (a non-NULL string, an ai_i with .set, a non-NULL .opts)
+replaces the built-in default; an environment variable, if set, still wins, and
+per-call options win over both. Each call replaces the previous one's settings;
+ai_defaults(NULL) resets to the built-ins. Strings and .opts are copied. Invalid
+input (a host that is not http://, an empty model name, a number <= 0) changes
+nothing and returns TLD_FAIL. db is read when the cache is first opened, so a later
+change has no effect on that run; reviews is read by each ai_review call. .opts is
+merged field by field under each call's options, for text calls only (its .model
+is ignored); embeddings take .embed_dimensions as their default dimensions. Calls
+in flight keep the settings they started with. Vectors from different embedders
+are not comparable: programs that store vectors should store the embedder's name
+next to them.
+
+<a id="sec-cloud-models"></a>
+
+## Cloud models
+
+Opt-in only. A cloud model is one whose /api/tags entry has "remote_host"; it is
+reached through the local server like any other (tld.h does no HTTPS). The defaults
+are local models, so prompts leave the machine only when a cloud model is named in
+TLD_AI_LLM, TLD_AI_DECIDER, TLD_AI_EMBEDDER or .model. A server that is not signed in answers
+with an HTTP error, which comes back as AI_EHTTP with the server's message.
+
+<a id="sec-cache-and-replay"></a>
+
+## Cache and replay
+
+Every answered request is appended to TLD_AI_DB as one JSON line
+{key, endpoint, model, digest, request, response, seconds, created}, under
+flock(LOCK_EX), so several processes can share the file. The key is FNV-1a 64 of
+endpoint, model digest and request body, plus "#n" for the n-th identical request
+in the process; a rerun therefore replays finished calls in order, and a retry is
+a new call. n advances only when an answer is obtained, so a transient failure
+does not shift the replay. The digest stops an updated model from replaying old
+answers. TLD_AI_FRESH=1 or .fresh = 1 skips the lookup (the answer is still stored).
+
+<a id="sec-human-review"></a>
+
+## Human review
+
+ai_review(what, payload) writes TLD_AI_REVIEWS/<key>.json =
+{"what":..., "payload":..., "status":"open", "answer":null} and returns NULL (with
+ai_status() == AI_OK) while the review is open. A person edits the file, sets
+"status" to "done" and "answer" to a string; the next run returns that answer.
+
 <a id="sec-licence"></a>
 
 ## Licence
@@ -178,6 +334,16 @@ MIT, see the end of tld.h.
 ## core
 
 The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.
+
+<a id="TLD_VERSION"></a>
+
+### `TLD_VERSION`
+
+```c
+#define TLD_VERSION "0.5.0"
+```
+
+Version of tld.h.
 
 <a id="TLD_API"></a>
 
@@ -1223,6 +1389,583 @@ int tld_template_vars(tld_strbuf *txt, tld_hash **hash);
 A new map in *hash (free with tld_hash_free) whose keys are the variable names used
 in txt, from {{name}} and {{IF name}}, each mapped to itself.
 
+<a id="mod-ai"></a>
+
+## ai
+
+Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, "---- ai: options ----".
+
+<a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a>
+
+### `AI_OK`, `AI_ENOSERVER`, `AI_EHTTP`, `AI_EPARSE`, `AI_ESCHEMA`, `AI_ENOMODEL`, `AI_EIO`, `AI_ENOMEM`, `AI_EARG`
+
+```c
+enum {
+    AI_OK = 0,
+    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
+    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */
+    AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
+    AI_ESCHEMA,   /* valid JSON that does not fit the struct, labels or range   */
+    AI_ENOMODEL,  /* the model is not installed on the server                   */
+    AI_EIO,       /* cache, review or image file could not be read or written   */
+    AI_ENOMEM,    /* out of memory                                              */
+    AI_EARG       /* invalid argument (NULL format, n <= 0, ...)                */
+};
+```
+
+Status codes: ai_status() returns the one for this thread's last call.
+
+<a id="mod-ai-options"></a>
+
+## ai: options
+
+<a id="ai_f"></a><a id="ai_i"></a><a id="AI_F"></a><a id="AI_I"></a>
+
+### `ai_f`, `ai_i`, `AI_F`, `AI_I`
+
+```c
+typedef struct { int set; double v; } ai_f;   /* optional double: unset is not 0 */
+typedef struct { int set; long   v; } ai_i;   /* optional integer */
+#define AI_F(x) ((ai_f){1, (x)})
+#define AI_I(x) ((ai_i){1, (x)})
+```
+
+Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so an
+unset field differs from 0. Write AI_F(0.2) and AI_I(7).
+
+<a id="ai_opts"></a>
+
+### `ai_opts`
+
+```c
+typedef struct {
+    const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */
+    const char *system;           /* system prompt (LLM calls) */
+    ai_f temperature, top_p, min_p;
+    ai_i top_k, seed, num_ctx, num_predict;
+    const char *const *stop;      /* NULL-terminated stop sequences */
+    const char *think;            /* "true", "false", "low", "medium", "high" */
+    const char *keep_alive;       /* "10m", "0", ... */
+    const char *const *images;    /* NULL-terminated image file paths */
+    const char *extra_options;    /* raw JSON object merged into "options" */
+    ai_i dimensions;              /* embeddings: output dimensions, if the model allows */
+    int no_truncate;              /* embeddings: fail instead of truncating long input */
+    int retries;                  /* extra attempts on malformed output (0 = default 2) */
+    int fresh;                    /* 1 = bypass the cache for this call */
+    ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */
+} ai_opts;
+```
+
+Per-call options for the *_with calls; every field is optional (0 / NULL / unset).
+Text calls (ai_text, ai_fill) use all fields except dimensions and no_truncate, with
+unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)
+use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
+fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
+think and keep_alive. retries and max_retries apply to ai_fill.
+
+<a id="AI_OPTS"></a>
+
+### `AI_OPTS`
+
+```c
+#define AI_OPTS(...) (&(const ai_opts){__VA_ARGS__})
+```
+
+AI_OPTS(.temperature = AI_F(0), .seed = AI_I(7)) -> const ai_opts *, pointing to a
+compound literal that lives until the end of the enclosing block.
+
+<a id="mod-ai-program-set-defaults"></a>
+
+## ai: program-set defaults
+
+<a id="ai_config"></a><a id="AI_CONFIG"></a>
+
+### `ai_config`, `AI_CONFIG`
+
+```c
+typedef struct {
+    const char *host;      /* TLD_AI_HOST      e.g. "http://localhost:11434" (http:// only) */
+    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill                  */
+    const char *decider;   /* TLD_AI_DECIDER   decision model: ai_yesno, ai_choose, ai_rate  */
+    const char *embedder;  /* TLD_AI_EMBEDDER  embedding model: ai_embed, ai_embed_all       */
+    const char *db;        /* TLD_AI_DB        cache file, or "off"                          */
+    const char *reviews;   /* TLD_AI_REVIEWS   review directory                              */
+    ai_i num_ctx;          /* TLD_AI_NUM_CTX   context length for LLM and embedding calls    */
+    ai_i timeout;          /* TLD_AI_TIMEOUT   seconds per request                           */
+    ai_i fresh;            /* TLD_AI_FRESH     1 = ignore the cache                          */
+    ai_i embed_dimensions; /* default output dimensions for embeddings, if the model allows */
+    const ai_opts *opts;   /* default options for text calls (system, temperature, seed,
+                              stop, think, keep_alive, retries, ...); decisions take only
+                              .fresh from it, embeddings .dimensions, .no_truncate, .fresh */
+} ai_config;
+#define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})
+```
+
+Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = "...", ...). Precedence,
+per setting: per-call options > environment > ai_defaults() > built-in. The
+environment is read once, at the first call into tld.h.
+
+<a id="ai_defaults"></a>
+
+### `ai_defaults`
+
+```c
+int ai_defaults(const ai_config *c);
+```
+
+Set program-wide defaults: the fields c sets replace the built-in defaults; NULL resets
+to the built-ins. Each call replaces the previous call's settings; strings and .opts are
+copied. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
+http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings.
+
+<a id="mod-ai-plain-calls"></a>
+
+## ai: plain calls
+
+<a id="ai_text"></a><a id="ai_text_with"></a>
+
+### `ai_text`, `ai_text_with`
+
+```c
+const char *ai_text(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+const char *ai_text_with(const ai_opts *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+```
+
+Text from the LLM (TLD_AI_LLM, or o->model) for the printf-style prompt fmt. The
+string is library memory, valid until ai_reset() (never free it); NULL on failure.
+ai_text_with takes per-call options (o may be NULL).
+
+<a id="ai_yesno"></a><a id="ai_yesno_with"></a>
+
+### `ai_yesno`, `ai_yesno_with`
+
+```c
+double      ai_yesno(const char *question, const char *state);
+double      ai_yesno_with(const ai_opts *o, const char *question, const char *state);
+```
+
+Probability in [0, 1] that the answer to question about state is yes, from the
+decision model (TLD_AI_DECIDER, or o->model); -1 on failure. A state that starts
+with '{' and parses as JSON is sent as a JSON object, anything else as text.
+
+<a id="mod-ai-embeddings"></a>
+
+## ai: embeddings
+
+<a id="ai_vec"></a><a id="ai_vecs"></a>
+
+### `ai_vec`, `ai_vecs`
+
+```c
+typedef struct { int dim; const float *x; } ai_vec;              /* x == NULL on failure */
+typedef struct { int n, dim; const float *x; } ai_vecs;          /* row i at x + i*dim */
+```
+
+An embedding of dim floats at x (x == NULL on failure), and n embeddings with row i at
+x + i*dim. The floats are library memory, valid until ai_reset(); never free them.
+Vectors from different embedding models are not comparable.
+
+<a id="ai_embed"></a><a id="ai_embed_with"></a>
+
+### `ai_embed`, `ai_embed_with`
+
+```c
+ai_vec  ai_embed(const char *text);
+ai_vec  ai_embed_with(const ai_opts *o, const char *text);
+```
+
+The embedding of text from the embedding model (TLD_AI_EMBEDDER, or o->model); .x is
+NULL on failure. Long input is truncated unless o->no_truncate is set.
+
+<a id="ai_embed_all"></a><a id="ai_embed_all_with"></a>
+
+### `ai_embed_all`, `ai_embed_all_with`
+
+```c
+ai_vecs ai_embed_all(const char *const *texts, int n);           /* one request, n rows */
+ai_vecs ai_embed_all_with(const ai_opts *o, const char *const *texts, int n);
+```
+
+Embeddings of texts[0..n-1] in one request, as n rows; .x is NULL on failure.
+
+<a id="ai_row"></a>
+
+### `ai_row`
+
+```c
+#define ai_row(vs, i) ((ai_vec){(vs).dim, (vs).x + (size_t)(i) * (vs).dim})
+```
+
+Row i of the ai_vecs vs as an ai_vec (no copy, no bounds check).
+
+<a id="ai_cosine"></a>
+
+### `ai_cosine`
+
+```c
+double ai_cosine(ai_vec a, ai_vec b);                            /* -2 if dims differ */
+```
+
+Cosine similarity of a and b, in [-1, 1]; 0 if either is all zeros; -2 if the
+dimensions differ or either .x is NULL.
+
+<a id="ai_nearest"></a>
+
+### `ai_nearest`
+
+```c
+int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
+```
+
+The k rows of m most similar to q (cosine), best first: row indices into idx and
+similarities into score, two arrays of at least k elements. Returns how many were
+written (fewer than k when m has fewer rows; 0 on bad input).
+
+<a id="mod-ai-typed-structs-filled-by-an-llm"></a>
+
+## ai: typed structs filled by an LLM
+
+<a id="ai_kind"></a><a id="ai_field"></a><a id="ai_type"></a><a id="ai_label"></a><a id="ai_labels"></a>
+
+### `ai_kind`, `ai_field`, `ai_type`, `ai_label`, `ai_labels`
+
+```c
+typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool } ai_kind;
+typedef struct { const char *name; ai_kind kind; size_t off; const char *desc; } ai_field;
+typedef struct { const char *name; size_t size; const ai_field *f; int n; } ai_type;
+typedef struct { const char *name; const char *desc; } ai_label;
+typedef struct { const char *name; const char *question; const ai_label *labels; int n; } ai_labels;
+```
+
+Descriptions of a record and of labels: a member's type (ai_kind), one member
+(ai_field), a record (ai_type), one choice or scale label (ai_label), and a question
+with its labels (ai_labels). AI_STRUCT, AI_CHOICE and AI_SCALE make them at compile
+time; a program that learns its schemas at run time (from a file, say) fills them
+itself and passes them to ai_fill_dyn, ai_choose_dyn and ai_rate_dyn. size and off
+place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them.
+
+<a id="AI_STRUCT"></a>
+
+### `AI_STRUCT`
+
+```c
+#define AI_STRUCT(name, FIELDS) ...
+```
+
+AI_STRUCT(name, FIELDS) defines struct name for ai_fill. FIELDS is an X-macro of
+X(kind, member, "description") entries; kind is str (const char *), num (double), int
+(long) or bool (int). The descriptions reach the model in a JSON schema.
+
+```c
+#define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
+AI_STRUCT(fix, FIX)      // struct fix { const char *title; double risk; };
+```
+
+<a id="mod-ai-decisions-pick-one-label"></a>
+
+## ai: decisions: pick one label
+
+<a id="AI_CHOICE"></a>
+
+### `AI_CHOICE`
+
+```c
+#define AI_CHOICE(name, question, OPTIONS) ...
+```
+
+AI_CHOICE(name, question, OPTIONS) defines enum name, one constant per label in order,
+and struct name_answer { int ok; enum name value; double confidence; double p[]; }
+(p: one probability per label), for ai_choose. OPTIONS is an X-macro of
+X(label, "description") entries. Labels become bare enum constants, so two choices
+cannot share a label (the compiler reports the clash). It also defines name_count, the
+number of labels, and name_name(i), label i as a string ("" when i is not a label).
+
+```c
+#define TEAM(X) X(bug, "Software defects") X(billing, "Payments and refunds")
+AI_CHOICE(team, "Which team should handle this?", TEAM)
+// team_count is 2, team_name(billing) is "billing"
+```
+
+<a id="mod-ai-decisions-place-on-an-ordered-scale"></a>
+
+## ai: decisions: place on an ordered scale
+
+<a id="AI_SCALE"></a>
+
+### `AI_SCALE`
+
+```c
+#define AI_SCALE(name, question, LEVELS) ...
+```
+
+AI_SCALE(name, question, LEVELS) defines enum name, one constant per level from lowest
+to highest, and struct name_answer { int ok; enum name level; double score; double
+confidence; }, for ai_rate. LEVELS is an X-macro of X(level, "description") entries.
+score is the model's probability-weighted position, 0 (lowest level) to n-1; level is
+score rounded to the nearest level. It also defines name_count, the number of levels,
+and name_name(i), level i as a string ("" when i is not a level).
+
+How many levels a scale may have depends on the decision model, and models do not
+advertise it: autotrust-jev (the default) needs exactly 6. A count the model rejects
+fails with AI_EHTTP and the model's own message in ai_error(), e.g. 'question
+"urgency": score criteria must contain exactly 6 levels'.
+
+```c
+#define URGENCY(X) X(none, "No action") X(someday, "Within a month")              \
+                   X(routine, "Within a week") X(soon, "This week")               \
+                   X(urgent, "Today") X(critical, "Many customers, now")
+AI_SCALE(urgency, "How urgent is this?", URGENCY)
+```
+
+<a id="mod-ai-the-calls-a-program-makes"></a>
+
+## ai: the calls a program makes
+
+<a id="ai_fill"></a><a id="ai_fill_with"></a>
+
+### `ai_fill`, `ai_fill_with`
+
+```c
+#define ai_fill(out, T, ...) \
+    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), NULL, __VA_ARGS__))
+#define ai_fill_with(o, out, T, ...) \
+    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), (o), __VA_ARGS__))
+```
+
+ai_fill(&s, T, fmt, ...): ask the LLM to fill s, a struct T made by AI_STRUCT, for the
+printf-style task fmt. The struct's JSON schema is appended to the prompt; a reply
+that does not fit is retried (o->retries, default 2 extra attempts). TLD_OK on success, TLD_FAIL
+on failure with s zeroed. Strings in s are library memory until ai_reset(); never free
+them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options.
+
+<a id="ai_choose"></a><a id="ai_choose_with"></a>
+
+### `ai_choose`, `ai_choose_with`
+
+```c
+#define ai_choose(T, state)             T##__choose((state), NULL)
+#define ai_choose_with(o, T, state)     T##__choose((state), (o))
+```
+
+ai_choose(T, state): ask the decision model which label of the choice T (AI_CHOICE)
+fits state; returns struct T_answer (struct team_answer for T = team): .ok (0 on
+failure), .value, .confidence and .p[label]. A state that starts with '{' and parses as JSON is sent as JSON.
+ai_choose_with(o, T, state) takes options (model, images, fresh).
+
+<a id="ai_rate"></a><a id="ai_rate_with"></a>
+
+### `ai_rate`, `ai_rate_with`
+
+```c
+#define ai_rate(T, state)               T##__rate((state), NULL)
+#define ai_rate_with(o, T, state)       T##__rate((state), (o))
+```
+
+ai_rate(T, state): place state on the scale T (AI_SCALE); returns struct T_answer:
+.ok (0 on failure), .score (the model's score), .level (score rounded to the nearest
+level and clamped to the scale) and .confidence. ai_rate_with(o, T, state) takes
+options (model, images, fresh).
+
+<a id="mod-ai-descriptions-built-at-run-time"></a>
+
+## ai: descriptions built at run time
+
+<a id="ai_fill_dyn"></a><a id="ai_fill_dyn_with"></a>
+
+### `ai_fill_dyn`, `ai_fill_dyn_with`
+
+```c
+const char *ai_fill_dyn(const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+const char *ai_fill_dyn_with(const ai_opts *o, const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+```
+
+ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai_type
+the program filled (size and each off are ignored); the result is the reply, checked
+against t, as compact JSON text: one object with exactly t's members, in t's order,
+typed as declared (str a string, num a number, int an integer, bool true/false).
+Library memory until ai_reset(); NULL on failure. The text can be passed on as the
+state of a decision, which sends it as JSON. Retries as ai_fill does.
+
+Checked before anything is sent (AI_EARG): t->name and every member name are
+non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are
+distinct; every kind is one of ai_kind.
+
+```c
+ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
+                 {.name = "risk",  .kind = AI_T_num, .desc = "Risk 0 to 1"} };
+ai_type t = { .name = "fix", .f = f, .n = 2 };
+const char *j = ai_fill_dyn(&t, "Propose a fix for:\n%s", "The app crashes on start");
+// j: {"title":"...","risk":0.2}, or NULL
+```
+
+ai_fill_dyn_with(o, t, fmt, ...) takes per-call options, as ai_fill_with.
+
+<a id="ai_pick"></a>
+
+### `ai_pick`
+
+```c
+typedef struct { int ok; int value; double confidence; const double *p; } ai_pick;
+```
+
+The answer of ai_choose_dyn: .ok (0 on failure, when the rest is 0 and p NULL), the
+index of the chosen label in .value, .confidence, and one probability per label in p
+(n doubles, library memory until ai_reset()).
+
+<a id="ai_rating"></a>
+
+### `ai_rating`
+
+```c
+typedef struct { int ok; int level; double score; double confidence; } ai_rating;
+```
+
+The answer of ai_rate_dyn: .ok (0 on failure), .score (0 for the first label to n-1
+for the last), .level (score rounded to the nearest level and clamped) and
+.confidence.
+
+<a id="ai_choose_dyn"></a><a id="ai_choose_dyn_with"></a><a id="ai_rate_dyn"></a><a id="ai_rate_dyn_with"></a>
+
+### `ai_choose_dyn`, `ai_choose_dyn_with`, `ai_rate_dyn`, `ai_rate_dyn_with`
+
+```c
+ai_pick   ai_choose_dyn(const ai_labels *c, const char *state);
+ai_pick   ai_choose_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);
+ai_rating ai_rate_dyn(const ai_labels *c, const char *state);
+ai_rating ai_rate_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);
+```
+
+ai_choose_dyn(c, state): ai_choose for labels described at run time; c->name names the
+decision, c->question is asked, and c->labels[0..n-1] are the choices.
+ai_rate_dyn(c, state): ai_rate likewise, the labels ordered lowest to highest (the
+default decision model needs exactly 6; see AI_SCALE).
+
+Checked before anything is sent (AI_EARG): c->name and every label name are non-empty
+and made of letters, digits, '_' and '-'; label names are distinct; c->question and
+every description are non-NULL; c->n >= 2.
+
+```c
+ai_label L[] = { {"bug", "A software defect"}, {"billing", "Payments and refunds"} };
+ai_labels team = { .name = "team", .question = "Which team?", .labels = L, .n = 2 };
+ai_pick a = ai_choose_dyn(&team, "The app crashes on start");
+if (a.ok) printf("%s %.2f\n", L[a.value].name, a.confidence);
+```
+
+The _with forms take options (model, images, fresh), as ai_choose_with.
+
+<a id="mod-ai-asking-a-person"></a>
+
+## ai: asking a person
+
+<a id="ai_review"></a>
+
+### `ai_review`
+
+```c
+const char *ai_review(const char *what, const char *payload);
+```
+
+Ask a person (HUMAN REVIEW at the top of this file). The first call writes
+TLD_AI_REVIEWS/<key>.json, the
+key a hash of what and payload, and returns NULL with ai_status() == AI_OK; so does
+every call while the review is open. Once a person has set "status" to "done" and
+"answer" to a string, the call returns that answer (library memory). NULL with
+another status on errors.
+
+<a id="mod-ai-errors-and-the-last-call"></a>
+
+## ai: errors and the last call
+
+<a id="ai_error"></a>
+
+### `ai_error`
+
+```c
+const char *ai_error(void);
+```
+
+The message about this thread's last call: why it failed, or empty after a success
+(ai_review leaves a note while a review is open). Valid until the thread's next call.
+
+<a id="ai_status"></a>
+
+### `ai_status`
+
+```c
+int         ai_status(void);
+```
+
+The status code (AI_OK, AI_ENOSERVER, ...) of this thread's last call.
+
+<a id="ai_info"></a>
+
+### `ai_info`
+
+```c
+typedef struct {
+    const char *thinking;         /* model's thinking text, if requested */
+    long   prompt_tokens, output_tokens;
+    double seconds;               /* wall time of the HTTP call, 0 if cached */
+    int    from_cache;
+    const char *model;            /* model that answered */
+    const char *host;             /* server that was asked */
+} ai_info;
+```
+
+Details of a request to the server, from ai_last(). Strings are library memory.
+
+<a id="ai_last"></a>
+
+### `ai_last`
+
+```c
+const ai_info *ai_last(void);
+```
+
+Details of the last request this thread sent (or tried to send) to the server.
+
+<a id="mod-ai-library-memory"></a>
+
+## ai: library memory
+
+<a id="ai_fmt"></a>
+
+### `ai_fmt`
+
+```c
+const char *ai_fmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+```
+
+sprintf into library memory: the formatted string, valid until ai_reset() (never free
+it); NULL on failure.
+
+<a id="ai_reset"></a>
+
+### `ai_reset`
+
+```c
+void        ai_reset(void);
+```
+
+Free every string and vector the library has returned, in all threads. Call it only
+when no thread still uses them; the library keeps working afterwards.
+
+<a id="mod-ai-parallel-work"></a>
+
+## ai: parallel work
+
+<a id="ai_parallel"></a>
+
+### `ai_parallel`
+
+```c
+void ai_parallel(int n, int threads, void (*fn)(int i, void *ctx), void *ctx);
+```
+
+Run fn(i, ctx) for i = 0..n-1 on `threads` threads and wait for all. The calling
+thread works too; the calls run concurrently, in no fixed order, and may themselves
+call tld.h.
+
 <a id="mod-rng"></a>
 
 ## rng
@@ -2018,6 +2761,71 @@ is ignored.
 
 | Symbol | Kind | Module |
 |---|---|---|
+| [`AI_CHOICE`](#AI_CHOICE) | macro | [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label) |
+| [`ai_choose`](#ai_choose) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`ai_choose_dyn`](#ai_choose_dyn) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_choose_dyn_with`](#ai_choose_dyn_with) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_choose_with`](#ai_choose_with) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`AI_CONFIG`](#AI_CONFIG) | macro | [ai: program-set defaults](#mod-ai-program-set-defaults) |
+| [`ai_config`](#ai_config) | type | [ai: program-set defaults](#mod-ai-program-set-defaults) |
+| [`ai_cosine`](#ai_cosine) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_defaults`](#ai_defaults) | function | [ai: program-set defaults](#mod-ai-program-set-defaults) |
+| [`AI_EARG`](#AI_EARG) | constant | [ai](#mod-ai) |
+| [`AI_EHTTP`](#AI_EHTTP) | constant | [ai](#mod-ai) |
+| [`AI_EIO`](#AI_EIO) | constant | [ai](#mod-ai) |
+| [`ai_embed`](#ai_embed) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_embed_all`](#ai_embed_all) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_embed_all_with`](#ai_embed_all_with) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_embed_with`](#ai_embed_with) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`AI_ENOMEM`](#AI_ENOMEM) | constant | [ai](#mod-ai) |
+| [`AI_ENOMODEL`](#AI_ENOMODEL) | constant | [ai](#mod-ai) |
+| [`AI_ENOSERVER`](#AI_ENOSERVER) | constant | [ai](#mod-ai) |
+| [`AI_EPARSE`](#AI_EPARSE) | constant | [ai](#mod-ai) |
+| [`ai_error`](#ai_error) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`AI_ESCHEMA`](#AI_ESCHEMA) | constant | [ai](#mod-ai) |
+| [`AI_F`](#AI_F) | macro | [ai: options](#mod-ai-options) |
+| [`ai_f`](#ai_f) | type | [ai: options](#mod-ai-options) |
+| [`ai_field`](#ai_field) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_fill`](#ai_fill) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`ai_fill_dyn`](#ai_fill_dyn) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_fill_dyn_with`](#ai_fill_dyn_with) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_fill_with`](#ai_fill_with) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`ai_fmt`](#ai_fmt) | function | [ai: library memory](#mod-ai-library-memory) |
+| [`AI_I`](#AI_I) | macro | [ai: options](#mod-ai-options) |
+| [`ai_i`](#ai_i) | type | [ai: options](#mod-ai-options) |
+| [`ai_info`](#ai_info) | type | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_kind`](#ai_kind) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_label`](#ai_label) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_labels`](#ai_labels) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_last`](#ai_last) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_nearest`](#ai_nearest) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`AI_OK`](#AI_OK) | constant | [ai](#mod-ai) |
+| [`AI_OPTS`](#AI_OPTS) | macro | [ai: options](#mod-ai-options) |
+| [`ai_opts`](#ai_opts) | type | [ai: options](#mod-ai-options) |
+| [`ai_parallel`](#ai_parallel) | function | [ai: parallel work](#mod-ai-parallel-work) |
+| [`ai_pick`](#ai_pick) | type | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_rate`](#ai_rate) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`ai_rate_dyn`](#ai_rate_dyn) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_rate_dyn_with`](#ai_rate_dyn_with) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_rate_with`](#ai_rate_with) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
+| [`ai_rating`](#ai_rating) | type | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
+| [`ai_reset`](#ai_reset) | function | [ai: library memory](#mod-ai-library-memory) |
+| [`ai_review`](#ai_review) | function | [ai: asking a person](#mod-ai-asking-a-person) |
+| [`ai_row`](#ai_row) | macro | [ai: embeddings](#mod-ai-embeddings) |
+| [`AI_SCALE`](#AI_SCALE) | macro | [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale) |
+| [`ai_status`](#ai_status) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`AI_STRUCT`](#AI_STRUCT) | macro | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`AI_T_bool`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`AI_T_int`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`AI_T_num`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`AI_T_str`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_text`](#ai_text) | function | [ai: plain calls](#mod-ai-plain-calls) |
+| [`ai_text_with`](#ai_text_with) | function | [ai: plain calls](#mod-ai-plain-calls) |
+| [`ai_type`](#ai_type) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_vec`](#ai_vec) | type | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_vecs`](#ai_vecs) | type | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_yesno`](#ai_yesno) | function | [ai: plain calls](#mod-ai-plain-calls) |
+| [`ai_yesno_with`](#ai_yesno_with) | function | [ai: plain calls](#mod-ai-plain-calls) |
 | [`TLD_API`](#TLD_API) | macro | [core](#mod-core) |
 | [`tld_auc`](#tld_auc) | function | [stats](#mod-stats) |
 | [`tld_bitfield`](#tld_bitfield) | type | [bitfield](#mod-bitfield) |
@@ -2218,4 +3026,5 @@ is ignored.
 | [`tld_thread_pool_stop_all`](#tld_thread_pool_stop_all) | function | [tpool](#mod-tpool) |
 | [`tld_thread_pool_wait`](#tld_thread_pool_wait) | function | [tpool](#mod-tpool) |
 | [`tld_verbosity`](#tld_verbosity) | function | [core](#mod-core) |
+| [`TLD_VERSION`](#TLD_VERSION) | macro | [core](#mod-core) |
 | [`tld_warn`](#tld_warn) | macro | [core](#mod-core) |

@@ -6,7 +6,7 @@ project(tld-tests LANGUAGES C)
 #   unit/         unit-<module>      one program per module; unit-doc for tld_doc.h
 #   regression/   regress-<name>     tests written when a bug was fixed
 #   integration/  int-*, single-header*   whole-library and packaging tests
-#   ai/           ai-*               tld_ai.h against a mock Ollama (ai.cmake)
+#   ai/           ai-*               the ai module against a mock Ollama (ai.cmake)
 #   doc/          doc-eval           tld_doc.h on the evaluation set
 #   oom/          oom-tld, oom-ai    every allocation fails in turn (oom-tld covers tld_doc.h; oom-ai runs in ai.cmake)
 #   null/         null-args, null-args-doc   every public function with NULL pointer arguments
@@ -66,7 +66,7 @@ foreach(v wave band)
 endforeach()
 
 # unit-doc: tld_doc.h, built from ./tld_doc.h and ./tld.h; checks the corpus
-# against docs/tld.md, docs/tld_ai.md and the headers of this source tree.
+# against docs/tld.md and the headers of this source tree.
 add_executable(unit-doc unit/unit_doc.c)
 target_include_directories(unit-doc PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(unit-doc PRIVATE TLD_DOC_TEST_ROOT="${CMAKE_SOURCE_DIR}")
@@ -188,5 +188,5 @@ foreach(t json template ai http)
             -I${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_${t}.c)
 endforeach()
 
-# tld_ai.h: mock-server tests, compile checks, sanitizer runs
+# the ai module: mock-server tests, compile checks, sanitizer runs
 include(${CMAKE_CURRENT_SOURCE_DIR}/ai.cmake)

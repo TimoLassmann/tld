@@ -1,4 +1,4 @@
-/* examples/hello.c - smallest check that tld_ai.h reaches your Ollama server.
+/* examples/hello.c - smallest check that the ai module of tld.h reaches your Ollama server.
  *   cc -std=c11 -I. examples/hello.c -o hello -lpthread -lm
  *   ./hello                          # uses the default model (inkling-2-mini:latest)
  *   ./hello "Why is the sky blue?"   # your own prompt
@@ -9,8 +9,7 @@
  * keeps only the answer. */
 #define _POSIX_C_SOURCE 200809L /* setenv */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +41,7 @@ int main(int argc, char **argv) {
     const char *prompt = optind < argc ? argv[optind]
                                        : "Reply with one short sentence: what is the C programming language?";
 
-    tld_section("tld_ai hello");
+    tld_section("ai hello");
     tld_kv("prompt", "%s", prompt);
     const char *s = ai_text("%s", prompt);
     const ai_info *in = ai_last();

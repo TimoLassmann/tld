@@ -1,13 +1,15 @@
 #!/bin/sh
 # tests/names/check.sh CC SRC_DIR [NM]: every name tld.h gives a program follows the
-# naming rules, so it cannot collide with the program's own names:
+# naming rules, so it cannot collide with the program's own names. The ai module has its
+# own prefix, ai_ / AI_ (internals ai__ / AI__), wherever tld_ / TLD_ is written below:
 #   global symbols                     tld_...   (internals tld__...)
 #   static symbols                     tld__...
 #   macros (user view and TLD_IMPLEMENTATION view)
 #                                      TLD_... / TLD__..., or tld_... for a macro that is
 #                                      used like a function (tld_log, tld_galloc, ...)
-#   no public macro returns, jumps or exits: only the internal TLD__ ones may hold a
-#   goto or return, directly or through a macro they use
+#   no public macro returns, jumps or exits: only the internal TLD__ and AI__ ones may
+#   hold a goto or return, directly or through a macro they use. AI_STRUCT, AI_CHOICE and
+#   AI_SCALE define a function, and the return they hold is inside it.
 #   types, constants and variables     tld_... / TLD_... (from the index of docs/tld.md)
 # the same rules for what tld_doc.h adds to tld.h, with the prefixes
 # tld_doc_ / tld__doc_ / TLD_DOC_ / TLD__DOC_ (index of docs/tld_doc.md),
@@ -44,24 +46,25 @@ EOF
 $CC -std=c11 -c -I"$SRC" "$T/impl.c" -o "$T/impl.o" || { bad "tld.h implementation does not compile"; exit 1; }
 $NM "$T/impl.o" | awk 'NF == 3 && $2 ~ /^[TDBSRCtdbsrc]$/ {print $2, $3}' | sed 's/ _/ /' > "$T/syms"
 n=$(wc -l < "$T/syms" | tr -d ' ')
-awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^tld_/ {print "global " $2}' "$T/syms" > "$T/badsym"
+awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^(tld|ai)_/ {print "global " $2}' "$T/syms" > "$T/badsym"
 # a static whose name starts with __ (still _ after the strip above) is the C library's,
 # e.g. musl's math.h inline helpers __DOUBLE_BITS / __FLOAT_BITS when not inlined
-awk '$1 ~ /^[tdbsrc]$/ && $2 !~ /^tld__/ && $2 !~ /[.$]/ && $2 !~ /^(l_|ltmp|L|_)/ {print "static " $2}' "$T/syms" >> "$T/badsym"
-if [ -s "$T/badsym" ]; then bad "symbols outside tld_ / tld__:"; sed 's/^/        /' "$T/badsym"; else echo "ok    $n symbols: globals tld_, statics tld__"; fi
+awk '$1 ~ /^[tdbsrc]$/ && $2 !~ /^(tld|ai)__/ && $2 !~ /[.$]/ && $2 !~ /^(l_|ltmp|L|_)/ {print "static " $2}' "$T/syms" >> "$T/badsym"
+if [ -s "$T/badsym" ]; then bad "symbols outside tld_ / tld__ / ai_ / ai__:"; sed 's/^/        /' "$T/badsym"; else echo "ok    $n symbols: globals tld_ or ai_, statics tld__ or ai__"; fi
 
 # macros
 macros() { $CC -std=c11 -dM -E -I"$SRC" "$1" | awk '$1 == "#define" {sub(/\(.*/, "", $2); print $2}' | sort -u; }
 for view in use impl; do
         macros "$T/sys_$view.c" > "$T/m_sys_$view"
         macros "$T/$view.c" | comm -23 - "$T/m_sys_$view" > "$T/m_$view"
-        grep -vE "^(TLD_|TLD__|tld_)" "$T/m_$view" > "$T/badmac_$view"
-        if [ -s "$T/badmac_$view" ]; then bad "macros outside TLD_ in the $view view:"; sed 's/^/        /' "$T/badmac_$view"
-        else echo "ok    $(wc -l < "$T/m_$view" | tr -d ' ') macros in the $view view: TLD_, TLD__ or tld_"; fi
+        grep -vE "^(TLD_|TLD__|tld_|AI_|AI__|ai_)" "$T/m_$view" > "$T/badmac_$view"
+        if [ -s "$T/badmac_$view" ]; then bad "macros outside TLD_ / AI_ in the $view view:"; sed 's/^/        /' "$T/badmac_$view"
+        else echo "ok    $(wc -l < "$T/m_$view" | tr -d ' ') macros in the $view view: TLD_, TLD__, tld_, AI_, AI__ or ai_"; fi
 done
 
 # control flow: a macro "jumps" when its body holds goto, return, exit( or abort(, or
-# names a macro that jumps; only TLD__ macros may
+# names a macro that jumps; only TLD__ and AI__ macros may (and AI_STRUCT, AI_CHOICE and
+# AI_SCALE, which define a function: the return is inside it, not in the caller)
 $CC -std=c11 -dM -E -I"$SRC" "$T/impl.c" | awk '
         $1 == "#define" { name = $2; sub(/\(.*/, "", name); body = $0; sub(/^#define [^ ]+ ?/, "", body); b[name] = body }
         END {
@@ -75,23 +78,23 @@ $CC -std=c11 -dM -E -I"$SRC" "$T/impl.c" | awk '
                 } while (changed)
                 for (n in j) print n
         }' | sort > "$T/jumping"
-comm -12 "$T/jumping" "$T/m_impl" | grep -vE '^TLD__' > "$T/badjump"
+comm -12 "$T/jumping" "$T/m_impl" | grep -vE '^(TLD__|AI__|AI_(STRUCT|CHOICE|SCALE)$)' > "$T/badjump"
 if [ -s "$T/badjump" ]; then bad "public macros that return, jump or exit:"; sed 's/^/        /' "$T/badjump"
 elif ! grep -qx 'TLD__RUN' "$T/jumping"; then bad "the control-flow check does not see TLD__RUN jump"
-else echo "ok    no public macro returns, jumps or exits ($(comm -12 "$T/jumping" "$T/m_impl" | wc -l | tr -d ' ') internal TLD__ macros do)"; fi
+else echo "ok    no public macro returns, jumps or exits ($(comm -12 "$T/jumping" "$T/m_impl" | grep -cE '^(TLD|AI)__') internal macros do)"; fi
 # TLD__FEATURES and TLD__IMPLEMENTED stay defined on purpose (they guard the feature
 # macros and the implementation against a second inclusion)
-grep -E '^TLD__' "$T/m_impl" | comm -23 - "$T/m_use" | grep -vE '^TLD__(FEATURES|IMPLEMENTED)$' > "$T/leak"
+grep -E '^(TLD|AI)__' "$T/m_impl" | comm -23 - "$T/m_use" | grep -vE '^TLD__(FEATURES|IMPLEMENTED)$' > "$T/leak"
 if [ -s "$T/leak" ]; then bad "implementation-only macros not #undef'd:"; sed 's/^/        /' "$T/leak"; else echo "ok    implementation-only macros are #undef'd"; fi
 
 # types, constants, variables and functions from the manual's index
 if [ -f "$SRC/docs/tld.md" ]; then
         sed -n 's/^| \[`\([^`]*\)`\]([^)]*) | \([a-z]*\) |.*/\1 \2/p' "$SRC/docs/tld.md" > "$T/index"
-        awk '$2 == "macro" && $1 !~ /^TLD_[A-Z0-9_]+$/ && $1 !~ /^tld_[a-z0-9_]+$/ {print}
-             $2 == "constant" && $1 !~ /^TLD_[A-Z0-9_]+$/ {print}
-             ($2 == "type" || $2 == "function" || $2 == "variable") && $1 !~ /^tld_[a-z0-9_]+$/ {print}' "$T/index" > "$T/badidx"
+        awk '$2 == "macro" && $1 !~ /^(TLD|AI)_[A-Z0-9_]+$/ && $1 !~ /^(tld|ai)_[a-z0-9_]+$/ {print}
+             $2 == "constant" && $1 !~ /^(TLD|AI)_[A-Za-z0-9_]+$/ {print}
+             ($2 == "type" || $2 == "function" || $2 == "variable") && $1 !~ /^(tld|ai)_[a-z0-9_]+$/ {print}' "$T/index" > "$T/badidx"
         if [ -s "$T/badidx" ]; then bad "documented names outside the rules:"; sed 's/^/        /' "$T/badidx"
-        else echo "ok    $(wc -l < "$T/index" | tr -d ' ') documented names: tld_ / TLD_"; fi
+        else echo "ok    $(wc -l < "$T/index" | tr -d ' ') documented names: tld_ / TLD_ / ai_ / AI_"; fi
 fi
 
 # tld_doc.h: what it adds to tld.h follows the same rules with its own
@@ -126,11 +129,6 @@ if [ -f "$SRC/tld_doc.h" ]; then
                 else echo "ok    tld_doc.h: $(wc -l < "$T/dm_$view" | tr -d ' ') macros in the $view view: TLD_DOC_ or TLD__DOC_"; fi
         done
         # a file that only includes tld_doc.h gets no tld.h: its interface is plain C
-        if [ -f "$SRC/tld_ai.h" ]; then
-                printf '#include "tld_ai.h"\n' > "$T/ai_use.c"
-                if macros "$T/ai_use.c" | grep -qxE 'TLD_H|TLD_OK|TLD_FAIL|tld_log'; then bad "tld_ai.h gives tld.h to a file that only includes it"
-                else echo "ok    tld_ai.h: a plain include does not include tld.h"; fi
-        fi
         if macros "$T/doc_use.c" | grep -qxE 'TLD_H|TLD_OK|TLD_FAIL|tld_log'; then bad "tld_doc.h gives tld.h to a file that only includes it"
         else echo "ok    tld_doc.h: a plain include does not include tld.h"; fi
         comm -23 "$T/dm_impl" "$T/dm_use" | grep -E '^TLD__DOC_' | grep -vE '^TLD__DOC_IMPLEMENTED$' > "$T/dleak"

@@ -4,8 +4,7 @@
  * described members as typed JSON, and that bad descriptions fail with AI_EARG before
  * any request. Needs TLD_AI_HOST at the mock. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "show.h"
 #include <stdio.h>
@@ -65,7 +64,7 @@ int main(int argc, char **argv) {
 
     struct fix m;
     int rc = ai_fill_with(AI_OPTS(.fresh = 1), &m, fix, "Propose a fix for:\n%s", TICKET);
-    expect("ai_fill (macro twin)", rc == 0 && m.title && !strcmp(m.title, "mock title"), NULL);
+    expect("ai_fill (macro twin)", rc == TLD_OK && m.title && !strcmp(m.title, "mock title"), NULL);
 
     const char *j2 = ai_fill_dyn_with(AI_OPTS(.max_retries = AI_I(0), .system = "Be brief."), &t,
                                       "%s", TICKET);

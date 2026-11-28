@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/ai/run.sh GROUP BIN_DIR
-# tld_ai.h tests against tests/ai/mock_ollama.py, which returns canned answers in the
+# Tests of the ai module against tests/ai/mock_ollama.py, which returns canned answers in the
 # documented Ollama shapes. They check requests, caching, replay, review, threads,
 # options, the HTTP client and ai_defaults; they say nothing about how real models
 # answer. Run from the repository root (ctest does). Never contacts a real
@@ -384,14 +384,14 @@ group_tsan() {
     [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt"
 }
 
-group_oom() { # allocation-failure sweep over tld_ai.h (tests/oom/oom_ai.c)
+group_oom() { # allocation-failure sweep over the ai module (tests/oom/oom_ai.c)
     start_mock oom 0.93 --gen 0
     bin=$(cd "$B" && pwd)
     mkdir -p "$T/oom"
     (cd "$T/oom" && TLD_AI_HOST=$HOST TLD_AI_DB=$T/oom.cache TLD_AI_REVIEWS=$T/oom-reviews \
         TLD_AI_FRESH=1 TLD_AI_TIMEOUT=20 ASAN_OPTIONS=detect_leaks=0 limit 900 "$bin/oom-ai") \
         2>"$T/oom.txt"; rc=$?
-    check "allocation-failure sweep over tld_ai.h ($(reqs oom) mock requests)" $rc "rc=$rc"
+    check "allocation-failure sweep over the ai module ($(reqs oom) mock requests)" $rc "rc=$rc"
     if [ $rc != 0 ]; then
         grep -v '^ OK ' "$T/oom.txt" | head -40
         for f in "$T"/oom/oom-*.err; do [ -f "$f" ] && { echo "---- $f"; head -60 "$f"; }; done

@@ -1,4 +1,4 @@
-/* tests/ai/show.h - -v output for the tld_ai test programs: what was asked, which model
+/* tests/ai/show.h - -v output for the ai test programs: what was asked, which model
  * and host answered, time and tokens. All on stderr (stdout is checked by run.sh). */
 #ifndef AI_TEST_SHOW_H
 #define AI_TEST_SHOW_H

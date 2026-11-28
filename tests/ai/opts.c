@@ -1,7 +1,6 @@
 /* tests/ai/opts.c - every option reaches the request body (run.sh checks the cache). */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "show.h"
 #include <stdio.h>

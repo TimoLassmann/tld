@@ -14,8 +14,8 @@ int single_doc_use(void)
                 goto fail;
         }
         e = tld_doc_entry_at(tld_doc_n_entries() - 1);
-        if (e == NULL || strcmp(e->header, "tld_ai.h") != 0) {
-                tld_error("last record is not from tld_ai.h");
+        if (e == NULL || strcmp(e->header, "tld.h") != 0) {
+                tld_error("last record is not from tld.h");
                 goto fail;
         }
         if (strlen(tld_doc_corpus_id()) <= 17 || tld_doc_corpus_id()[16] != '-') {

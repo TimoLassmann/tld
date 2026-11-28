@@ -1,11 +1,10 @@
-/* oom-ai: allocation-failure sweep over tld_ai.h (see oom.h), against the mock server:
+/* oom-ai: allocation-failure sweep over the ai module (see oom.h), against the mock server:
  * run it through tests/ai/run.sh oom, which starts tests/ai/mock_ollama.py and points
  * TLD_AI_HOST at it. Every call uses the cache, whose write is best effort: when only
  * that fails the call succeeds and warns, which is not a finding. */
 #include "oom.h"
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 
 #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
@@ -55,7 +54,7 @@ static int sc_fill(void)
 {
         struct fix f;
         int rc = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &f, fix, "Propose a fix for: %s", TICKET);
-        int ok = rc == 0 && f.title != NULL;
+        int ok = rc == TLD_OK && f.title != NULL;
         ai_reset();
         return ok ? 0 : 1;
 }
@@ -129,5 +128,5 @@ int main(int argc, char *argv[])
         /* The cache warning is the evidence that a failed allocation was reported; it is a
            tld.h WARNING line, which the quiet test default (TLD_VERBOSE=0) would hide. */
         setenv("TLD_VERBOSE", "1", 0);
-        return oom_main(argc, argv, scenarios, (int) (sizeof scenarios / sizeof scenarios[0]), "tld_ai.h");
+        return oom_main(argc, argv, scenarios, (int) (sizeof scenarios / sizeof scenarios[0]), "the ai module of tld.h");
 }

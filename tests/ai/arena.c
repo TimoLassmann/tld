@@ -1,9 +1,7 @@
 /* ai-arena: results kept without ai_reset() produce one warning on stderr at 100000,
  * and ai_reset() starts the count again. No server: ai_fmt is local. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
 #include "tld.h"
-#include "tld_ai.h"
 #include "test.h"
 #include <stdio.h>
 #include <string.h>
@@ -37,7 +35,7 @@ static int warnings_during(int n)
 int main(int argc, char *argv[])
 {
         test_init_keep(&argc, argv, "",
-                       "Checks the MEMORY warning of tld_ai.h: one warning when 100000\n"
+                       "Checks the MEMORY warning of the ai module: one warning when 100000\n"
                        "results are kept, none before, and a fresh count after ai_reset().");
         int w = warnings_during(99999);
         tld_kv("warnings for 99999 kept", "%d", w);

@@ -1,7 +1,6 @@
 /* The correct forms of everything the err_ and warn_ files get wrong: must compile
  * without a warning, so the failures above are not caused by the setup. */
 #include "tld.h"
-#include "tld_ai.h"
 void f(const char *text, int n, tld_hash *h);
 void f(const char *text, int n, tld_hash *h)
 {

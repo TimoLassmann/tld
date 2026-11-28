@@ -2,7 +2,7 @@
  *
  * The corpus, checked against the files it was generated from rather than against
  * tools/tlddoc.c (PRD section 5):
- *   - one record per ### entry of docs/tld.md and docs/tld_ai.md, in manual order, with
+ *   - one record per ### entry of docs/tld.md, in manual order, with
  *     the names the heading shows (headings with a <param> are expanded families);
  *   - every line of each record's declaration appears verbatim in its header, with two
  *     exceptions the manual makes: a macro longer than 7 lines is shown as its signature
@@ -11,7 +11,7 @@
  *     TLD__SHUFFLE_HEADER) needs that invocation in the header for the line's first
  *     parameter type;
  *   - tld_doc_corpus_id() is the FNV-1a 64 of the records, as documented, plus the
- *     AI_VERSION of tld_ai.h, and the same string on every call;
+ *     TLD_VERSION of tld.h, and the same string on every call;
  *   - the corpus API: tld_doc_n_entries, tld_doc_entry_at in and out of range.
  *
  * The search and the answer text (tld_doc_ask):
@@ -30,8 +30,8 @@
  *     head this corpus can give, bytes >= 0x80 and control bytes, bad arguments.
  *
  * The whole manual (tld_doc_manual):
- *   - every record of the corpus once: per header its sections, then its entries, in
- *     corpus order; NULL is tld.h, a blank line, tld_ai.h;
+ *   - every record of the corpus once: its sections, then its entries, in corpus
+ *     order; NULL gives the manual of tld.h, the only header of the corpus;
  *   - each block is, byte for byte, the block tld_doc_ask shows for that record without
  *     the rank number and the Matched line (and with the module description only at the
  *     first entry of a module);
@@ -277,7 +277,7 @@ static int corpus_name(const char *w, size_t n, int prefix)
 }
 
 /* Every tld_ or ai_ name in the text of section record e (a word of lower-case letters,
- * digits and '_'; not a file name such as tld_ai.h) is a corpus name; one written with a
+ * digits and '_'; not a file name such as tld_doc.h) is a corpus name; one written with a
  * wildcard, "tld_json_get_*", is the start of one. */
 static void check_section_names(const tld_doc_entry *e, int i)
 {
@@ -316,10 +316,11 @@ static uint64_t fnv1a(uint64_t h, const char *p, size_t n)
 static int test_corpus(const char *root)
 {
         static heading h[1024];
-        tld_strbuf *man[2] = {NULL, NULL};
-        tld_strbuf *src[2] = {NULL, NULL};
-        static const char *hdr[2] = {"tld.h", "tld_ai.h"};
-        static const char *mds[2] = {"docs/tld.md", "docs/tld_ai.md"};
+        enum { N_HDR = 1 };     /* the headers of the corpus */
+        tld_strbuf *man[N_HDR] = {NULL};
+        tld_strbuf *src[N_HDR] = {NULL};
+        static const char *hdr[N_HDR] = {"tld.h"};
+        static const char *mds[N_HDR] = {"docs/tld.md"};
         int n_h = 0;
         int n = tld_doc_n_entries();
         int n_s = 0;
@@ -331,15 +332,15 @@ static int test_corpus(const char *root)
         char want[64];
         const char *id = tld_doc_corpus_id();
 
-        for(int f = 0; f < 2; f++){
+        for(int f = 0; f < N_HDR; f++){
                 TEST_RUN(read_root_file(root, mds[f], &man[f]));
                 TEST_RUN(read_root_file(root, hdr[f], &src[f]));
                 TEST_RUN(read_headings(TLD_STR(man[f]), hdr[f], h, 1024, &n_h));
         }
 
         tld_section("records versus the manuals");
-        n_s = count_sections(TLD_STR(man[0])) + count_sections(TLD_STR(man[1]));
-        CHECK(n == n_h + n_s, "%d records, but docs/tld.md and docs/tld_ai.md have %d ### entries and %d general "
+        n_s = count_sections(TLD_STR(man[0]));
+        CHECK(n == n_h + n_s, "%d records, but docs/tld.md has %d ### entries and %d general "
               "sections", n, n_h, n_s);
         tld_kv("records", "%d (### entries: %d, general sections: %d)", n, n_h, n_s);
         for(int i = n_h; i < n; i++){   /* the sections: after the entries */
@@ -357,7 +358,7 @@ static int test_corpus(const char *root)
                 if(!(e->names && e->header && e->module && e->module_desc && e->decl && e->doc)){
                         continue;
                 }
-                f = strcmp(e->header, "tld.h") == 0 ? 0 : 1;
+                f = 0;
                 title = strstr(e->names, ": ");
                 CHECK(title != NULL && strncmp(e->names, hdr[f], strlen(hdr[f])) == 0 &&
                       title == e->names + strlen(hdr[f]), "section %d: names \"%s\" is not \"%s: Title\"", i,
@@ -401,19 +402,17 @@ static int test_corpus(const char *root)
                 if(e == NULL || e->decl == NULL || e->header == NULL){
                         continue;
                 }
-                CHECK(strcmp(e->header, "tld.h") == 0 || strcmp(e->header, "tld_ai.h") == 0,
-                      "record %d: header %s", i, e->header);
+                CHECK(strcmp(e->header, "tld.h") == 0, "record %d: header %s", i, e->header);
                 if(e->kind == TLD_DOC_SECTION){
                         continue;
                 }
-                check_decl(e, TLD_STR(src[strcmp(e->header, "tld.h") == 0 ? 0 : 1]), i, &sigs,
-                           &expanded);
+                check_decl(e, TLD_STR(src[0]), i, &sigs, &expanded);
                 /* no documented macro jumps: error handling is the program's own code */
                 {
                         static char flat[16384];
                         one_line(e->doc, flat, sizeof flat);
                         if(strstr(flat, "goto ERROR") ||
-                           macro_jumps(e, TLD_STR(src[strcmp(e->header, "tld.h") == 0 ? 0 : 1]))){
+                           macro_jumps(e, TLD_STR(src[0]))){
                                 jumping++;
                                 CHECK(0, "record %d (%s) jumps to ERROR: a documented macro must not jump", i,
                                       e->names);
@@ -445,12 +444,12 @@ static int test_corpus(const char *root)
                 }
         }
         {
-                /* the AI_VERSION of ROOT/tld_ai.h, read from its text (tld_doc.h does not
-                   include tld_ai.h) */
-                const char *v = strstr(TLD_STR(src[1]), "\n#define AI_VERSION \"");
-                const char *q = v ? strchr(v + 21, '"') : NULL;
-                CHECK(q != NULL, "no #define AI_VERSION line in tld_ai.h");
-                snprintf(want, sizeof want, "%016" PRIx64 "-%.*s", hash, q ? (int)(q - v - 21) : 0, v ? v + 21 : "");
+                /* the TLD_VERSION of ROOT/tld.h, read from its text (a plain include of
+                   tld_doc.h does not include tld.h) */
+                const char *v = strstr(TLD_STR(src[0]), "\n#define TLD_VERSION \"");
+                const char *q = v ? strchr(v + 22, '"') : NULL;
+                CHECK(q != NULL, "no #define TLD_VERSION line in tld.h");
+                snprintf(want, sizeof want, "%016" PRIx64 "-%.*s", hash, q ? (int)(q - v - 22) : 0, v ? v + 22 : "");
         }
         tld_kv("id", "%s", id ? id : "(NULL)");
         CHECK(id != NULL && strcmp(id, want) == 0, "tld_doc_corpus_id() is %s, the records give %s",
@@ -468,13 +467,13 @@ static int test_corpus(const char *root)
         tld_doc_answer_free(NULL);
         section_ok("entries outside the corpus are NULL");
 
-        for(int f = 0; f < 2; f++){
+        for(int f = 0; f < N_HDR; f++){
                 tld_strbuf_free(man[f]);
                 tld_strbuf_free(src[f]);
         }
         return TLD_OK;
 ERROR:
-        for(int f = 0; f < 2; f++){
+        for(int f = 0; f < N_HDR; f++){
                 tld_strbuf_free(man[f]);
                 tld_strbuf_free(src[f]);
         }
@@ -1177,10 +1176,11 @@ ERROR:
 
 static int test_manual(void)
 {
-        static const char *const headers[] = {"tld.h", "tld_ai.h"};
+        enum { N_HDR = 1 };     /* the headers of the corpus */
+        static const char *const headers[N_HDR] = {"tld.h"};
         char *all = NULL;
-        char *one[2] = {NULL, NULL};
-        size_t len[2] = {0, 0};
+        char *one[N_HDR] = {NULL};
+        size_t len[N_HDR] = {0};
         tld_strbuf *want = NULL;
         const char *p = NULL;
         int n = tld_doc_n_entries();
@@ -1189,21 +1189,17 @@ static int test_manual(void)
         tld_section("the whole manual");
         all = tld_doc_manual(NULL);
         TEST_ASSERT(all != NULL, "no manual of NULL");
-        for(int k = 0; k < 2; k++){
+        for(int k = 0; k < N_HDR; k++){
                 one[k] = tld_doc_manual(headers[k]);
                 TEST_ASSERT(one[k] != NULL, "no manual of %s", headers[k]);
                 len[k] = strlen(one[k]);
                 tld_kv(headers[k], "%zu bytes", len[k]);
         }
-        CHECK(strlen(all) == len[0] + 1 + len[1] &&
-              strncmp(all, one[0], len[0]) == 0 &&
-              all[len[0]] == '\n' &&
-              strcmp(all + len[0] + 1, one[1]) == 0,
-              "the manual of NULL is not that of tld.h, a blank line and that of tld_ai.h");
+        CHECK(strcmp(all, one[0]) == 0, "the manual of NULL is not that of tld.h");
 
         /* the blocks in order: per header the sections, then the entries */
         p = all;
-        for(int k = 0; k < 2; k++){
+        for(int k = 0; k < N_HDR; k++){
                 char head[256];
                 const char *module = NULL;
                 snprintf(head, sizeof head, "%stld manual of %s, corpus %s. Everything under SECTION or ENTRY is "
@@ -1254,13 +1250,11 @@ static int test_manual(void)
         test_expect_errors_end();
         free(all);
         free(one[0]);
-        free(one[1]);
         section_ok("every record once, in manual order, as an answer shows it");
         return TLD_OK;
 ERROR:
         free(all);
         free(one[0]);
-        free(one[1]);
         tld_strbuf_free(want);
         return TLD_FAIL;
 }
@@ -1269,8 +1263,8 @@ int main(int argc, char *argv[])
 {
         const char *root = TLD_DOC_TEST_ROOT;
         test_init(&argc, argv, "[ROOT]",
-                  "Checks the corpus of tld_doc.h against ROOT/docs/tld.md, ROOT/docs/tld_ai.md,\n"
-                  "ROOT/tld.h and ROOT/tld_ai.h (ROOT: the repository root; default: the\n"
+                  "Checks the corpus of tld_doc.h against ROOT/docs/tld.md and ROOT/tld.h\n"
+                  "(ROOT: the repository root; default: the\n"
                   "source tree the program was built from), the corpus API, the search, the\n"
                   "answer text and the whole manual.");
         if(argc > 1){

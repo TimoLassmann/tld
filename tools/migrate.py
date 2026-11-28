@@ -112,6 +112,7 @@ MODULE_HEADERS = [
     "sort/tld-sort.h", "stats/tld-auc.h", "stats/tld-quantile.h", "stats/tld-stats.h",
     "string/tld-string.h", "template/tld-template.h", "timing/tld-timing.h",
     "tpool/tld-tpool.h",
+    "tld_ai.h",     # now the ai module of tld.h
 ]
 GONE_HEADERS = {
     "tpool/tpool_internal.h": "the thread pool's internals are private: include tld.h",

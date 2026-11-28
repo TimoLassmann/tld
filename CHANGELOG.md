@@ -1,5 +1,73 @@
 # Changelog
 
+## tld_ai.h is the ai module of tld.h (unreleased)
+
+One header and one implementation macro. The functions that call local models are a
+module of `tld.h`, next to the hash map and the JSON code they are written with, and a
+program is written the same way from its first line to its last.
+
+### Changed (breaking)
+
+- `tld_ai.h` and `docs/tld_ai.md` are removed. Include `tld.h`; `AI_IMPLEMENTATION` is
+  gone, `TLD_IMPLEMENTATION` compiles everything:
+
+      #define TLD_IMPLEMENTATION
+      #include "tld.h"
+
+- The names keep their prefix: `ai_` and `AI_` (internals `ai__`, `AI__`).
+- `ai_defaults` and `ai_fill` return `TLD_OK` or `TLD_FAIL` (was 0 or -1). Code that
+  tests `== -1` or `< 0` must change; `!= 0` still works. The other failure values are
+  as before: NULL, `.x == NULL`, `.ok == 0`, -1 for the probability of `ai_yesno`.
+- `AI_VERSION` is replaced by `TLD_VERSION`, "0.5.0", the version of `tld.h`. The corpus
+  identifier of `tld_doc.h` ends in it.
+- The implementation of `tld.h` must come before every system header of its file (as
+  `tld.h` always asked). The declarations `tld_ai.h` supplied for a file that included
+  system headers first are removed, with their test.
+- The ai messages on stderr start with `ai:` (was `tld_ai:`), and the User-Agent of its
+  requests is `tld.h/0.5.0`.
+- `AI_CHOICE` and `AI_SCALE` name the label count `name_count` (was `name__count`, an
+  internal name the examples had to use).
+
+### Added
+
+- `AI_CHOICE` and `AI_SCALE` define `name_name(i)`, label i as a string, so a program no
+  longer builds that table itself: `team_name(t.value)`.
+- `docs/tld_card.md`: the rules of `tld.h` on one page (150 lines), generated from the
+  sections Modules, Usage, Errors, Memory, Threads and Local models of the top comment
+  and checked by `docs-current`. It is the text to put in a coding agent's context.
+- A module of `tld.h` may continue in parts, each under a banner
+  `/* ---- ai: embeddings ---- */`; the manual and the corpus show a part as a module of
+  its own. The 13 parts of the ai module are the sections `tld_ai.h` had.
+- The top comment of `tld.h` holds what the top comment of `tld_ai.h` held: its Errors,
+  Memory, Threads and Environment text in the sections of those names, and the sections
+  Local models, Defaults set in code, Server memory, Cloud models, Cache and replay and
+  Human review.
+- `names` checks the ai module too: symbols, macros and documented names are `ai_`/`AI_`
+  (internals `ai__`/`AI__`), and its implementation-only macros are `#undef`'d.
+- The functions `AI_CHOICE`, `AI_SCALE` and `AI_STRUCT` define no longer warn (clang
+  `-Wunused-function`) in a file that does not call them.
+
+### tld_doc.h
+
+- The corpus covers one header: 177 records, each with `header` "tld.h". The entries of
+  the ai module have the module `ai` or `ai: <part>`.
+- `tld_doc_manual("tld.h")` and `tld_doc_manual(NULL)` return the same text, about
+  100 KB; `tld_doc_manual("tld_ai.h")` returns NULL.
+- On the 64 questions of `tests/doc/questions.tsv` nothing is missed that was found
+  before; the first hit is the expected one for 33 of the 53 covered questions (35
+  before), because the new section Local models, which shows the calls in an example,
+  now ranks first on two questions about them.
+
+### Tests and tools
+
+- 73 tests. `doc-examples` runs every example of `tld.h` with the mock server as its
+  Ollama; `doc-examples-ai-mock` is folded into it. `ai-compile` builds one program in two
+  translation units.
+- `tools/tlddoc.c` reads two headers and writes four outputs: `docs/tld.md`,
+  `docs/tld_card.md`, `docs/tld_doc.md` and the corpus in `tld_doc.h`.
+- `tools/migrate.py` rewrites `#include "tld_ai.h"` to `#include "tld.h"` (a leftover
+  `#define AI_IMPLEMENTATION` does no harm and can be deleted).
+
 ## One file: tld.h is the source (unreleased)
 
 `tld.h` is now the file that is edited. Before, it was generated from the module files in

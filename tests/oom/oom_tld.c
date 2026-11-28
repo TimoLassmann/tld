@@ -396,9 +396,9 @@ ERROR:
         return TLD_FAIL;
 }
 
-static int sc_doc_manual(void)          /* tld_doc.h: the manual of tld_ai.h, its buffer growing */
+static int sc_doc_manual(void)          /* tld_doc.h: the manual of tld.h, its buffer growing */
 {
-        char *m = tld_doc_manual("tld_ai.h");
+        char *m = tld_doc_manual("tld.h");
         TEST_ASSERT(m != NULL, "no manual");
         free(m);
         return TLD_OK;
@@ -424,7 +424,7 @@ static const struct oom_scenario scenarios[] = {
         {"misc", sc_misc, "file names, command line, reading a file, bitfields", NULL, 0},
         {"tpool", sc_tpool, "thread pool with 40 jobs", NULL, 0},
         {"doc", sc_doc, "tld_doc_ask: a typo searched again, entries cut by the byte budget", NULL, 31},
-        {"doc_manual", sc_doc_manual, "tld_doc_manual: the manual of tld_ai.h as a string", NULL, 0},
+        {"doc_manual", sc_doc_manual, "tld_doc_manual: the manual of tld.h as a string", NULL, 0},
 };
 
 int main(int argc, char *argv[])

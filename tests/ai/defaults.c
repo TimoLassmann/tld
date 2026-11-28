@@ -7,15 +7,14 @@
  *                                      (TLD_AI_HOST must point at the mock)
  *   defaults timeout HOST              a 1 s default timeout against a slow mock
  *   defaults stress HOST               8 threads calling while defaults change (TSan)
- *   defaults afterexit                 a call after tld_ai.h's exit cleanup fails cleanly
+ *   defaults afterexit                 a call after the ai module's exit cleanup fails cleanly
  *   defaults longreview                a review directory too long for a path fails with
  *                                      AI_EARG instead of a shortened path
  *
  * run.sh checks the logged requests (models per endpoint, options, dimensions). */
 #define _POSIX_C_SOURCE 200809L
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "status_name.h"
 #include <stdio.h>
@@ -52,7 +51,7 @@ static int mode_set(const char *host, const char *db, const char *reviews, const
     const char *stops[] = {"DEFAULT-STOP", NULL};
     int env = !strcmp(src, "env");
     if (!safe_host(host)) return 1;
-    /* the caller's storage may be temporary: tld_ai.h copies. With the environment set,
+    /* the caller's storage may be temporary: the ai module copies. With the environment set,
      * the defaults name paths that must never be used. */
     char tmpdb[1024], revdef[1024];
     snprintf(tmpdb, sizeof tmpdb, "%s%s", db, env ? ".unused" : "");
@@ -63,7 +62,7 @@ static int mode_set(const char *host, const char *db, const char *reviews, const
                                  .opts = AI_OPTS(.model = "ignored-model",
                                                  .system = "DEFAULT-SYS",
                                                  .temperature = AI_F(0.25), .seed = AI_I(9),
-                                                 .keep_alive = "5m", .stop = stops))) == 0,
+                                                 .keep_alive = "5m", .stop = stops))) == TLD_OK,
            "ai_defaults");
     memset(tmpdb, 'x', sizeof tmpdb - 1);
     memset(revdef, 'x', sizeof revdef - 1);
@@ -85,13 +84,13 @@ static int mode_set(const char *host, const char *db, const char *reviews, const
 
     /* validation, all or nothing: run.sh checks that the next text call still uses
      * the llm set above */
-    expect(ai_defaults(AI_CONFIG(.host = "https://example.org", .llm = "zzz")) == -1 &&
+    expect(ai_defaults(AI_CONFIG(.host = "https://example.org", .llm = "zzz")) == TLD_FAIL &&
                ai_status() == AI_EHTTP, "https host rejected (AI_EHTTP)");
-    expect(ai_defaults(AI_CONFIG(.timeout = AI_I(0), .llm = "zzz")) == -1 &&
+    expect(ai_defaults(AI_CONFIG(.timeout = AI_I(0), .llm = "zzz")) == TLD_FAIL &&
                ai_status() == AI_EARG, "timeout 0 rejected");
-    expect(ai_defaults(AI_CONFIG(.llm = "", .decider = "zzz")) == -1 && ai_status() == AI_EARG,
+    expect(ai_defaults(AI_CONFIG(.llm = "", .decider = "zzz")) == TLD_FAIL && ai_status() == AI_EARG,
            "empty model name rejected");
-    expect(ai_defaults(AI_CONFIG(.fresh = AI_I(2))) == -1, "fresh 2 rejected");
+    expect(ai_defaults(AI_CONFIG(.fresh = AI_I(2))) == TLD_FAIL, "fresh 2 rejected");
     expect(ai_text("after invalid") != NULL, "invalid calls changed nothing");
     return bad;
 }
@@ -99,12 +98,12 @@ static int mode_set(const char *host, const char *db, const char *reviews, const
 static int mode_reset(const char *host) {
     if (!safe_host(NULL)) return 1; /* TLD_AI_HOST must be the mock: the reset drops .host */
     expect(ai_defaults(AI_CONFIG(.host = host, .llm = "alt-llm", .embed_dimensions = AI_I(64),
-                                 .opts = AI_OPTS(.system = "RESET-SYS"))) == 0,
+                                 .opts = AI_OPTS(.system = "RESET-SYS"))) == TLD_OK,
            "ai_defaults llm, embed_dimensions, opts");
     expect(ai_text("r1") != NULL && ai_embed("r1").x != NULL, "calls with the defaults");
-    expect(ai_defaults(AI_CONFIG(.decider = "alt-decider")) == 0, "ai_defaults decider only");
+    expect(ai_defaults(AI_CONFIG(.decider = "alt-decider")) == TLD_OK, "ai_defaults decider only");
     expect(ai_text("r2") != NULL, "call after the second ai_defaults");
-    expect(ai_defaults(NULL) == 0, "ai_defaults(NULL)");
+    expect(ai_defaults(NULL) == TLD_OK, "ai_defaults(NULL)");
     expect(ai_text("r3") != NULL && ai_embed("r3").x != NULL, "calls after the reset");
     return bad;
 }
@@ -112,7 +111,7 @@ static int mode_reset(const char *host) {
 static int mode_timeout(const char *host) {
     struct timespec t0, t1;
     if (!safe_host(host)) return 1;
-    expect(ai_defaults(AI_CONFIG(.host = host, .timeout = AI_I(1), .db = "off")) == 0,
+    expect(ai_defaults(AI_CONFIG(.host = host, .timeout = AI_I(1), .db = "off")) == TLD_OK,
            "ai_defaults timeout 1");
     clock_gettime(CLOCK_MONOTONIC, &t0);
     const char *s = ai_text("slow");
@@ -133,7 +132,7 @@ static void stress_job(int i, void *ctx) {
         char sys[32];
         snprintf(sys, sizeof sys, "system %d", i);
         if (ai_defaults(AI_CONFIG(.host = g_host, .llm = i % 8 ? "inkling-2-mini" : "alt-llm",
-                                  .opts = AI_OPTS(.system = sys, .temperature = AI_F(i)))))
+                                  .opts = AI_OPTS(.system = sys, .temperature = AI_F(i)))) != TLD_OK)
             g_fail = 1;
     }
     if (!ai_text("job %d", i)) {
@@ -149,17 +148,17 @@ static void stress_job(int i, void *ctx) {
 static int mode_stress(const char *host) {
     g_host = host;
     if (!safe_host(host)) return 1;
-    expect(ai_defaults(AI_CONFIG(.host = host)) == 0, "ai_defaults host");
+    expect(ai_defaults(AI_CONFIG(.host = host)) == TLD_OK, "ai_defaults host");
     ai_parallel(64, 8, stress_job, NULL);
     expect(!g_fail, "64 jobs on 8 threads while the defaults change");
     ai_reset();
     return bad;
 }
 
-/* Registered before tld_ai.h's own exit handler, so it runs after it. */
+/* Registered before the ai module's own exit handler, so it runs after it. */
 static void after_exit(void) {
     int ok = ai_text("after exit") == NULL && ai_status() == AI_EARG &&
-             ai_defaults(AI_CONFIG(.llm = "x")) == -1 && ai_status() == AI_EARG &&
+             ai_defaults(AI_CONFIG(.llm = "x")) == TLD_FAIL && ai_status() == AI_EARG &&
              ai_embed("after exit").x == NULL && !ai_choose(pick, "state").ok;
     printf("%s  calls after the exit cleanup fail with AI_EARG: %s\n", ok ? "ok  " : "BAD ",
            ai_error());
@@ -169,14 +168,14 @@ static void after_exit(void) {
 
 static int mode_afterexit(void) {
     atexit(after_exit);
-    expect(ai_defaults(AI_CONFIG(.db = "off")) == 0, "ai_defaults before exit");
+    expect(ai_defaults(AI_CONFIG(.db = "off")) == TLD_OK, "ai_defaults before exit");
     return 1; /* after_exit decides the exit code */
 }
 
 static int mode_longreview(void) {
     static char dir[1300];
     memset(dir, 'd', sizeof dir - 1);
-    expect(ai_defaults(AI_CONFIG(.db = "off", .reviews = dir)) == 0, "ai_defaults with a long reviews");
+    expect(ai_defaults(AI_CONFIG(.db = "off", .reviews = dir)) == TLD_OK, "ai_defaults with a long reviews");
     expect(ai_review("Pick?", "payload") == NULL && ai_status() == AI_EARG &&
                strstr(ai_error(), "too long") != NULL,
            "review directory too long: AI_EARG");

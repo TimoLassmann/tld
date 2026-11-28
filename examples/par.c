@@ -3,19 +3,16 @@
  *   ./par 8          (number of threads, default 8)
  *   ./par -vv 8      (also each request: endpoint, model, host)
  * The totals go to stdout; each job and the search go to stderr. */
-#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv; tld_ai.h adds what it needs itself */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv; tld.h adds what it needs itself */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
-#define NAME(label, description) #label,
 #define TOPIC(X) X(genetics, "Genes and variants") X(imaging, "Scans and images")
 AI_CHOICE(topic, "What is this abstract about?", TOPIC)
-static const char *topic_name[] = {TOPIC(NAME)};
 
 static const char *abstracts[16] = {"Variant calling in 60 families",
                                     "Imaging of the infant brain",
@@ -99,7 +96,7 @@ int main(int argc, char **argv) {
         ok += summary[i] && label[i].ok;
         busy += seconds[i];
         if (summary[i] && label[i].ok)
-            tld_kv("job", "%2d %-8s %.2f  %s%s: %s", i, topic_name[label[i].value],
+            tld_kv("job", "%2d %-8s %.2f  %s%s: %s", i, topic_name(label[i].value),
                    label[i].confidence, abstracts[i], cached[i] == 2 ? " (cache)" : "", summary[i]);
     }
     if (ok == 16)

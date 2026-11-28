@@ -3,22 +3,23 @@
 
 # tld
 
-Two single-header C libraries by Timo Lassmann, and a third that answers questions about
-them.
+A single-header C library by Timo Lassmann, and a second header that answers questions
+about it.
 
-- **`tld.h`**: allocation and error-handling macros, terminal messages, strings, a hash
-  map, strict JSON, random numbers, statistics, sorting, a k-d tree, approximate string
-  search (bit-parallel, AVX2/NEON), a thread pool, text templates and file helpers.
-- **`tld_ai.h`**: local LLMs, decision models and embeddings through the Ollama server
-  on the same machine, called as ordinary C functions. Its implementation builds on
-  `tld.h`; its interface is plain C.
+- **`tld.h`**: one file with two halves that are written the same way.
+  A toolbox: typed arrays and matrices, terminal messages, strings, a hash map, strict
+  JSON, random numbers, statistics, sorting, a k-d tree, approximate string search
+  (bit-parallel, AVX2/NEON), a thread pool, text templates and file helpers.
+  And local AI models: LLMs, decision models and embeddings through the Ollama server on
+  the same machine, called as ordinary C functions (`ai_text`, `ai_choose`, `ai_fill`,
+  `ai_embed`, ...).
 - **`tld_doc.h`**: live documentation. A program asks a question in plain language and
-  gets back the manual entries of `tld.h` and `tld_ai.h` whose words match it, ranked and
-  copied word for word, with the question's words that the manuals do not contain. A
+  gets back the manual entries of `tld.h` whose words match it, ranked and
+  copied word for word, with the question's words that the manual does not contain. A
   deterministic lookup with no model. Its implementation builds on `tld.h`; its
   interface is plain C.
 
-All three need only C11, POSIX, libm and pthreads, and run on macOS and Linux. Ideas come from
+Both need only C11, POSIX, libm and pthreads, and run on macOS and Linux. Ideas come from
 [easel](https://github.com/EddyRivasLab/easel) (Eddy/Rivas laboratory),
 [klib](https://github.com/attractivechaos/klib) and
 [rayfork](https://github.com/SasLuca/rayfork).
@@ -116,9 +117,9 @@ tld_log(...); tld_warn(...); tld_error(...);   /* timestamped lines            *
 All of them only print. The formats are printf formats checked by the compiler; print
 text from users or files with `"%s"`: `tld_log("%s", line)`, not `tld_log(line)`.
 
-## Using tld_ai.h
+## Using the AI calls
 
-`tld_ai.h` talks to an [Ollama](https://ollama.com) server: install Ollama and start it
+The `ai_` functions of `tld.h` talk to an [Ollama](https://ollama.com) server: install Ollama and start it
 (`ollama serve`). Out of the box it uses three models from the Ollama model library,
 pulled once:
 
@@ -136,19 +137,16 @@ such as `autotrust-jev`.
 
 ```c
 #define TLD_IMPLEMENTATION          /* in one .c file, before any other #include */
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 
 #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
-#define NAME(label, description) #label,
-static const char *team_name[] = {TEAM(NAME)};      /* "bug", "billing" */
 
 int main(void) {
     struct team_answer t = ai_choose(team, "The app crashes on start");
     const char *reply = ai_text("Write a one-line apology for: %s", "a crash");
     if (!t.ok || !reply) { fprintf(stderr, "ai: %s\n", ai_error()); return 1; }
-    printf("team %s (%.2f): %s\n", team_name[t.value], t.confidence, reply);
+    printf("team %s (%.2f): %s\n", team_name(t.value), t.confidence, reply);
     return 0;
 }
 ```
@@ -165,7 +163,7 @@ an `ai_type` or `ai_labels` itself and calls `ai_fill_dyn` (the answer comes bac
 typed JSON text), `ai_choose_dyn` or `ai_rate_dyn`; they send the same requests as the
 macro forms.
 
-Failures return NULL, -1 or `.ok = 0`; `ai_status()` gives the code (`AI_ENOSERVER`,
+Failures return NULL, `TLD_FAIL` or `.ok = 0`; `ai_status()` gives the code (`AI_ENOSERVER`,
 `AI_ENOMODEL`, ...) and `ai_error()` the message. With no server running, every call
 fails at once with `AI_ENOSERVER`. Returned strings and vectors belong to the library
 and stay valid until `ai_reset()`.
@@ -208,10 +206,10 @@ reported as `AI_EHTTP`.
 
 ## Using tld_doc.h
 
-`tld_doc.h` holds a copy of every entry of the `tld.h` and `tld_ai.h` manuals (the corpus).
+`tld_doc.h` holds a copy of every entry of the `tld.h` manual (the corpus).
 `tld_doc_ask` finds the entries whose words match a question and returns them as text
 written for a coding agent. It does not write code or advice of its own, and it does not
-need `tld_ai.h` or a server.
+need a server.
 
 ```c
 #define TLD_IMPLEMENTATION          /* in one .c file, before any other #include */
@@ -237,9 +235,9 @@ the question occur in the manuals and which do not (`Not found: weather, paris`)
 the reader can judge whether the entries are relevant. It stays within a byte budget
 (`.max_bytes`, 4096 by default), and declarations are never cut.
 
-`tld_doc_manual("tld.h")` returns the whole manual of one header (`NULL`: both) as one
-string instead, in the same layout, for a prompt that should hold all of it (about 70 KB
-for `tld.h` and 30 KB for `tld_ai.h`). Release it with `free()`.
+`tld_doc_manual(NULL)` returns the whole manual as one string instead, in the same
+layout, for a prompt that should hold all of it (about 100 KB). Release it with
+`free()`.
 
 The interface is plain C: functions return 0 or non-zero (or `NULL`), and a file that
 only includes `tld_doc.h` gets the `tld_doc_` names and nothing of `tld.h`. Only the one
@@ -256,9 +254,10 @@ the retrieval figures on the questions of `tests/doc/questions.tsv`.
 
 The manuals are generated from the header comments by `tools/tlddoc.c`:
 
+- [docs/tld_card.md](docs/tld_card.md): the rules of `tld.h` on one page (150 lines): the
+  text to put in a coding agent's context, or to read first.
 - [docs/tld.md](docs/tld.md): every public function, macro and type of `tld.h`, module by
   module, with an index.
-- [docs/tld_ai.md](docs/tld_ai.md): the same for `tld_ai.h`.
 - [docs/tld_doc.md](docs/tld_doc.md): the same for `tld_doc.h`.
 
 `CHANGELOG.md` lists what changed from the old tld, including every renamed function. To move a program from the old tld, run
@@ -280,7 +279,7 @@ ctest --test-dir build -j 8
 
 The test `docs-current` fails while a manual or the corpus in `tld_doc.h` is out of date
 or a public symbol has no doc comment; the comment convention is in
-[docs/README.md](docs/README.md). The `tld_ai.h` tests run against
+[docs/README.md](docs/README.md). The tests of the `ai_` calls run against
 `tests/ai/mock_ollama.py` and never contact a real server.
 `tests/README.md` describes every test.
 
