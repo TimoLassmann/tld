@@ -1,33 +1,20 @@
-# Exclude everything
+# Ignore everything, then allow only what the repository holds.
 *
 
-# Except
+!.gitignore
 !CMakeLists.txt
 !README.md
-!LICENSE.md
-!CODE_OF_CONDUCT.md
-
-!COPYING
-!Readme.org
-
-!.gitattributes
-!.gitignore
-!val_build.sh
 !CHANGELOG.md
+!COPYING
 !tld.h
 !tld_doc.h
-!tools/
-!tools/**
-!examples/
-!examples/**
-!docs/
-!docs/**
-!tests/
-!cmake/
-
-!tests/**
-!cmake/**
 !.github/
 !.github/**
-# Local scratch area (not tracked)
-scratch/
+!docs/
+!docs/**
+!examples/
+!examples/**
+!tests/
+!tests/**
+!tools/
+!tools/**
