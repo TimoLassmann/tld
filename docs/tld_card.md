@@ -26,7 +26,7 @@ numerics  rng       random numbers and sampling from a distribution
           shuffle   shuffle arrays of any numeric type
           stats     mean, variance, correlation, entropy, density, AUC
           logsum    probabilities stored as logarithms
-search    kdtree    nearest neighbours among points
+search    kdtree    nearest neighbours among points of few dimensions
           bpm       approximate string search
 threads   tpool     a thread pool
 ```

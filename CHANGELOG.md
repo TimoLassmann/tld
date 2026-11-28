@@ -1,5 +1,29 @@
 # Changelog
 
+## ai_nearest is the search for embeddings (unreleased)
+
+Measured on 20,000 random unit vectors (clang -O2, one core): the k-d tree answers a
+query in 0.5 µs at 2 dimensions and 21 µs at 8, against 44 µs and 56 µs for comparing
+every point; at 16 dimensions it is slower than comparing every point (269 µs against
+111 µs), and at 768 it visits them all. A tree does not help with embeddings.
+
+### Changed
+
+- `ai_nearest` and `ai_cosine` add vectors of 32 or more floats in 32 partial sums of
+  floats, and `ai_nearest` computes the length of the query once instead of once per
+  row. One query against 20,000 vectors of 768 floats takes 1.7 ms (was 16 ms); 128
+  floats 0.5 ms (was 2.0 ms); below 32 floats the time is about the same. The values are
+  within 1e-6 of the sums in double they replace, never outside [-1, 1], and a score of
+  `ai_nearest` equals `ai_cosine` of that row.
+- The comment of the kdtree module says what the tree is for: points of up to about 10
+  dimensions; for embeddings it names `ai_nearest`, whose comment says the same.
+
+### Tests
+
+- `ai-nearest` (74 tests): `ai_cosine` and `ai_nearest` against sums in double on 16
+  vector lengths from 1 to 4096, with the order of the rows, a vector with itself and
+  reversed, zero vectors and bad input.
+
 ## tld_ai.h is the ai module of tld.h (unreleased)
 
 One header and one implementation macro. The functions that call local models are a

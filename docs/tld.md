@@ -82,7 +82,7 @@ numerics  rng       random numbers and sampling from a distribution
           shuffle   shuffle arrays of any numeric type
           stats     mean, variance, correlation, entropy, density, AUC
           logsum    probabilities stored as logarithms
-search    kdtree    nearest neighbours among points
+search    kdtree    nearest neighbours among points of few dimensions
           bpm       approximate string search
 threads   tpool     a thread pool
 ```
@@ -1607,7 +1607,8 @@ double ai_cosine(ai_vec a, ai_vec b);                            /* -2 if dims d
 ```
 
 Cosine similarity of a and b, in [-1, 1]; 0 if either is all zeros; -2 if the
-dimensions differ or either .x is NULL.
+dimensions differ or either .x is NULL. Vectors of 32 or more floats are summed in
+single precision: within 1e-6 of the exact value.
 
 <a id="ai_nearest"></a>
 
@@ -1619,7 +1620,9 @@ int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
 
 The k rows of m most similar to q (cosine), best first: row indices into idx and
 similarities into score, two arrays of at least k elements. Returns how many were
-written (fewer than k when m has fewer rows; 0 on bad input).
+written (fewer than k when m has fewer rows; 0 on bad input). q is compared with
+every row and each score equals ai_cosine of q and that row; this is the search for
+embeddings, where a tree (tld_kdtree_nn_search) saves nothing.
 
 <a id="mod-ai-typed-structs-filled-by-an-llm"></a>
 
@@ -2419,7 +2422,7 @@ TLD_NEARLY_EQUAL(X, Y): tld_nearly_equal_float or tld_nearly_equal_double, chose
 
 ## kdtree
 
-A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.
+A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.
 
 <a id="tld_kdtree"></a>
 

@@ -26,7 +26,7 @@
  *               shuffle   shuffle arrays of any numeric type
  *               stats     mean, variance, correlation, entropy, density, AUC
  *               logsum    probabilities stored as logarithms
- *     search    kdtree    nearest neighbours among points
+ *     search    kdtree    nearest neighbours among points of few dimensions
  *               bpm       approximate string search
  *     threads   tpool     a thread pool
  *
@@ -1186,12 +1186,15 @@ TLD_API ai_vecs ai_embed_all_with(const ai_opts *o, const char *const *texts, in
 #define ai_row(vs, i) ((ai_vec){(vs).dim, (vs).x + (size_t)(i) * (vs).dim})
 
 /* Cosine similarity of a and b, in [-1, 1]; 0 if either is all zeros; -2 if the
- * dimensions differ or either .x is NULL. */
+ * dimensions differ or either .x is NULL. Vectors of 32 or more floats are summed in
+ * single precision: within 1e-6 of the exact value. */
 TLD_API double ai_cosine(ai_vec a, ai_vec b);                            /* -2 if dims differ */
 
 /* The k rows of m most similar to q (cosine), best first: row indices into idx and
  * similarities into score, two arrays of at least k elements. Returns how many were
- * written (fewer than k when m has fewer rows; 0 on bad input). */
+ * written (fewer than k when m has fewer rows; 0 on bad input). q is compared with
+ * every row and each score equals ai_cosine of q and that row; this is the search for
+ * embeddings, where a tree (tld_kdtree_nn_search) saves nothing. */
 TLD_API int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
 
 /* ---- ai: typed structs filled by an LLM -------------------------------------------- */
@@ -1700,6 +1703,9 @@ TLD_API int tld_nearly_equal_double(double a, double b);
 /* ---- kdtree ------------------------------------------------------------------------ */
 /* kdtree: a k-d tree of double vectors with caller-chosen ids for nearest-neighbour
  * search by Euclidean distance; points can be built in bulk or inserted one at a time.
+ * It is for points of few dimensions: up to about 10 a search visits a small part of
+ * the tree, from about 16 it visits most of the points and is no faster than comparing
+ * them all. For embeddings (hundreds of dimensions) use ai_nearest.
  * Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to
  * itself, but searches only read it and may run at the same time. */
 
@@ -7622,22 +7628,59 @@ ai_vec ai_embed_with(const ai_opts *o, const char *text) {
 
 ai_vec ai_embed(const char *text) { return ai_embed_with(NULL, text); }
 
+/* The dot product of a and b into *ab and the squared length of b into *bb (n floats
+ * each). Vectors of at least AI__NSUM floats are added in AI__NSUM partial sums of
+ * floats, a loop the compiler turns into vector instructions: about 9 times faster at
+ * 768 dimensions than one sum in double, and within 1e-6 of it for a cosine. Shorter
+ * vectors, and what is left after the last full block, are added in double. */
+#define AI__NSUM 32
+static void ai__dot(const float *a, const float *b, int n, double *ab, double *bb) {
+    double x = 0, y = 0;
+    int i = 0;
+    if (n >= AI__NSUM) {
+        float sab[AI__NSUM] = {0}, sbb[AI__NSUM] = {0};
+        for (; i + AI__NSUM <= n; i += AI__NSUM)
+            for (int j = 0; j < AI__NSUM; j++) {
+                sab[j] += a[i + j] * b[i + j];
+                sbb[j] += b[i + j] * b[i + j];
+            }
+        for (int j = 0; j < AI__NSUM; j++) {
+            x += sab[j];
+            y += sbb[j];
+        }
+    }
+    for (; i < n; i++) {
+        x += (double)a[i] * b[i];
+        y += (double)b[i] * b[i];
+    }
+    *ab = x;
+    *bb = y;
+}
+#undef AI__NSUM
+
+/* The cosine from a dot product and the two squared lengths: 0 when a length is 0, and
+ * never outside [-1, 1]. */
+static double ai__cos(double ab, double aa, double bb) {
+    double s = aa > 0 && bb > 0 ? ab / sqrt(aa * bb) : 0;
+    return s > 1 ? 1 : s < -1 ? -1 : s;
+}
+
 double ai_cosine(ai_vec a, ai_vec b) {
     if (!a.x || !b.x || a.dim != b.dim) return -2;
     double ab = 0, aa = 0, bb = 0;
-    for (int i = 0; i < a.dim; i++) {
-        ab += (double)a.x[i] * b.x[i];
-        aa += (double)a.x[i] * a.x[i];
-        bb += (double)b.x[i] * b.x[i];
-    }
-    return aa > 0 && bb > 0 ? ab / sqrt(aa * bb) : 0;
+    ai__dot(a.x, a.x, a.dim, &ab, &aa);
+    ai__dot(a.x, b.x, a.dim, &ab, &bb);
+    return ai__cos(ab, aa, bb);
 }
 
 int ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score) {
     if (!q.x || !m.x || q.dim != m.dim || k <= 0 || !idx || !score) return 0;
     int have = 0;
+    double ab = 0, qq = 0, bb = 0;
+    ai__dot(q.x, q.x, q.dim, &ab, &qq); /* the length of q, once for all rows */
     for (int i = 0; i < m.n; i++) {
-        double s = ai_cosine(q, ai_row(m, i));
+        ai__dot(q.x, m.x + (size_t)i * (size_t)m.dim, q.dim, &ab, &bb);
+        double s = ai__cos(ab, qq, bb);
         if (have == k && s <= score[k - 1]) continue;
         int j = have < k ? have++ : k - 1; /* insertion into the sorted top k */
         while (j > 0 && score[j - 1] < s) {
