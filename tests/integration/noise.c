@@ -1,5 +1,4 @@
 /* int-noise: Gaussian noise scaled to the variance of uniform data (rng + stats). */
-#include "rng/tld-rng.h"
 #include "tld.h"
 #include "test.h"
 #include <math.h>

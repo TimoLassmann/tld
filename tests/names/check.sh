@@ -27,7 +27,7 @@ printf '#include "tld.h"\n' > "$T/use.c"
 # baselines: the system headers tld.h includes, as a plain file sees them (use view)
 # and with the feature macros tld.h requests for the implementation (impl view)
 # The SIMD headers of the bpm module are included only on their own architecture, so
-# they keep the same conditions here as in src/bpm/tld-bpm.c.
+# they keep the same conditions here as in the bpm implementation in tld.h.
 grep -h '^[[:space:]]*#[[:space:]]*include[[:space:]]*<' "$SRC/tld.h" | grep -vE '<(immintrin|arm_neon)\.h>' |
         sort -u > "$T/sys_use.c"
 cat >> "$T/sys_use.c" <<'EOF'

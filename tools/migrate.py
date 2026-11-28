@@ -24,7 +24,8 @@ What it does, in code only (comments and string literals are left alone):
       kdtree_build(t, x, ids, n, size)                -> tld_kdtree_build(t, x, ids, n)
       tld_json_parse(b, &o)                           -> tld_json_parse(TLD_STR(b), &o)
       tld_global_stop_run = 1                         -> tld_thread_pool_stop_all()
-      #include "string/str.h" (a moved module header)  -> #include "string/tld-string.h"
+      #include "string/str.h" (any module header)     -> #include "tld.h", or removed
+                                                         when tld.h is already included
       LOG_MSG(text) (any *_MSG, one non-literal arg)  -> tld_log("%s", text)
       (not inside a #define, where the format is a parameter the compiler checks
       at each use)
@@ -99,21 +100,22 @@ for names, why in [
         if why:
             REMOVED[n] = why
 
-# module headers that moved (src/<module>/tld-<module>.h)
-HEADERS = {
-    "data/bitfield.h": "bitfield/tld-bitfield.h",
-    "hash/hash.h": "hash/tld-hash.h",
-    "hash/hash_struct.h": "hash/tld-hash_struct.h",
-    "misc/misc.h": "path/tld-path.h",
-    "stats/auc.h": "stats/tld-auc.h",
-    "stats/basic.h": "stats/tld-stats.h",
-    "stats/norm_quantile.h": "stats/tld-quantile.h",
-    "string/str.h": "string/tld-string.h",
-    "template/template.h": "template/tld-template.h",
-    "tpool/tpool.h": "tpool/tld-tpool.h",
-}
+# tld is one file now: an #include of one of its module headers becomes #include "tld.h"
+MODULE_HEADERS = [
+    "data/bitfield.h", "hash/hash.h", "hash/hash_struct.h", "misc/misc.h", "stats/auc.h",
+    "stats/basic.h", "stats/norm_quantile.h", "string/str.h", "template/template.h",
+    "tpool/tpool.h",
+    "alloc/tld-alloc.h", "bitfield/tld-bitfield.h", "bpm/tld-bpm.h", "core/tld-core.h",
+    "hash/tld-hash.h", "hash/tld-hash_struct.h", "json/tld-json.h", "json/tld-json_mem.h",
+    "json/tld-json_misc.h", "json/tld-json_struct.h", "kdtree/tld-kdtree.h",
+    "logsum/tld-logsum.h", "path/tld-path.h", "rng/tld-rng.h", "shuffle/tld-shuffle.h",
+    "sort/tld-sort.h", "stats/tld-auc.h", "stats/tld-quantile.h", "stats/tld-stats.h",
+    "string/tld-string.h", "template/tld-template.h", "timing/tld-timing.h",
+    "tpool/tld-tpool.h",
+]
 GONE_HEADERS = {
     "tpool/tpool_internal.h": "the thread pool's internals are private: include tld.h",
+    "tpool/tld-tpool_internal.h": "the thread pool's internals are private: include tld.h",
     "tpool/tpool_sig.h": "tld installs no signal handlers: call tld_thread_pool_stop_all() "
                          "from your own",
     "seq/tld-seq.h": "the seq/ module was removed from tld",
@@ -323,12 +325,24 @@ def rewrite_calls(f, pairs):
                                    "format must be a literal)"))
             else:
                 f.flag(s, f"{name}: the format must be a string literal", close + 1)
+    included = {m.group(2) for m in INCLUDE.finditer(text)}
     for m in INCLUDE.finditer(text):
         path = m.group(2)
-        for old, new in HEADERS.items():
+        for old in MODULE_HEADERS:
             if path == old or path.endswith("/" + old):
-                edits.append((m.start(2), m.end(2), path[:len(path) - len(old)] + new))
-                f.rewrites.append((f.line(m.start()), f'#include "{path}" -> "{path[:len(path) - len(old)] + new}"'))
+                # "lib/tld/src/stats/auc.h" -> "lib/tld/tld.h": tld.h sits above src/
+                lead = path[:len(path) - len(old)]
+                new = (lead[:-4] if lead.endswith("src/") else lead) + "tld.h"
+                if new in included:
+                    end = text.find("\n", m.end())
+                    end = len(text) if end < 0 else end + 1
+                    edits.append((m.start(), end, ""))
+                    f.rewrites.append((f.line(m.start()), f'#include "{path}" removed ("{new}" is included)'))
+                else:
+                    included.add(new)
+                    edits.append((m.start(2), m.end(2), new))
+                    f.rewrites.append((f.line(m.start()), f'#include "{path}" -> "{new}"'))
+                break
         for old, why in GONE_HEADERS.items():
             if path == old or path.endswith("/" + old):
                 f.flag(m.start(), why, m.end())

@@ -43,20 +43,15 @@ endif()
 
 
 
-add_subdirectory(src)
-# add_library(tld-dev)
-# target_sources(tld-dev PRIVATE "src/tld.c")
-#set_property(TARGET tld-dev PROPERTY C_STANDARD 11)
-#target_compile_features(tld PUBLIC c_std_99)
-# target_include_directories(tld-dev PUBLIC "src") # "src/core")
-# target_link_libraries(tld-dev PRIVATE m)
-#target_compile_definitions(rayfork-dev PUBLIC RAYFORK_GRAPHICS_BACKEND_DIRECTX)
-
-
-#dunno what this does 
-# set(tld_path "${CMAKE_CURRENT_SOURCE_DIR}/tld-dev")
-# set(tld tld-dev)
-#add_subdirectory(dev)
+# tld-dev: tld.h compiled once, for programs that link the library instead of defining
+# TLD_IMPLEMENTATION in a file of their own (the tests here, and a project that takes
+# tld in with add_subdirectory). It brings this directory as its include directory.
+find_package(Threads REQUIRED)
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tld_impl.c
+  CONTENT "#define TLD_IMPLEMENTATION\n#include \"tld.h\"\n" @ONLY)
+add_library(tld-dev STATIC ${CMAKE_CURRENT_BINARY_DIR}/tld_impl.c)
+target_include_directories(tld-dev PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(tld-dev PRIVATE m Threads::Threads)
 
 # Only build tests when tld is the main project, not a subproject
 if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)

@@ -48,8 +48,8 @@
  *   one comment. #if, #ifdef, #ifndef, #else and #endif lines do not interrupt this. A
  *   comment at the end of a declaration's last line also documents that declaration.
  *
- *   Each module header in src/ starts with a module comment on its first line,
- *   "name: what the module is for", in 1 to 4 lines.
+ *   Each module of tld.h starts with a "---- name ----" banner line and, directly
+ *   below it, a module comment "name: what the module is for", in 1 to 4 lines.
  *
  *   The top comment of each header gives the title and overview (its first paragraph,
  *   "file - what it is") and sections, each started by a line in capitals ("USAGE",
@@ -57,10 +57,9 @@
  *   that is indented further, or aligned with runs of spaces, is shown verbatim.
  *
  * WHAT IS PUBLIC
- *   tld.h: the declaration half, split into modules at the "---- src/<path> ----" marker
- *   comments that tools/amalgamate.py writes. tld_ai.h and tld_doc.h: everything outside
- *   AI_IMPLEMENTATION / TLD_DOC_IMPLEMENTATION, split into sections at their own
- *   "---- name ----" comment lines.
+ *   Everything outside TLD_IMPLEMENTATION / AI_IMPLEMENTATION / TLD_DOC_IMPLEMENTATION,
+ *   split into modules (tld.h) or sections (tld_ai.h, tld_doc.h) at the "---- name ----"
+ *   banner lines.
  *   Skipped: anything inside #if/#ifdef ..._IMPLEMENTATION, static declarations, names
  *   that start with '_' or contain "__", include guards, macros #undef'd in the same
  *   module and forward declarations without a doc comment (the full definition
@@ -261,7 +260,7 @@ typedef struct {
 } entry;
 
 typedef struct {
-        char *name;             /* src/... path or section name */
+        char *name;             /* the name on the banner line */
         char *title;
         char *desc;             /* module comment without "title: " */
         char *anchor;
@@ -1344,14 +1343,11 @@ static int parse_module(header *h, const char *name, int begin, int end)
         int balance = 0;
         strlist undef = {0};
         const char *v = NULL;
-        const char *base;
 
         TLD__MMALLOC(m, sizeof(module));
         m->name = xstrdup(name);
         TLD__ASSERT(m->name != NULL, "Out of memory");
-        base = strrchr(name, '/');
-        base = base ? base + 1 : name;
-        m->title = starts(name, "src/") ? xstrndup(base, strcspn(base, ".")) : xstrdup(name);
+        m->title = xstrdup(name);
         TLD__ASSERT(m->title != NULL, "Out of memory");
 
         TLD__RUN(undefs(h, begin, end, &undef));
@@ -2029,10 +2025,8 @@ static int render(header *h, const char *impl_macro, tld_strbuf *o)
                 for(int j = 0; j < m->n_e; j++){
                         n += m->e[j]->names.n;
                 }
-                TLD__RUN(appendf(o, "- [%s](#%s): %d symbol%s%s%s%s\n", m->title, m->anchor, n,
-                            n == 1 ? "" : "s", starts(m->name, "src/") ? " (`" : "",
-                            starts(m->name, "src/") ? m->name : "",
-                            starts(m->name, "src/") ? "`)" : ""));
+                TLD__RUN(appendf(o, "- [%s](#%s): %d symbol%s\n", m->title, m->anchor, n,
+                            n == 1 ? "" : "s"));
         }
         TLD__RUN(tld_strbuf_append(o, "- [Index](#index)\n\n"));
 
@@ -2047,9 +2041,6 @@ static int render(header *h, const char *impl_macro, tld_strbuf *o)
         for(int i = 0; i < h->n_m; i++){
                 module *m = h->m[i];
                 TLD__RUN(appendf(o, "<a id=\"%s\"></a>\n\n## %s\n\n", m->anchor, m->title));
-                if(starts(m->name, "src/")){
-                        TLD__RUN(appendf(o, "`%s`%s", m->name, m->desc ? ": " : "\n\n"));
-                }
                 if(m->desc){
                         TLD__RUN(appendf(o, "%s\n\n", m->desc));
                 }
@@ -2502,14 +2493,68 @@ ERROR:
 /* main                                                                     */
 /* ------------------------------------------------------------------------ */
 
-/* Report symbols without a doc comment and src modules without a module comment. */
+/* tld.h: the MODULES section of the top comment has one row per module, in the order of
+ * the file. A row is a line indented beyond the section's text; the module's name is its
+ * first or second word (the first may name the group). */
+static void lint_module_list(header *h, int *problems)
+{
+        const char *p = h->top;
+        int in = 0;
+        int found = 0;
+        int next = 0;
+        while(p && *p){
+                const char *nl = strchr(p, '\n');
+                char line[256];
+                char w1[64] = "";
+                char w2[64] = "";
+                snprintf(line, sizeof line, "%.*s", nl ? (int)(nl - p) : (int)strlen(p), p);
+                p = nl ? nl + 1 : NULL;
+                if(heading_len(line)){
+                        in = heading_len(line) == 7 && strncmp(line, "MODULES", 7) == 0;
+                        found |= in;
+                        continue;
+                }
+                if(!in || strncmp(line, "    ", 4) != 0 || sscanf(line, "%63s %63s", w1, w2) < 1){
+                        continue;
+                }
+                if(next < h->n_m && (strcmp(w1, h->m[next]->title) == 0 ||
+                                     strcmp(w2, h->m[next]->title) == 0)){
+                        next++;
+                        continue;
+                }
+                fprintf(stderr, "tlddoc: %s: MODULES lists \"%s %s\" where the file has %s\n",
+                        h->file, w1, w2, next < h->n_m ? h->m[next]->title : "no further module");
+                (*problems)++;
+                return;
+        }
+        if(!found || next < h->n_m){
+                fprintf(stderr, "tlddoc: %s: %s\n", h->file, !found ?
+                        "the top comment has no MODULES section" : "MODULES does not list module");
+                if(found){
+                        fprintf(stderr, "tlddoc: %s: missing from MODULES: %s\n", h->file,
+                                h->m[next]->title);
+                }
+                (*problems)++;
+        }
+}
+
+/* Report symbols without a doc comment, modules of tld.h without a module comment and a
+ * MODULES list of tld.h that differs from its modules. */
 static int lint(header *h, int *problems)
 {
+        if(strcmp(h->file, "tld.h") == 0){
+                lint_module_list(h, problems);
+        }
         for(int i = 0; i < h->n_m; i++){
                 module *m = h->m[i];
-                if(starts(m->name, "src/") && m->desc == NULL){
+                if(strcmp(h->file, "tld.h") == 0 && m->desc == NULL){
                         fprintf(stderr, "tlddoc: %s: module %s has no module comment\n",
                                 h->file, m->name);
+                        (*problems)++;
+                }
+                if(strcmp(h->file, "tld.h") == 0 && m->desc && strcmp(m->name, m->title) != 0){
+                        fprintf(stderr, "tlddoc: %s: the banner says %s, the module comment "
+                                "below it %s\n", h->file, m->name, m->title);
                         (*problems)++;
                 }
                 for(int j = 0; j < m->n_e; j++){

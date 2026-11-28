@@ -267,11 +267,11 @@ migrator and the compiler report.
 
 ## Building and testing
 
-`tld.h` is generated from the modules in `src/`; edit `src/`, never `tld.h`. After a
-change, regenerate the header and the manuals:
+`tld.h` is the library and the file to edit: the declarations of every module, then the
+implementation in the same order, each module under a `---- name ----` banner. After a
+change, build, regenerate the manuals and run the tests:
 
 ```sh
-uv run python tools/amalgamate.py          # src/ -> tld.h
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 cmake --build build --target docs          # headers -> docs/*.md, corpus in tld_doc.h

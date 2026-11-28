@@ -1,8 +1,7 @@
 /* tests/migrate: old.c is code written for the old tld, and expected.c is what
  * tools/migrate.py makes of it (checked by run.sh). Neither is compiled. */
 #include "tld.h"
-#include "string/tld-string.h"
-#include "lib/tld/src/stats/tld-auc.h"
+#include "lib/tld/tld.h"
 #include "tpool/tpool_sig.h"
 /* logsum and kdtree in a comment stay */
 struct own { int logsum; };

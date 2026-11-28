@@ -2,37 +2,17 @@
  * elements, which breaks qsort's contract (cmp(x, x) must be 0 and
  * cmp(a, b) == -cmp(b, a)); qsort's behaviour is then undefined.
  *
- * The comparators are static, so this test compiles tld-sort.c into itself.
- * It uses nothing else from tld (none of the checks of test.h, no message functions), so the
- * tld-dev archive member is never pulled in and no symbol is defined twice. */
+ * The comparators are static, so this test compiles the implementation of tld.h itself
+ * (TLD_IMPLEMENTATION); every symbol is then defined here, and the tld-dev archive member
+ * is never pulled in. */
+#define TLD_IMPLEMENTATION
+#include "tld.h"
 #include "test.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
-#include "../../src/sort/tld-sort.c"
 
 static int failures = 0;
-
-/* tld's message functions sit in the same tld-dev object as the sort code, so -v
- * output is printed here, in the plain format of tld_section, tld_success and tld_debug. */
-#undef tld_section
-#undef tld_success
-#undef tld_debug
-static int level(void)
-{
-        const char *v = getenv("TLD_VERBOSE");
-        return v && *v ? atoi(v) : 1;
-}
-#define SAY_(MIN, PRE, POST, ...) do {                                  \
-                if (level() >= (MIN)) {                                 \
-                        fprintf(stderr, PRE);                           \
-                        fprintf(stderr, __VA_ARGS__);                   \
-                        fprintf(stderr, POST);                          \
-                }                                                       \
-        } while (0)
-#define tld_section(...) SAY_(1, "== ", " ==\n", __VA_ARGS__)
-#define tld_success(...) SAY_(1, " OK ", "\n", __VA_ARGS__)
-#define tld_debug(...) SAY_(2, " . ", "\n", __VA_ARGS__)
 
 #define CHECK(cond)                                                     \
         do {                                                            \

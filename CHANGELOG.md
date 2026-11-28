@@ -1,5 +1,34 @@
 # Changelog
 
+## One file: tld.h is the source (unreleased)
+
+`tld.h` is now the file that is edited. Before, it was generated from the module files in
+`src/` by `tools/amalgamate.py`, and a test checked that the two agreed. The code is the same:
+the preprocessed text of the new `tld.h` equals that of the generated one, apart from line
+numbers.
+
+### Changed
+
+- `src/` and `tools/amalgamate.py` are removed, and with them the test
+  `single-header-current`.
+- `tld.h` reads top to bottom: the top comment, the declarations of every module, then the
+  implementation in the same order. Each module starts at a `/* ---- name ---- */` banner
+  in both halves. The standard headers are included once at the top of each half, and the
+  include guards of the old module headers are gone.
+- 17 modules instead of 21: `json types`, `json memory` and `json` are one module, `json`;
+  `stats`, `quantile` and `auc` are one module, `stats`. No symbol changed.
+- New `MODULES` section in the top comment (and in `docs/tld.md`): one line per module, in
+  the order of the file. `docs-current` fails when the list and the banners differ, or
+  when a banner and the module comment below it give different names.
+- The module headers (`rng/tld-rng.h`, `core/tld-core.h`, ...) no longer exist: include
+  `tld.h`. `tools/migrate.py` rewrites such an include, or removes it when the file
+  already includes `tld.h`.
+- The CMake target `tld-dev` remains for projects that take tld in with
+  `add_subdirectory`: it compiles `tld.h` once, and its include directory is now the
+  directory of `tld.h` (was `src/`).
+- `unit-hash` and `regress-sort-cmp`, which look inside the implementation, define
+  `TLD_IMPLEMENTATION` themselves instead of including files from `src/`.
+
 ## Plain C error handling, and a prefix on every name (unreleased)
 
 A program written in tld is now ordinary C. No public macro returns, jumps or exits, and

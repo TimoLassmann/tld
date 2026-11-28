@@ -23,11 +23,9 @@
 !examples/**
 !docs/
 !docs/**
-!src/
 !tests/
 !cmake/
 
-!src/**
 !tests/**
 !cmake/**
 !.github/

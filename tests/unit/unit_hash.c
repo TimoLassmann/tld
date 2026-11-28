@@ -1,6 +1,8 @@
-// test_hash.c
+/* unit-hash. White-box: struct tld_hash is defined in the implementation half of tld.h,
+ * so this test compiles the implementation itself (TLD_IMPLEMENTATION); every symbol is
+ * then defined here, and the tld-dev archive member is never pulled in. */
+#define TLD_IMPLEMENTATION
 #include "tld.h"
-#include "hash/tld-hash_struct.h"
 #include "test.h"
 #include <stdio.h>
 

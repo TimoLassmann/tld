@@ -10,7 +10,7 @@
 /* regress-rng: regression tests for the rng fixes.
 
    White-box: struct tld_rng is opaque in the public header. The mirror below
-   copies its layout from src/rng/tld-rng.c so a
+   copies its layout from the rng implementation in tld.h so a
    test can put the generator into a chosen state. Keep it in sync. */
 
 struct rng_state_mirror {
