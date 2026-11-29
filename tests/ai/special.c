@@ -2,8 +2,7 @@
  * intact. Writes the exact prompt and state to OUT.prompt / OUT.state (run.sh compares
  * them with the logged requests) and checks that the echoed reply decodes back. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "show.h"
 #include <stdio.h>
@@ -37,7 +36,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     int bad = 0;
-    SECTION_MSG("special characters round trip");
+    tld_section("special characters round trip");
     const char *s = ai_text_with(AI_OPTS(.system = prompt), "%s", prompt);
     show_call("ai_text_with (prompt and system full of special characters)", s != NULL);
     if (!s || strncmp(s, "Mock reply to: ", 15) || strcmp(s + 15, prompt)) {

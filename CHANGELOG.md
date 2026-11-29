@@ -1,5 +1,193 @@
 # Changelog
 
+## ai_nearest is the search for embeddings (unreleased)
+
+Measured on 20,000 random unit vectors (clang -O2, one core): the k-d tree answers a
+query in 0.5 µs at 2 dimensions and 21 µs at 8, against 44 µs and 56 µs for comparing
+every point; at 16 dimensions it is slower than comparing every point (269 µs against
+111 µs), and at 768 it visits them all. A tree does not help with embeddings.
+
+### Changed
+
+- `ai_nearest` and `ai_cosine` add vectors of 32 or more floats in 32 partial sums of
+  floats, and `ai_nearest` computes the length of the query once instead of once per
+  row. One query against 20,000 vectors of 768 floats takes 1.7 ms (was 16 ms); 128
+  floats 0.5 ms (was 2.0 ms); below 32 floats the time is about the same. The values are
+  within 1e-6 of the sums in double they replace, never outside [-1, 1], and a score of
+  `ai_nearest` equals `ai_cosine` of that row.
+- The comment of the kdtree module says what the tree is for: points of up to about 10
+  dimensions; for embeddings it names `ai_nearest`, whose comment says the same.
+
+### Tests
+
+- `ai-nearest` (74 tests): `ai_cosine` and `ai_nearest` against sums in double on 16
+  vector lengths from 1 to 4096, with the order of the rows, a vector with itself and
+  reversed, zero vectors and bad input.
+
+## tld_ai.h is the ai module of tld.h (unreleased)
+
+One header and one implementation macro. The functions that call local models are a
+module of `tld.h`, next to the hash map and the JSON code they are written with, and a
+program is written the same way from its first line to its last.
+
+### Changed (breaking)
+
+- `tld_ai.h` and `docs/tld_ai.md` are removed. Include `tld.h`; `AI_IMPLEMENTATION` is
+  gone, `TLD_IMPLEMENTATION` compiles everything:
+
+      #define TLD_IMPLEMENTATION
+      #include "tld.h"
+
+- The names keep their prefix: `ai_` and `AI_` (internals `ai__`, `AI__`).
+- `ai_defaults` and `ai_fill` return `TLD_OK` or `TLD_FAIL` (was 0 or -1). Code that
+  tests `== -1` or `< 0` must change; `!= 0` still works. The other failure values are
+  as before: NULL, `.x == NULL`, `.ok == 0`, -1 for the probability of `ai_yesno`.
+- `AI_VERSION` is replaced by `TLD_VERSION`, "0.5.0", the version of `tld.h`. The corpus
+  identifier of `tld_doc.h` ends in it.
+- The implementation of `tld.h` must come before every system header of its file (as
+  `tld.h` always asked). The declarations `tld_ai.h` supplied for a file that included
+  system headers first are removed, with their test.
+- The ai messages on stderr start with `ai:` (was `tld_ai:`), and the User-Agent of its
+  requests is `tld.h/0.5.0`.
+- `AI_CHOICE` and `AI_SCALE` name the label count `name_count` (was `name__count`, an
+  internal name the examples had to use).
+
+### Added
+
+- `AI_CHOICE` and `AI_SCALE` define `name_name(i)`, label i as a string, so a program no
+  longer builds that table itself: `team_name(t.value)`.
+- `docs/tld_card.md`: the rules of `tld.h` on one page (150 lines), generated from the
+  sections Modules, Usage, Errors, Memory, Threads and Local models of the top comment
+  and checked by `docs-current`. It is the text to put in a coding agent's context.
+- A module of `tld.h` may continue in parts, each under a banner
+  `/* ---- ai: embeddings ---- */`; the manual and the corpus show a part as a module of
+  its own. The 13 parts of the ai module are the sections `tld_ai.h` had.
+- The top comment of `tld.h` holds what the top comment of `tld_ai.h` held: its Errors,
+  Memory, Threads and Environment text in the sections of those names, and the sections
+  Local models, Defaults set in code, Server memory, Cloud models, Cache and replay and
+  Human review.
+- `names` checks the ai module too: symbols, macros and documented names are `ai_`/`AI_`
+  (internals `ai__`/`AI__`), and its implementation-only macros are `#undef`'d.
+- The functions `AI_CHOICE`, `AI_SCALE` and `AI_STRUCT` define no longer warn (clang
+  `-Wunused-function`) in a file that does not call them.
+
+### tld_doc.h
+
+- The corpus covers one header: 177 records, each with `header` "tld.h". The entries of
+  the ai module have the module `ai` or `ai: <part>`.
+- `tld_doc_manual("tld.h")` and `tld_doc_manual(NULL)` return the same text, about
+  100 KB; `tld_doc_manual("tld_ai.h")` returns NULL.
+- On the 64 questions of `tests/doc/questions.tsv` nothing is missed that was found
+  before; the first hit is the expected one for 33 of the 53 covered questions (35
+  before), because the new section Local models, which shows the calls in an example,
+  now ranks first on two questions about them.
+
+### Tests and tools
+
+- 73 tests. `doc-examples` runs every example of `tld.h` with the mock server as its
+  Ollama; `doc-examples-ai-mock` is folded into it. `ai-compile` builds one program in two
+  translation units.
+- `tools/tlddoc.c` reads two headers and writes four outputs: `docs/tld.md`,
+  `docs/tld_card.md`, `docs/tld_doc.md` and the corpus in `tld_doc.h`.
+- `tools/migrate.py` rewrites `#include "tld_ai.h"` to `#include "tld.h"` (a leftover
+  `#define AI_IMPLEMENTATION` does no harm and can be deleted).
+
+## One file: tld.h is the source (unreleased)
+
+`tld.h` is now the file that is edited. Before, it was generated from the module files in
+`src/` by `tools/amalgamate.py`, and a test checked that the two agreed. The code is the same:
+the preprocessed text of the new `tld.h` equals that of the generated one, apart from line
+numbers.
+
+### Changed
+
+- `src/` and `tools/amalgamate.py` are removed, and with them the test
+  `single-header-current`.
+- `tld.h` reads top to bottom: the top comment, the declarations of every module, then the
+  implementation in the same order. Each module starts at a `/* ---- name ---- */` banner
+  in both halves. The standard headers are included once at the top of each half, and the
+  include guards of the old module headers are gone.
+- 17 modules instead of 21: `json types`, `json memory` and `json` are one module, `json`;
+  `stats`, `quantile` and `auc` are one module, `stats`. No symbol changed.
+- New `MODULES` section in the top comment (and in `docs/tld.md`): one line per module, in
+  the order of the file. `docs-current` fails when the list and the banners differ, or
+  when a banner and the module comment below it give different names.
+- The module headers (`rng/tld-rng.h`, `core/tld-core.h`, ...) no longer exist: include
+  `tld.h`. `tools/migrate.py` rewrites such an include, or removes it when the file
+  already includes `tld.h`.
+- The CMake target `tld-dev` remains for projects that take tld in with
+  `add_subdirectory`: it compiles `tld.h` once, and its include directory is now the
+  directory of `tld.h` (was `src/`).
+- `unit-hash` and `regress-sort-cmp`, which look inside the implementation, define
+  `TLD_IMPLEMENTATION` themselves instead of including files from `src/`.
+
+## Plain C error handling, and a prefix on every name (unreleased)
+
+A program written in tld is now ordinary C. No public macro returns, jumps or exits, and
+every name `tld.h` gives a program starts with `tld_` or `TLD_`. The reason: `ERROR_MSG`
+looked like its six `*_MSG` siblings, which only print, but also did `goto ERROR`, and
+`RUN`, `ASSERT`, `MMALLOC`, `MREALLOC`, `MMALLOC_ALIGNED` and `galloc` hid the same jump;
+people and coding agents alike wrote them without the label they need.
+
+### Changed (breaking)
+
+| Before | Now |
+| --- | --- |
+| `OK`, `FAIL` | `TLD_OK`, `TLD_FAIL` (0 and 1, as before) |
+| `LOG_MSG`, `WARNING_MSG`, `DEBUG_MSG` | `tld_log`, `tld_warn`, `tld_debug` |
+| `SECTION_MSG`, `KV_MSG`, `OK_MSG` | `tld_section`, `tld_kv`, `tld_success` |
+| `ERROR_MSG(fmt, ...)` | `tld_error(fmt, ...)`, which prints the ERROR line with file and line and does nothing else; write the `goto` or `return` yourself |
+| `RUN(call)` | `if(call != TLD_OK) goto fail;` (or `return`) |
+| `ASSERT(test, fmt, ...)` | `if(!(test)){ tld_error(fmt, ...); goto fail; }` |
+| `galloc(&a, n)`, `galloc(&m, n, k)` | `tld_galloc(...)`, an expression that returns `TLD_OK` or `TLD_FAIL` (with an ERROR line) and leaves the pointer unchanged on failure; the compiler warns when the result is not used |
+| `gfree(p)` | `tld_gfree(p)` |
+| `MMALLOC`, `MMALLOC_ALIGNED`, `MREALLOC`, `MFREE` | `calloc`, `aligned_alloc`, `realloc`, `free` |
+
+- The matches of `tld_bpm_find` are freed with `free()` (they always were plain `malloc`
+  memory; the manual said `MFREE`).
+- The goto macros still exist for the implementation, as `TLD__RUN`, `TLD__ASSERT`,
+  `TLD__ERROR_MSG`, `TLD__MMALLOC`, `TLD__MMALLOC_ALIGNED`, `TLD__MREALLOC` and
+  `TLD__MFREE`. Like every `TLD__` name they are internal and not in the manual.
+- The internal functions `tld__galloc` and `tld__galloc_data` are replaced by
+  `tld__galloc_set`, which also fills the row pointers of a matrix, and `tld__ok` is
+  `tld__success`.
+
+### Migrating
+
+`uv run python tools/migrate.py --write PATH...` renames the names above (new section in
+`tools/migrate.map`) and rewrites each use of a jumping macro to plain C that does the
+same, keeping the program's `ERROR:` labels: `RUN(f(x));` becomes
+`if(f(x) != TLD_OK) goto ERROR;`, and so on for `ASSERT`, `ERROR_MSG`, `galloc`,
+`MMALLOC`, `MREALLOC` and `MFREE`. A use that is the body of an unbraced `if`, `else` or
+loop gets braces. It flags what needs a person: a jumping macro inside a `#define` or used
+as an expression, and `MMALLOC_ALIGNED`. The only output lost is `RUN`'s extra
+`Function "..." failed.` line per call level; the failing function still prints why.
+
+### Added
+
+- `tld_error(fmt, ...)`.
+- `names` checks that no public macro returns, jumps or exits, directly or through a
+  macro it uses (only `TLD__` macros may), and that a program may define the old names
+  (`OK`, `RUN`, `ASSERT`, `galloc`, ...) itself.
+- `misuse-rejected`: an unchecked `tld_galloc` is rejected with `-Wall -Werror`.
+- `unit-doc` fails when a documented macro does `goto ERROR`.
+
+### tld_doc.h
+
+- Every name of the manuals now contains `_`, so a word of a question is an identifier
+  exactly when it contains `_`. The rule that also took a word written as a name with its
+  case (`OK`, `RUN`, `MMALLOC`) as an identifier, and let that spelling win over a plain
+  one of the same word, had nothing left to apply to and is removed.
+- The corpus is regenerated: 180 records (187 before), without the entries of the removed
+  macros.
+
+### Tests and tools
+
+- The test programs keep their jumping checks, now their own: `TEST_RUN`, `TEST_ASSERT`,
+  `TEST_FAIL` and `TEST_FREE` in `tests/test.h`.
+- The doc-comment examples are plain C; `tlddoc --examples` puts each in a function
+  returning int (0 at its end), with no `ERROR:` label.
+
 ## tld_doc.h 0.1.0 (unreleased)
 
 ### Added

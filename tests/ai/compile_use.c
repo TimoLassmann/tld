@@ -1,5 +1,5 @@
 /* tests/ai/compile_use.c - TU 2 of 2: declarations only, every macro expanded. */
-#include "tld_ai.h"
+#include "tld.h"
 
 #define TEAM(X) X(red, "Red team") X(blue, "Blue team")
 AI_CHOICE(team, "Which team?", TEAM)
@@ -21,5 +21,7 @@ int compile_use(void) {
     struct size_answer z = ai_rate(size, "s");
     int r = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &f, fix, "%s", "x");
     const ai_info *li = ai_last();
-    return (t.ok || z.ok || r == 0 || !li || ai_status() != AI_ENOSERVER) ? 1 : 0;
+    if (team_count != 2 || strcmp(team_name(blue), "blue") || team_name(2)[0] || team_name(-1)[0]) return 1;
+    if (size_count != 2 || strcmp(size_name(z.level), "small")) return 1;
+    return (t.ok || z.ok || r == TLD_OK || !li || ai_status() != AI_ENOSERVER) ? 1 : 0;
 }

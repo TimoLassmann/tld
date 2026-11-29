@@ -64,19 +64,17 @@ int main(int argc, char *argv[])
                 usage(stderr);
                 return 2;
         }
-        RUN(tld_strbuf_alloc(&q, 256));
+        if(tld_strbuf_alloc(&q, 256) != TLD_OK) goto fail;
         for(int i = optind; i < argc; i++){
-                RUN(tld_strbuf_append(q, argv[i]));
-                if(i + 1 < argc){
-                        RUN(tld_strbuf_append_char(q, ' '));
-                }
+                if(tld_strbuf_append(q, argv[i]) != TLD_OK) goto fail;
+                if(i + 1 < argc && tld_strbuf_append_char(q, ' ') != TLD_OK) goto fail;
         }
-        RUN(tld_doc_ask(TLD_STR(q), &o, &a));
+        if(tld_doc_ask(TLD_STR(q), &o, &a) != 0) goto fail;
         fputs(a->text, stdout);
         tld_doc_answer_free(a);
         tld_strbuf_free(q);
         return 0;
-ERROR:
+fail:
         tld_doc_answer_free(a);
         tld_strbuf_free(q);
         return 1;

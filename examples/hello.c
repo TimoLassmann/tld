@@ -1,4 +1,4 @@
-/* examples/hello.c - smallest check that tld_ai.h reaches your Ollama server.
+/* examples/hello.c - smallest check that the ai module of tld.h reaches your Ollama server.
  *   cc -std=c11 -I. examples/hello.c -o hello -lpthread -lm
  *   ./hello                          # uses the default model (inkling-2-mini:latest)
  *   ./hello "Why is the sky blue?"   # your own prompt
@@ -9,8 +9,7 @@
  * keeps only the answer. */
 #define _POSIX_C_SOURCE 200809L /* setenv */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,20 +41,20 @@ int main(int argc, char **argv) {
     const char *prompt = optind < argc ? argv[optind]
                                        : "Reply with one short sentence: what is the C programming language?";
 
-    SECTION_MSG("tld_ai hello");
-    KV_MSG("prompt", "%s", prompt);
+    tld_section("ai hello");
+    tld_kv("prompt", "%s", prompt);
     const char *s = ai_text("%s", prompt);
     const ai_info *in = ai_last();
-    KV_MSG("host", "%s", in->host ? in->host : "?");
-    KV_MSG("model", "%s", in->model ? in->model : "?");
+    tld_kv("host", "%s", in->host ? in->host : "?");
+    tld_kv("model", "%s", in->model ? in->model : "?");
     if (!s) {
         fprintf(stderr, "hello: %s\n", ai_error());
         return 1;
     }
     if (in->from_cache)
-        OK_MSG("answered from the cache");
+        tld_success("answered from the cache");
     else
-        OK_MSG("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
+        tld_success("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
                in->prompt_tokens, in->output_tokens);
     printf("%s\n", s);
     return 0;

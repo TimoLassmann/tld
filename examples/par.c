@@ -3,19 +3,16 @@
  *   ./par 8          (number of threads, default 8)
  *   ./par -vv 8      (also each request: endpoint, model, host)
  * The totals go to stdout; each job and the search go to stderr. */
-#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv; tld_ai.h adds what it needs itself */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv; tld.h adds what it needs itself */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
-#define NAME(label, description) #label,
 #define TOPIC(X) X(genetics, "Genes and variants") X(imaging, "Scans and images")
 AI_CHOICE(topic, "What is this abstract about?", TOPIC)
-static const char *topic_name[] = {TOPIC(NAME)};
 
 static const char *abstracts[16] = {"Variant calling in 60 families",
                                     "Imaging of the infant brain",
@@ -87,7 +84,7 @@ int main(int argc, char **argv) {
     }
     if (verbose) setenv("TLD_VERBOSE", verbose >= 2 ? "2" : "1", 1);
 
-    SECTION_MSG("ai_parallel: 16 jobs (ai_text + ai_choose) on %d threads", threads);
+    tld_section("ai_parallel: 16 jobs (ai_text + ai_choose) on %d threads", threads);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     ai_parallel(16, threads, work, NULL);
@@ -99,15 +96,15 @@ int main(int argc, char **argv) {
         ok += summary[i] && label[i].ok;
         busy += seconds[i];
         if (summary[i] && label[i].ok)
-            KV_MSG("job", "%2d %-8s %.2f  %s%s: %s", i, topic_name[label[i].value],
+            tld_kv("job", "%2d %-8s %.2f  %s%s: %s", i, topic_name(label[i].value),
                    label[i].confidence, abstracts[i], cached[i] == 2 ? " (cache)" : "", summary[i]);
     }
     if (ok == 16)
-        OK_MSG("16/16 ok in %.2f s wall, %.2f s of server time (%.1fx)", wall, busy,
+        tld_success("16/16 ok in %.2f s wall, %.2f s of server time (%.1fx)", wall, busy,
                wall > 0 ? busy / wall : 0);
     printf("threads %d: %d/16 ok in %.2f s\n", threads, ok, wall);
 
-    SECTION_MSG("ai_embed_all + ai_nearest");
+    tld_section("ai_embed_all + ai_nearest");
     ai_vecs m = ai_embed_all(abstracts, 16);
     if (!m.x) fprintf(stderr, "par: embed_all: %s\n", ai_error());
     const char *query = "Variant calling pipelines";
@@ -118,10 +115,10 @@ int main(int argc, char **argv) {
     int k = ai_nearest(q, m, 3, idx, sc);
     if (m.x && q.x) {
         const ai_info *in = ai_last();
-        if (in->model) KV_MSG("model", "%s", in->model);
-        KV_MSG("vectors", "16 of dimension %d", m.dim);
-        KV_MSG("query", "%s", query);
-        for (int i = 0; i < k; i++) KV_MSG("nearest", "%.3f  %s", sc[i], abstracts[idx[i]]);
+        if (in->model) tld_kv("model", "%s", in->model);
+        tld_kv("vectors", "16 of dimension %d", m.dim);
+        tld_kv("query", "%s", query);
+        for (int i = 0; i < k; i++) tld_kv("nearest", "%.3f  %s", sc[i], abstracts[idx[i]]);
     }
     printf("dim %d, nearest:", m.dim);
     for (int i = 0; i < k; i++) printf(" [%s %.2f]", abstracts[idx[i]], sc[i]);

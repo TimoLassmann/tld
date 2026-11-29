@@ -19,7 +19,7 @@ int main(int argc, char *argv[])
                         return 2;
                 }
         }
-        SECTION_MSG("sum of i + sqrt(i) for %ld values", n);
+        tld_section("sum of i + sqrt(i) for %ld values", n);
         TLD_START_TIMER;
 
         double x = 0.0;
@@ -27,13 +27,13 @@ int main(int argc, char *argv[])
         for(long i = 0; i < n;i++){
                 x+= (double) i + sqrt((double) i );
         }
-        KV_MSG("sum", "%f", x);
+        tld_kv("sum", "%f", x);
 
         TLD_END_TIMER;
         if(argc > 1){
                 fprintf(stdout, "%f\n", x);
         }
-        OK_MSG("done");
+        tld_success("done");
 
         return EXIT_SUCCESS;
 }

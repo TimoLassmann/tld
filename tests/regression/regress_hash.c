@@ -18,24 +18,24 @@ static int test_hash_add_errors(void)
         const char *v = NULL;
 
         /* new table + failure: nothing handed back */
-        ASSERT(tld_hash_add(&h, NULL, "v") == FAIL, "NULL key accepted");
-        ASSERT(h == NULL, "table handed back after a failed add");
-        ASSERT(tld_hash_add(&h, "k", NULL) == FAIL, "NULL value accepted");
-        ASSERT(h == NULL, "table handed back after a failed add");
+        TEST_ASSERT(tld_hash_add(&h, NULL, "v") == TLD_FAIL, "NULL key accepted");
+        TEST_ASSERT(h == NULL, "table handed back after a failed add");
+        TEST_ASSERT(tld_hash_add(&h, "k", NULL) == TLD_FAIL, "NULL value accepted");
+        TEST_ASSERT(h == NULL, "table handed back after a failed add");
 
-        RUN(tld_hash_add(&h, "k", "v"));
-        ASSERT(h != NULL, "no table");
-        RUN(tld_hash_get(h, "k", &v));
-        ASSERT(strcmp(v, "v") == 0, "got %s", v);
+        TEST_RUN(tld_hash_add(&h, "k", "v"));
+        TEST_ASSERT(h != NULL, "no table");
+        TEST_RUN(tld_hash_get(h, "k", &v));
+        TEST_ASSERT(strcmp(v, "v") == 0, "got %s", v);
         /* replace */
-        RUN(tld_hash_add(&h, "k", "w"));
-        RUN(tld_hash_get(h, "k", &v));
-        ASSERT(strcmp(v, "w") == 0, "got %s", v);
+        TEST_RUN(tld_hash_add(&h, "k", "w"));
+        TEST_RUN(tld_hash_get(h, "k", &v));
+        TEST_ASSERT(strcmp(v, "w") == 0, "got %s", v);
         tld_hash_free(h);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_hash_rename(void)
@@ -43,30 +43,30 @@ static int test_hash_rename(void)
         tld_hash *h = NULL;
         const char *v = NULL;
 
-        RUN(tld_hash_add(&h, "a", "1"));
-        RUN(tld_hash_add(&h, "b", "2"));
+        TEST_RUN(tld_hash_add(&h, "a", "1"));
+        TEST_RUN(tld_hash_add(&h, "b", "2"));
 
-        RUN(tld_hash_rename(h, "a", "c"));
-        ASSERT(tld_hash_get(h, "a", &v) == FAIL, "old key still present");
-        RUN(tld_hash_get(h, "c", &v));
-        ASSERT(strcmp(v, "1") == 0, "got %s", v);
+        TEST_RUN(tld_hash_rename(h, "a", "c"));
+        TEST_ASSERT(tld_hash_get(h, "a", &v) == TLD_FAIL, "old key still present");
+        TEST_RUN(tld_hash_get(h, "c", &v));
+        TEST_ASSERT(strcmp(v, "1") == 0, "got %s", v);
 
         /* rename to itself keeps the entry */
-        RUN(tld_hash_rename(h, "c", "c"));
-        RUN(tld_hash_get(h, "c", &v));
-        ASSERT(strcmp(v, "1") == 0, "got %s", v);
+        TEST_RUN(tld_hash_rename(h, "c", "c"));
+        TEST_RUN(tld_hash_get(h, "c", &v));
+        TEST_ASSERT(strcmp(v, "1") == 0, "got %s", v);
 
         /* a failing rename leaves the entry alone */
-        ASSERT(tld_hash_rename(h, "b", NULL) == FAIL, "NULL new key accepted");
-        RUN(tld_hash_get(h, "b", &v));
-        ASSERT(strcmp(v, "2") == 0, "got %s", v);
+        TEST_ASSERT(tld_hash_rename(h, "b", NULL) == TLD_FAIL, "NULL new key accepted");
+        TEST_RUN(tld_hash_get(h, "b", &v));
+        TEST_ASSERT(strcmp(v, "2") == 0, "got %s", v);
 
-        ASSERT(tld_hash_rename(h, "zzz", "y") == FAIL, "renamed a missing key");
+        TEST_ASSERT(tld_hash_rename(h, "zzz", "y") == TLD_FAIL, "renamed a missing key");
         tld_hash_free(h);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* A value from tld_hash_get written back under its own key was cleared before it
@@ -75,41 +75,41 @@ static int test_hash_self_assign(void)
 {
         tld_hash *h = NULL;
         const char *v = NULL;
-        RUN(tld_hash_add(&h, "a", "value of a"));
-        RUN(tld_hash_get(h, "a", &v));
-        RUN(tld_hash_add(&h, "a", v));
-        RUN(tld_hash_get(h, "a", &v));
-        ASSERT(strcmp(v, "value of a") == 0, "self-assign gave '%s'", v);
-        RUN(tld_hash_add(&h, "a", v + 9));              /* a suffix of the old value */
-        RUN(tld_hash_get(h, "a", &v));
-        ASSERT(strcmp(v, "a") == 0, "suffix assign gave '%s'", v);
+        TEST_RUN(tld_hash_add(&h, "a", "value of a"));
+        TEST_RUN(tld_hash_get(h, "a", &v));
+        TEST_RUN(tld_hash_add(&h, "a", v));
+        TEST_RUN(tld_hash_get(h, "a", &v));
+        TEST_ASSERT(strcmp(v, "value of a") == 0, "self-assign gave '%s'", v);
+        TEST_RUN(tld_hash_add(&h, "a", v + 9));              /* a suffix of the old value */
+        TEST_RUN(tld_hash_get(h, "a", &v));
+        TEST_ASSERT(strcmp(v, "a") == 0, "suffix assign gave '%s'", v);
         tld_hash_free(h);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_hash_alloc_size(void)
 {
         tld_hash *h = NULL;
-        ASSERT(tld_hash_alloc(&h, 2000000000) == FAIL, "table of size 0 accepted");
-        ASSERT(h == NULL, "table handed back");
+        TEST_ASSERT(tld_hash_alloc(&h, 2000000000) == TLD_FAIL, "table of size 0 accepted");
+        TEST_ASSERT(h == NULL, "table handed back");
 
         /* many entries: exercise resize */
         char key[32];
         const char *v = NULL;
         for (int i = 0; i < 5000; i++) {
                 snprintf(key, sizeof(key), "key%d", i);
-                RUN(tld_hash_add(&h, key, key));
+                TEST_RUN(tld_hash_add(&h, key, key));
         }
-        RUN(tld_hash_get(h, "key4321", &v));
-        ASSERT(strcmp(v, "key4321") == 0, "got %s", v);
+        TEST_RUN(tld_hash_get(h, "key4321", &v));
+        TEST_ASSERT(strcmp(v, "key4321") == 0, "got %s", v);
         tld_hash_free(h);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(h);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_bitfield_mask(void)
@@ -120,35 +120,35 @@ static int test_bitfield_mask(void)
         tld_bitfield *mask = NULL;
         int32_t dist = -1;
 
-        RUN(tld_bitfield_alloc(&a, 1000));
-        RUN(tld_bitfield_alloc(&b, 1000));
-        RUN(tld_bitfield_alloc(&mask, 1000));
-        RUN(tld_bitfield_alloc(&small, 10));
-        RUN(tld_bitfield_set(a, 3));
-        RUN(tld_bitfield_set(a, 900));
-        RUN(tld_bitfield_set(mask, 900));
+        TEST_RUN(tld_bitfield_alloc(&a, 1000));
+        TEST_RUN(tld_bitfield_alloc(&b, 1000));
+        TEST_RUN(tld_bitfield_alloc(&mask, 1000));
+        TEST_RUN(tld_bitfield_alloc(&small, 10));
+        TEST_RUN(tld_bitfield_set(a, 3));
+        TEST_RUN(tld_bitfield_set(a, 900));
+        TEST_RUN(tld_bitfield_set(mask, 900));
 
-        RUN(tld_bitfield_hamming(a, b, NULL, &dist));
-        ASSERT(dist == 2, "dist %d", dist);
-        RUN(tld_bitfield_hamming(a, b, mask, &dist));
-        ASSERT(dist == 1, "dist %d", dist);
+        TEST_RUN(tld_bitfield_hamming(a, b, NULL, &dist));
+        TEST_ASSERT(dist == 2, "dist %d", dist);
+        TEST_RUN(tld_bitfield_hamming(a, b, mask, &dist));
+        TEST_ASSERT(dist == 1, "dist %d", dist);
 
         /* mask shorter than the bitfields: reading it was a heap over-read */
         dist = -1;
-        ASSERT(tld_bitfield_hamming(a, b, small, &dist) == FAIL, "short mask accepted");
-        ASSERT(dist == -1, "dist written on failure");
+        TEST_ASSERT(tld_bitfield_hamming(a, b, small, &dist) == TLD_FAIL, "short mask accepted");
+        TEST_ASSERT(dist == -1, "dist written on failure");
 
         tld_bitfield_free(a);
         tld_bitfield_free(b);
         tld_bitfield_free(mask);
         tld_bitfield_free(small);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_bitfield_free(a);
         tld_bitfield_free(b);
         tld_bitfield_free(mask);
         tld_bitfield_free(small);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The checks, in the order a plain run does them; arguments select by name. */
@@ -196,11 +196,11 @@ int main(int argc, char *argv[])
                 if(!want){
                         continue;
                 }
-                SECTION_MSG("%s: %s", checks[k].name, checks[k].about);
+                tld_section("%s: %s", checks[k].name, checks[k].about);
                 test_expect_errors();
-                RUN(checks[k].fn());
+                TEST_RUN(checks[k].fn());
                 test_expect_errors_end();
-                OK_MSG("%s passed", checks[k].name);
+                tld_success("%s passed", checks[k].name);
         }
         return EXIT_SUCCESS;
 ERROR:

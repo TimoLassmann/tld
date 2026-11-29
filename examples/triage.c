@@ -8,20 +8,16 @@
  * answered). */
 #define _POSIX_C_SOURCE 200809L /* setenv */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#define NAME(label, description) #label,
 
 #define TEAM(X)                                   \
     X(bug,     "A software defect or crash")      \
     X(billing, "Payments, invoices and refunds")  \
     X(account, "Login, passwords and access")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
-static const char *team_name[] = {TEAM(NAME)};
 
 /* Decision models score on exactly 6 levels, lowest first. */
 #define URGENCY(X)                                      \
@@ -32,7 +28,6 @@ static const char *team_name[] = {TEAM(NAME)};
     X(urgent,   "Blocks the customer today")            \
     X(critical, "Many customers are affected right now")
 AI_SCALE(urgency, "How urgent is this ticket?", URGENCY)
-static const char *urgency_name[] = {URGENCY(NAME)};
 
 #define FIX(X)                                                    \
     X(str,  title,  "One-line summary of the fix")                \
@@ -44,41 +39,41 @@ AI_STRUCT(fix, FIX)
 /* After each call: which model and host answered, and how (stderr, TLD_VERBOSE >= 1). */
 static void show_call(void) {
     const ai_info *in = ai_last();
-    if (in->model) KV_MSG("model", "%s", in->model);
-    if (in->host) KV_MSG("host", "%s", in->host);
+    if (in->model) tld_kv("model", "%s", in->model);
+    if (in->host) tld_kv("host", "%s", in->host);
     if (in->from_cache)
-        OK_MSG("answered from the cache");
+        tld_success("answered from the cache");
     else
-        OK_MSG("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
+        tld_success("answered in %.1f s · %ld prompt + %ld output tokens", in->seconds,
                in->prompt_tokens, in->output_tokens);
 }
 
 static int handle(const char *ticket) {
-    SECTION_MSG("ai_choose: which team?");
+    tld_section("ai_choose: which team?");
     struct team_answer t = ai_choose(team, ticket);
     if (!t.ok) { fprintf(stderr, "triage: %s\n", ai_error()); return 1; }
     show_call();
-    KV_MSG("answer", "%s (confidence %.2f)", team_name[t.value], t.confidence);
-    for (int i = 0; i < team__count; i++) KV_MSG("p", "%-8s %.2f", team_name[i], t.p[i]);
+    tld_kv("answer", "%s (confidence %.2f)", team_name(t.value), t.confidence);
+    for (int i = 0; i < team_count; i++) tld_kv("p", "%-8s %.2f", team_name(i), t.p[i]);
 
-    SECTION_MSG("ai_rate: how urgent?");
+    tld_section("ai_rate: how urgent?");
     struct urgency_answer u = ai_rate(urgency, ticket);
     if (!u.ok) { fprintf(stderr, "triage: %s\n", ai_error()); return 1; }
     show_call();
-    KV_MSG("answer", "%s (score %.2f of 0..%d, confidence %.2f)", urgency_name[u.level], u.score,
-           urgency__count - 1, u.confidence);
+    tld_kv("answer", "%s (score %.2f of 0..%d, confidence %.2f)", urgency_name(u.level), u.score,
+           urgency_count - 1, u.confidence);
 
-    SECTION_MSG("ai_yesno: asking for a refund?");
+    tld_section("ai_yesno: asking for a refund?");
     double refund = ai_yesno("Is the customer asking for a refund?", ticket);
     if (refund < 0) { fprintf(stderr, "triage: %s\n", ai_error()); return 1; }
     show_call();
-    KV_MSG("answer", "P(yes) %.2f", refund);
+    tld_kv("answer", "P(yes) %.2f", refund);
 
-    printf("team %s (confidence %.2f), urgency %s, P(refund) %.2f\n", team_name[t.value],
-           t.confidence, urgency_name[u.level], refund);
+    printf("team %s (confidence %.2f), urgency %s, P(refund) %.2f\n", team_name(t.value),
+           t.confidence, urgency_name(u.level), refund);
 
     if (t.confidence < 0.8) {                         /* unsure: a person decides */
-        SECTION_MSG("ai_review: confidence %.2f < 0.80, a person decides", t.confidence);
+        tld_section("ai_review: confidence %.2f < 0.80, a person decides", t.confidence);
         const char *who = ai_review("Which team should handle this ticket?", ticket);
         if (!who) {
             if (ai_status() != AI_OK) { fprintf(stderr, "triage: %s\n", ai_error()); return 1; }
@@ -93,18 +88,18 @@ static int handle(const char *ticket) {
 
     switch (t.value) {
     case bug: {
-        SECTION_MSG("ai_fill: propose a fix (up to 3 tries, stop when risk < 0.3)");
+        tld_section("ai_fill: propose a fix (up to 3 tries, stop when risk < 0.3)");
         struct fix f;
         int ok = 0;
         for (int i = 0; i < 3; i++) {                 /* each attempt is a fresh call */
             if (ai_fill_with(AI_OPTS(.temperature = AI_F(0.3), .num_ctx = AI_I(16384)),
-                             &f, fix, "Propose a fix for this ticket:\n%s", ticket) == 0) {
+                             &f, fix, "Propose a fix for this ticket:\n%s", ticket) == TLD_OK) {
                 ok = 1;
                 show_call();
-                KV_MSG("try", "%d: %s (risk %.2f)", i + 1, f.title, f.risk);
+                tld_kv("try", "%d: %s (risk %.2f)", i + 1, f.title, f.risk);
                 if (f.risk < 0.3) break;
             } else {
-                KV_MSG("try", "%d failed: %s", i + 1, ai_error());
+                tld_kv("try", "%d failed: %s", i + 1, ai_error());
             }
         }
         if (!ok) { fprintf(stderr, "triage: no fix: %s\n", ai_error()); return 1; }
@@ -113,7 +108,7 @@ static int handle(const char *ticket) {
         break;
     }
     case billing: {
-        SECTION_MSG("ai_text: reply to the customer");
+        tld_section("ai_text: reply to the customer");
         const char *reply = ai_text("Write a two-sentence reply to this customer:\n%s", ticket);
         if (!reply) { fprintf(stderr, "triage: %s\n", ai_error()); return 1; }
         show_call();
@@ -156,12 +151,12 @@ int main(int argc, char **argv) {
     if (verbose) setenv("TLD_VERBOSE", verbose >= 2 ? "2" : "1", 1);
 
     tld_strbuf *ticket = NULL;
-    if (tld_path_read(argv[optind], &ticket) != OK) return 1;   /* prints why */
-    SECTION_MSG("ticket");
-    KV_MSG("file", "%s", argv[optind]);
+    if (tld_path_read(argv[optind], &ticket) != TLD_OK) return 1;   /* prints why */
+    tld_section("ticket");
+    tld_kv("file", "%s", argv[optind]);
     int n = ticket->len;
-    if (n > 0 && TLD_STR(ticket)[n - 1] == '\n') n--;        /* KV_MSG adds its own */
-    KV_MSG("text", "%.*s", n, TLD_STR(ticket));
+    if (n > 0 && TLD_STR(ticket)[n - 1] == '\n') n--;        /* tld_kv adds its own */
+    tld_kv("text", "%.*s", n, TLD_STR(ticket));
     int rc = handle(TLD_STR(ticket));
     tld_strbuf_free(ticket);
     return rc;

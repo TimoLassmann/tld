@@ -27,40 +27,40 @@ int main(int argc, char *argv[])
         for (int i = 0; i < 5000; i++) {
                 snprintf(key, sizeof key, "k%d", i);
                 tld_json_obj *r = tld__json_obj_build(o, (tld_json_decoration[]){TLD_JINT(key, i)}, 1);
-                if (r == NULL) ERROR_MSG("add %d failed", i);
+                if (r == NULL) TEST_FAIL("add %d failed", i);
                 o = r;
         }
-        if (o->n != 5000) ERROR_MSG("object has %d entries, want 5000", o->n);
-        if (o->n_alloc < o->n) ERROR_MSG("n_alloc %d < n %d", o->n_alloc, o->n);
-        SECTION_MSG("object and array grown one entry at a time");
-        KV_MSG("object", "%d entries, %d allocated", o->n, o->n_alloc);
+        if (o->n != 5000) TEST_FAIL("object has %d entries, want 5000", o->n);
+        if (o->n_alloc < o->n) TEST_FAIL("n_alloc %d < n %d", o->n_alloc, o->n);
+        tld_section("object and array grown one entry at a time");
+        tld_kv("object", "%d entries, %d allocated", o->n, o->n_alloc);
 
         for (int i = 0; i < 5000; i++) {
                 tld_json_arr *r = tld__json_arr_build(a, (tld_json_decoration[]){TLD_JSTR(NULL, "x\"y")}, 1);
-                if (r == NULL) ERROR_MSG("arr add %d failed", i);
+                if (r == NULL) TEST_FAIL("arr add %d failed", i);
                 a = r;
         }
-        if (a->n != 5000) ERROR_MSG("array has %d entries, want 5000", a->n);
-        KV_MSG("array", "%d entries", a->n);
-        OK_MSG("counts are right");
+        if (a->n != 5000) TEST_FAIL("array has %d entries, want 5000", a->n);
+        tld_kv("array", "%d entries", a->n);
+        tld_success("counts are right");
 
         o = tld__json_obj_build(o, (tld_json_decoration[]){TLD_JARR("list", a)}, 1);
         a = NULL; /* now owned by o */
 
-        RUN(tld_strbuf_alloc(&b, 1024));
-        RUN(tld_json_dump(o, b, 0));
-        SECTION_MSG("dump and parse round trip");
-        KV_MSG("dump", "%d bytes", TLD_STRLEN(b));
-        RUN(tld_json_parse(TLD_STR(b), &p));
-        RUN(tld_json_get_int(p, "k4999", &v));
-        if (v != 4999) ERROR_MSG("k4999 = %lld", (long long)v);
-        RUN(tld_json_get_str(p, "list[4999]", &s));
-        if (strcmp(s, "x\"y") != 0) ERROR_MSG("list[4999] = %s", s);
+        TEST_RUN(tld_strbuf_alloc(&b, 1024));
+        TEST_RUN(tld_json_dump(o, b, 0));
+        tld_section("dump and parse round trip");
+        tld_kv("dump", "%d bytes", TLD_STRLEN(b));
+        TEST_RUN(tld_json_parse(TLD_STR(b), &p));
+        TEST_RUN(tld_json_get_int(p, "k4999", &v));
+        if (v != 4999) TEST_FAIL("k4999 = %lld", (long long)v);
+        TEST_RUN(tld_json_get_str(p, "list[4999]", &s));
+        if (strcmp(s, "x\"y") != 0) TEST_FAIL("list[4999] = %s", s);
 
         tld_json_obj_free(p);
         tld_json_obj_free(o);
         tld_strbuf_free(b);
-        OK_MSG("k4999 = %lld, list[4999] = %s", (long long)v, "x\"y");
+        tld_success("k4999 = %lld, list[4999] = %s", (long long)v, "x\"y");
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;

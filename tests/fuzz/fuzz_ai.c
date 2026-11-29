@@ -1,8 +1,6 @@
-/* tld_ai.h reply decoding: chunked bodies, JSON replies, struct unpacking, cache lines. */
+/* Reply decoding of the ai module: chunked bodies, JSON replies, struct unpacking, cache lines. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
 #include "tld.h"
-#include "tld_ai.h"
 #define F(X) X(str, name, "") X(num, score, "") X(int, count, "") X(bool, ok, "")
 AI_STRUCT(fz, F)
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {

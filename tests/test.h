@@ -31,7 +31,18 @@
  * adds one line with the number of hidden lines; with -vv it shows the lines too. When
  * the program exits, or a sanitizer stops it, before the end is reached, all of the
  * captured text is printed, so a failure never loses its messages: reach the end only
- * on the path where the checks passed. */
+ * on the path where the checks passed.
+ *
+ * Checks. The library has no macro that returns or jumps; these belong to the tests. Each
+ * prints an ERROR line with file and line and does goto ERROR, so a function that uses
+ * one needs an ERROR: label:
+ *
+ *   TEST_RUN(call)                 call must return TLD_OK
+ *   TEST_ASSERT(cond, fmt, ...)    cond must be true; the printf-style message is required
+ *   TEST_FAIL(fmt, ...)            fails here
+ *   TEST_FREE(p)                   free(p) and p = NULL (no jump)
+ *
+ * They use tld_error and TLD_OK, so the program includes tld.h. */
 #ifndef TLD_TEST_H
 #define TLD_TEST_H
 
@@ -45,6 +56,31 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#define TEST_FAIL(...) do {                                             \
+                tld_error(__VA_ARGS__);                                 \
+                goto ERROR;                                             \
+        } while (0)
+
+#define TEST_RUN(EXP) do {                                              \
+                if((EXP) != TLD_OK){                                    \
+                        tld_error("Function \"%s\" failed.", #EXP);     \
+                        goto ERROR;                                     \
+                }                                                       \
+        } while (0)
+
+#define TEST_ASSERT(TEST, ...) do {                                     \
+                if(!(TEST)){                                            \
+                        tld_error("Assertion failed: %s", #TEST);       \
+                        tld_error(__VA_ARGS__);                         \
+                        goto ERROR;                                     \
+                }                                                       \
+        } while (0)
+
+#define TEST_FREE(p) do {                                               \
+                free(p);                                                \
+                (p) = NULL;                                             \
+        } while (0)
 
 static inline void test_usage_(FILE *f, const char *prog, const char *args, const char *help, int quiet)
 {

@@ -7,7 +7,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         char *s = malloc(n + 1); memcpy(s, d, n); s[n] = 0;
         tld_strbuf *b = NULL; tld_hash *h = NULL, *v = NULL;
         tld_strbuf_alloc(&b, (int)n + 1); tld_strbuf_append(b, s);
-        if (tld_template_vars(b, &v) == OK) tld_hash_free(v);
+        if (tld_template_vars(b, &v) == TLD_OK) tld_hash_free(v);
         tld_hash_alloc(&h, 16);
         tld_hash_add(&h, "name", "World"); tld_hash_add(&h, "x", "1"); tld_hash_add(&h, "list", "a,b,c"); tld_hash_add(&h, "empty", "");
         tld_template_apply(b, h);

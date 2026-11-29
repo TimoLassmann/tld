@@ -1,4 +1,4 @@
-/* tld_doc.h - live documentation for tld.h and tld_ai.h: a C program asks in plain
+/* tld_doc.h - live documentation for tld.h: a C program asks in plain
  * language ("how do I read a JSON string?") and gets the manual entries whose words match
  * the question, ranked, copied word for word. A deterministic lookup, nothing more: the
  * same question always gives the same answer, no model is involved, and the answer says
@@ -25,8 +25,8 @@
  *   tld_doc_ and TLD_DOC_ names below and nothing else: it includes no other header,
  *   neither tld.h nor a system header, so a file that also wants tld.h, <stdio.h> or
  *   <stdlib.h> includes them itself. Build: cc -std=c11 prog.c -lpthread -lm. tld_doc.h
- *   does not need tld_ai.h or an Ollama server; its corpus covers the manuals of both
- *   tld.h and tld_ai.h.
+ *   does not need an Ollama server; its corpus covers the manual of tld.h, the ai
+ *   module included.
  *
  * HOW A QUESTION IS ANSWERED
  *   A word search (tld_bpm, tld.h) over the corpus, one record per manual entry. The
@@ -34,14 +34,11 @@
  *   taken off) are matched where words of the manual start. Records are ranked by BM25
  *   (the standard ranking formula, with its usual parameters), a match in a name counting
  *   three times; an identifier ("tld_json_get_str", or with a typo "tld_jsn_get_str")
- *   puts its entry first. A word written exactly as a name of the manuals, case included
- *   ("OK", "RUN", "MMALLOC"), is an identifier too: it is searched even when shorter than
- *   3 letters and puts its entry first, so "OK parse json" ranks OK, FAIL first and "ok
- *   parse json" does not. A word of 6 or more letters found nowhere is searched again
+ *   puts its entry first. A word of 6 or more letters found nowhere is searched again
  *   allowing an edit or two. The full rules are in the implementation.
  *
  * THE CORPUS
- *   One record per entry (### heading) of docs/tld.md and docs/tld_ai.md, holding the
+ *   One record per entry (### heading) of docs/tld.md, holding the
  *   text the manual shows: the names, the header, the module and its one-line
  *   description, the declaration, the doc text and the code examples. It is generated
  *   into this file by tools/tlddoc.c, by the same command that writes the manuals
@@ -74,8 +71,8 @@ extern "C" {
 #define TLD_DOC_SECTION 1
 
 /* One corpus record: one entry of the tld manuals, in static storage. names lists every
- * name under the entry's heading, in order, separated by ", "; header is "tld.h" or
- * "tld_ai.h"; module is the module (tld.h) or section (tld_ai.h) name and module_desc
+ * name under the entry's heading, in order, separated by ", "; header is "tld.h";
+ * module is the module name and module_desc
  * its one-line description ("" when it has none); decl is the declaration block as the
  * manual shows it; doc is the doc text without its code examples, and example the code
  * examples (blocks separated by a blank line), NULL when the entry has none.
@@ -86,7 +83,7 @@ extern "C" {
  * are the section's text and code. */
 typedef struct {
         const char *names;      /* "tld_json_parse, tld_json_parse_n" */
-        const char *header;     /* "tld.h" or "tld_ai.h" */
+        const char *header;     /* "tld.h" */
         const char *module;     /* "json" */
         const char *module_desc;
         const char *decl;
@@ -99,12 +96,12 @@ typedef struct {
 int tld_doc_n_entries(void);
 
 /* Record i of the corpus, 0 <= i < tld_doc_n_entries(): the entries in manual order
- * (tld.h, then tld_ai.h), then the general sections in the same order; NULL with an
+ * (that of tld.h), then the general sections in the same order; NULL with an
  * ERROR line when i is outside that range. */
 const tld_doc_entry *tld_doc_entry_at(int i);
 
 /* The corpus identifier, "HHHHHHHHHHHHHHHH-V": 16 lower-case hex digits of the 64-bit
- * FNV-1a hash of the records, then the AI_VERSION of the tld_ai.h it was generated from.
+ * FNV-1a hash of the records, then the TLD_VERSION of the tld.h it was generated from.
  * The hash runs over the records in order and, in each, over names, header, module,
  * module_desc, decl, doc and example: each field's bytes followed by a 0 byte, a NULL
  * field as the byte 1 followed by a 0 byte. Static storage. */
@@ -177,8 +174,8 @@ void tld_doc_answer_free(tld_doc_answer *a);
 
 /* ---- the whole manual ---------------------------------------------------- */
 
-/* The whole manual of header ("tld.h" or "tld_ai.h"; NULL: both, tld.h first) as one
- * string, text for a prompt or a file: about 70 KB for tld.h and 30 KB for tld_ai.h.
+/* The whole manual of header ("tld.h", or NULL for every manual of the corpus, which is
+ * the same) as one string, text for a prompt or a file: about 100 KB.
  * The string is allocated with malloc: release it with free(). Returns NULL when header
  * names no manual of the corpus, or out of memory.
  *
@@ -220,45 +217,58 @@ char *tld_doc_manual(const char *header);
 
 #include "tld.h"
 
-/* ---- BEGIN CORPUS: generated by tools/tlddoc.c from tld.h and tld_ai.h; do not edit ---- */
-#define TLD__DOC_N_ENTRIES 187
-#define TLD__DOC_CORPUS_ID "307d9997055d2aa4-0.4.0"
+/* ---- BEGIN CORPUS: generated by tools/tlddoc.c from tld.h; do not edit ---- */
+#define TLD__DOC_N_ENTRIES 177
+#define TLD__DOC_CORPUS_ID "ddcb09424eaa6952-0.5.0"
 
 static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
         {       /* 0: tld.h, core */
+                "TLD_VERSION",
+                "tld.h",
+                "core",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "#define TLD_VERSION \"0.5.0\"",
+                "Version of tld.h.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 1: tld.h, core */
                 "TLD_API",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
                 "#ifndef TLD_API\n"
                 "#ifdef __cplusplus\n"
                 "#define TLD_API extern \"C\"\n"
                 "#else\n"
-                "#define TLD_API extern\n"
-                "#endif\n"
-                "#endif",
+                "#define TLD_API extern",
                 "TLD_API: the linkage of every public tld function and variable, extern (extern \"C\" in\n"
                 "C++). Define it before including tld.h to add attributes (visibility, dllexport).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 1: tld.h, core */
-                "OK, FAIL",
+        {       /* 2: tld.h, core */
+                "TLD_OK, TLD_FAIL",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define OK              0\n"
-                "#define FAIL            1",
-                "Return codes of every tld function that can fail: OK (0) on success, FAIL (1) on\n"
-                "failure. Compare with == OK; do not use the result as a boolean.",
-                NULL,
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "#define TLD_OK              0\n"
+                "#define TLD_FAIL            1",
+                "Return codes of every tld function that can fail: TLD_OK (0) on success, TLD_FAIL (1) on\n"
+                "failure. Check each call and decide what happens next; no tld macro returns or jumps\n"
+                "for you:",
+                "tld_strbuf *b = NULL;\n"
+                "if(tld_strbuf_alloc(&b, 64) != TLD_OK){\n"
+                "        return 1;\n"
+                "}\n"
+                "tld_strbuf_free(b);",
                 TLD_DOC_ENTRY
         },
-        {       /* 2: tld.h, core */
+        {       /* 3: tld.h, core */
                 "TLD_MIN, TLD_MAX",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
                 "#define TLD_MIN(a,b)          TLD__MINMAX(<, a, b, __COUNTER__)\n"
                 "#define TLD_MAX(a,b)          TLD__MINMAX(>, a, b, __COUNTER__)",
                 "Smaller / larger of a and b, with the usual arithmetic conversions (int and double\n"
@@ -268,113 +278,78 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 3: tld.h, core */
-                "LOG_MSG, WARNING_MSG",
-                "tld.h",
-                "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define LOG_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_LOG, __VA_ARGS__))\n"
-                "#define WARNING_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_WARNING, __VA_ARGS__))",
-                "LOG_MSG(fmt, ...) / WARNING_MSG(fmt, ...): print a timestamped LOG or WARNING line\n"
-                "(printf-style, newline added) to stderr and continue. Silent when TLD_VERBOSE=0.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
         {       /* 4: tld.h, core */
-                "ERROR_MSG",
+                "tld_log, tld_warn, tld_error",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define ERROR_MSG(...) do {                                     \\\n"
-                "                TLD__LITERAL(__VA_ARGS__);                      \\\n"
-                "                tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__); \\\n"
-                "                goto ERROR;                                     \\\n"
-                "        }while (0)",
-                "ERROR_MSG(fmt, ...): print a timestamped ERROR line with file and line to stderr\n"
-                "(always, whatever TLD_VERBOSE says) and goto ERROR. The enclosing function needs an\n"
-                "ERROR: label.",
-                NULL,
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "#define tld_log(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_LOG, __VA_ARGS__))\n"
+                "#define tld_warn(...) (TLD__LITERAL(__VA_ARGS__), tld__message(TLD__MSG_WARNING, __VA_ARGS__))\n"
+                "#define tld_error(...) (TLD__LITERAL(__VA_ARGS__), \\\n"
+                "                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, __VA_ARGS__))",
+                "tld_log(fmt, ...) / tld_warn(fmt, ...): print a timestamped LOG or WARNING line\n"
+                "(printf-style, newline added) to stderr. Silent when TLD_VERBOSE=0.\n"
+                "tld_error(fmt, ...): print a timestamped ERROR line that also names the file and line\n"
+                "of the call, always, whatever TLD_VERBOSE says. All three only print: they do not\n"
+                "return, jump or exit, so the caller writes what happens next.",
+                "const char *path = \"/\";\n"
+                "tld_log(\"checking %s\", path);\n"
+                "if(!tld_path_is_dir(path)){\n"
+                "        tld_error(\"%s is not a directory\", path);\n"
+                "        return 1;\n"
+                "}",
                 TLD_DOC_ENTRY
         },
         {       /* 5: tld.h, core */
-                "RUN",
-                "tld.h",
-                "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define RUN(EXP) do {                                           \\\n"
-                "                if((EXP) != OK){                                \\\n"
-                "                        tld__message_at(TLD__MSG_ERROR, __FILE__, __LINE__, \"%s\", TLD__FAILED(EXP)); \\\n"
-                "                        goto ERROR;                             \\\n"
-                "                }                                               \\\n"
-                "        } while (0)",
-                "RUN(EXP): evaluate EXP (a call returning OK/FAIL); if it is not OK, print\n"
-                "Function \"EXP\" failed. as an ERROR line with file and line and goto ERROR. The\n"
-                "enclosing function needs an ERROR: label.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 6: tld.h, core */
-                "ASSERT",
-                "tld.h",
-                "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define ASSERT(TEST,...) ...",
-                "ASSERT(TEST, fmt, ...): if TEST is false, print \"Assertion failed: TEST\" and the\n"
-                "printf-style message as ERROR lines (with file and line) and goto ERROR. The message\n"
-                "is required. Active in all builds; the enclosing function needs an ERROR: label.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 7: tld.h, core */
                 "tld_verbosity",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
                 "int tld_verbosity(void);",
                 "The TLD_VERBOSE level: 0, 1 (the default, also for unset or unparsable values) or 2.\n"
                 "A single digit is accepted; the variable is read on every call.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 8: tld.h, core */
+        {       /* 6: tld.h, core */
                 "tld_term_has_color",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
                 "int tld_term_has_color(void);",
                 "1 if stderr gets colour: it is a terminal, NO_COLOR is unset or empty and TERM is\n"
                 "not \"dumb\"; 0 otherwise.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 9: tld.h, core */
-                "SECTION_MSG, KV_MSG, OK_MSG, DEBUG_MSG",
+        {       /* 7: tld.h, core */
+                "tld_section, tld_kv, tld_success, tld_debug",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
-                "#define SECTION_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__section(__VA_ARGS__))\n"
-                "#define KV_MSG(KEY, ...) (TLD__LITERAL(__VA_ARGS__), tld__kv(KEY, __VA_ARGS__))\n"
-                "#define OK_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__ok(__VA_ARGS__))\n"
-                "#define DEBUG_MSG(...) (TLD__LITERAL(__VA_ARGS__), tld__debug(__VA_ARGS__))",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "#define tld_section(...) (TLD__LITERAL(__VA_ARGS__), tld__section(__VA_ARGS__))\n"
+                "#define tld_kv(KEY, ...) (TLD__LITERAL(__VA_ARGS__), tld__kv(KEY, __VA_ARGS__))\n"
+                "#define tld_success(...) (TLD__LITERAL(__VA_ARGS__), tld__success(__VA_ARGS__))\n"
+                "#define tld_debug(...) (TLD__LITERAL(__VA_ARGS__), tld__debug(__VA_ARGS__))",
                 "Rich terminal output. Everything goes to stderr, so stdout keeps only a program's\n"
                 "results. Colour and symbols are used only when stderr is a terminal and NO_COLOR is\n"
                 "not set. TLD_VERBOSE sets how much is shown: 0 errors only, 1 normal (default),\n"
-                "2 also DEBUG_MSG lines.",
+                "2 also tld_debug lines.",
                 "int n = 40;\n"
-                "SECTION_MSG(\"Aligning %d sequences\", n);   // \342\224\200\342\224\200 Aligning 40 sequences \342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\n"
-                "KV_MSG(\"model\", \"%s\", \"inkling-2-mini\");   //    model     inkling-2-mini\n"
-                "OK_MSG(\"done in %.1f s\", 1.9);             //  \342\234\223 done in 1.9 s\n"
-                "DEBUG_MSG(\"seed %u\", 42u);                 //  \302\267 seed 42      (TLD_VERBOSE=2)\n"
+                "tld_section(\"Aligning %d sequences\", n);   // \342\224\200\342\224\200 Aligning 40 sequences \342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\342\224\200\n"
+                "tld_kv(\"model\", \"%s\", \"inkling-2-mini\");   //    model     inkling-2-mini\n"
+                "tld_success(\"done in %.1f s\", 1.9);        //  \342\234\223 done in 1.9 s\n"
+                "tld_debug(\"seed %u\", 42u);                 //  \302\267 seed 42      (TLD_VERBOSE=2)\n"
                 "for(int i = 0; i < n; i++){\n"
                 "        tld_progress(i + 1, n, \"aligning\");   // aligning [####....]  58% 23/40\n"
                 "}",
                 TLD_DOC_ENTRY
         },
-        {       /* 10: tld.h, core */
+        {       /* 8: tld.h, core */
                 "tld_progress",
                 "tld.h",
                 "core",
-                "Return codes (OK/FAIL), the error-handling macros RUN, ASSERT and ERROR_MSG that jump to a local ERROR label, timestamped log messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
+                "The return codes TLD_OK and TLD_FAIL, timestamped log, warning and error messages and rich terminal output on stderr. No message changes errno, so code can log and then report it. Every other module builds on these.",
                 "void tld_progress(long done, long total, const char *label);",
                 "Progress of a loop: call with done = 1..total. On a terminal one line is redrawn\n"
                 "(only when the percentage changes); otherwise only the final line is printed. Not\n"
@@ -382,106 +357,57 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 11: tld.h, alloc */
-                "MMALLOC",
+        {       /* 9: tld.h, alloc */
+                "tld_galloc",
                 "tld.h",
                 "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define MMALLOC(p, size) ...",
-                "MMALLOC(p, size): p = malloc(size), zero-filled. p must be NULL beforehand and size\n"
-                "non-zero; either mistake, or running out of memory, prints an error and does goto\n"
-                "ERROR (the enclosing function needs an ERROR: label). Free with MFREE.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 12: tld.h, alloc */
-                "MMALLOC_ALIGNED",
-                "tld.h",
-                "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define MMALLOC_ALIGNED(p, size, align) ...",
-                "MMALLOC_ALIGNED: like MMALLOC, for a struct whose declaration asks for more alignment\n"
-                "than malloc guarantees (16 bytes on 64-bit), e.g. __attribute__((aligned(64))). Using\n"
-                "plain malloc for such a struct breaks the promise the declaration makes to the compiler\n"
-                "(undefined behaviour; UBSan reports \"misaligned address ... requires 64 byte alignment\").\n"
-                "Pass the struct's own alignment: MMALLOC_ALIGNED(p, sizeof(struct s), _Alignof(struct s)).\n"
-                "C11 aligned_alloc requires the size to be a multiple of the alignment, so the size is\n"
-                "rounded up. The block is freed with plain free(), so MFREE works unchanged. On failure\n"
-                "an error is printed and goto ERROR; the enclosing function needs an ERROR: label.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 13: tld.h, alloc */
-                "MREALLOC",
-                "tld.h",
-                "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define MREALLOC(p, size) ...",
-                "MREALLOC(p, size): resize p to size bytes (malloc when p is NULL). Bytes beyond the old\n"
-                "size are not zeroed. On failure p is unchanged, an error is printed and goto ERROR;\n"
-                "size 0 is an error. The enclosing function needs an ERROR: label.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 14: tld.h, alloc */
-                "MFREE",
-                "tld.h",
-                "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define MFREE(p)                                                        \\\n"
-                "        do {                                                            \\\n"
-                "                free(p);                                                \\\n"
-                "                (p) = NULL;                                             \\\n"
-                "        } while (0)",
-                "MFREE(p): free(p) and set p to NULL. For memory from MMALLOC, MREALLOC or malloc (use\n"
-                "gfree for galloc memory). p must be an lvalue; a NULL p is fine.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 15: tld.h, alloc */
-                "galloc",
-                "tld.h",
-                "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define galloc(...) TLD__GALLOC_ARGS(__VA_ARGS__)",
-                "galloc(&a, n): a = zeroed array of n elements of a's element type.\n"
-                "galloc(&m, n, k): m = zeroed n x k matrix, used as m[i][j]; the rows share one\n"
+                "tld_galloc and tld_gfree, zeroed, typed 1D arrays and 2D matrices that remember their dimensions. For any other memory use malloc, calloc, realloc and free.",
+                "#define tld_galloc(...) TLD__GALLOC_ARGS(__VA_ARGS__)",
+                "tld_galloc(&a, n): a = zeroed array of n elements of a's element type.\n"
+                "tld_galloc(&m, n, k): m = zeroed n x k matrix, used as m[i][j]; the rows share one\n"
                 "contiguous block. Any element type (numbers, pointers, structs) whose alignment malloc\n"
-                "provides; a more strictly aligned type is a compile error. The pointer should be NULL (an existing block is not freed or resized). On\n"
-                "failure an error is printed and goto ERROR. Free with gfree; tld_galloc_dim1/tld_galloc_dim2 give\n"
-                "the dimensions back. The enclosing function needs an ERROR: label.",
-                NULL,
+                "provides; a more strictly aligned type is a compile error. An expression: TLD_OK, or\n"
+                "TLD_FAIL with an ERROR line (n < 1, k < 0, a size that overflows, no memory), and\n"
+                "then the pointer is unchanged; the compiler warns when the result is not used. The\n"
+                "pointer should be NULL beforehand (an existing block is not freed or resized). Free\n"
+                "with tld_gfree; tld_galloc_dim1 and tld_galloc_dim2 give the dimensions back.",
+                "double **m = NULL;\n"
+                "if(tld_galloc(&m, 3, 4) != TLD_OK){\n"
+                "        return 1;\n"
+                "}\n"
+                "m[2][3] = 1.0;\n"
+                "tld_gfree(m);",
                 TLD_DOC_ENTRY
         },
-        {       /* 16: tld.h, alloc */
-                "gfree",
+        {       /* 10: tld.h, alloc */
+                "tld_gfree",
                 "tld.h",
                 "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
-                "#define gfree(a)                                                        \\\n"
+                "tld_galloc and tld_gfree, zeroed, typed 1D arrays and 2D matrices that remember their dimensions. For any other memory use malloc, calloc, realloc and free.",
+                "#define tld_gfree(a)                                                    \\\n"
                 "        do {                                                            \\\n"
-                "                tld__gfree(a);                                            \\\n"
+                "                tld__gfree(a);                                          \\\n"
                 "                (a) = NULL;                                             \\\n"
                 "        } while (0)",
-                "gfree(p): free memory from galloc (1D or 2D) and set p to NULL, like MFREE, so a\n"
-                "second gfree(p) on an error path is harmless. p must be an lvalue (a variable, field\n"
-                "or element); a NULL p is fine. Never pass galloc memory to free() or MFREE.",
+                "tld_gfree(p): free memory from tld_galloc (1D or 2D) and set p to NULL, so a second\n"
+                "tld_gfree(p) on a cleanup path is harmless. p must be an lvalue (a variable, field or\n"
+                "element); a NULL p is fine. Never pass tld_galloc memory to free().",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 17: tld.h, alloc */
+        {       /* 11: tld.h, alloc */
                 "tld_galloc_dim1, tld_galloc_dim2",
                 "tld.h",
                 "alloc",
-                "Checked allocation macros (MMALLOC, MREALLOC, MFREE) and galloc/gfree, which allocate zeroed, typed 1D arrays and 2D matrices that remember their dimensions. All allocation macros goto ERROR on failure.",
+                "tld_galloc and tld_gfree, zeroed, typed 1D arrays and 2D matrices that remember their dimensions. For any other memory use malloc, calloc, realloc and free.",
                 "int tld_galloc_dim1(void *ptr, uint32_t *d);\n"
                 "int tld_galloc_dim2(void *ptr, uint32_t *d);",
-                "Dimensions of a galloc block: rows (n) into *d, and columns (k, 0 for a 1D array)\n"
-                "into *d. FAIL if ptr is NULL. Only valid for memory from galloc.",
+                "Dimensions of a tld_galloc block: rows (n) into *d, and columns (k, 0 for a 1D array)\n"
+                "into *d. TLD_FAIL if ptr is NULL. Only valid for memory from tld_galloc.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 18: tld.h, string */
+        {       /* 12: tld.h, string */
                 "tld_strbuf",
                 "tld.h",
                 "string",
@@ -499,7 +425,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 19: tld.h, string */
+        {       /* 13: tld.h, string */
                 "TLD_STR, TLD_STRLEN",
                 "tld.h",
                 "string",
@@ -511,7 +437,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 20: tld.h, string */
+        {       /* 14: tld.h, string */
                 "tld_strbuf_alloc",
                 "tld.h",
                 "string",
@@ -522,7 +448,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 21: tld.h, string */
+        {       /* 15: tld.h, string */
                 "tld_strbuf_free",
                 "tld.h",
                 "string",
@@ -532,7 +458,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 22: tld.h, string */
+        {       /* 16: tld.h, string */
                 "tld_strbuf_clear",
                 "tld.h",
                 "string",
@@ -542,7 +468,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 23: tld.h, string */
+        {       /* 17: tld.h, string */
                 "tld_strbuf_copy",
                 "tld.h",
                 "string",
@@ -552,7 +478,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 24: tld.h, string */
+        {       /* 18: tld.h, string */
                 "tld_strbuf_append",
                 "tld.h",
                 "string",
@@ -562,7 +488,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 25: tld.h, string */
+        {       /* 19: tld.h, string */
                 "tld_strbuf_append_n",
                 "tld.h",
                 "string",
@@ -573,7 +499,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 26: tld.h, string */
+        {       /* 20: tld.h, string */
                 "tld_strbuf_append_char",
                 "tld.h",
                 "string",
@@ -583,7 +509,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 27: tld.h, string */
+        {       /* 21: tld.h, string */
                 "tld_strbuf_prepend",
                 "tld.h",
                 "string",
@@ -593,7 +519,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 28: tld.h, path */
+        {       /* 22: tld.h, path */
                 "tld_path_exists, tld_path_is_dir",
                 "tld.h",
                 "path",
@@ -606,64 +532,64 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 29: tld.h, path */
+        {       /* 23: tld.h, path */
                 "tld_path_mkdir",
                 "tld.h",
                 "path",
                 "File and directory checks, absolute paths, file and directory names of a path, and capturing the command line.",
                 "int tld_path_mkdir(const char *dir);",
-                "Create the directory dir (mode 0700; its parent must exist). OK when it was created\n"
-                "or already exists as a directory (silently); FAIL with an error otherwise, also when\n"
+                "Create the directory dir (mode 0700; its parent must exist). TLD_OK when it was created\n"
+                "or already exists as a directory (silently); TLD_FAIL with an error otherwise, also when\n"
                 "a file of that name exists.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 30: tld.h, path */
+        {       /* 24: tld.h, path */
                 "tld_path_full",
                 "tld.h",
                 "path",
                 "File and directory checks, absolute paths, file and directory names of a path, and capturing the command line.",
                 "int tld_path_full(tld_strbuf **full, const char *path);",
                 "The absolute, symlink-free path of the existing file or directory path into *full.\n"
-                "FAIL when it does not exist.",
+                "TLD_FAIL when it does not exist.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 31: tld.h, path */
+        {       /* 25: tld.h, path */
                 "tld_path_filename",
                 "tld.h",
                 "path",
                 "File and directory checks, absolute paths, file and directory names of a path, and capturing the command line.",
                 "int tld_path_filename(const char *path, tld_strbuf **out);",
-                "The part of path after the last '/' into *out. FAIL when that part is empty (path is\n"
+                "The part of path after the last '/' into *out. TLD_FAIL when that part is empty (path is\n"
                 "empty or ends in '/').",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 32: tld.h, path */
+        {       /* 26: tld.h, path */
                 "tld_path_dirname",
                 "tld.h",
                 "path",
                 "File and directory checks, absolute paths, file and directory names of a path, and capturing the command line.",
                 "int tld_path_dirname(const char *path, tld_strbuf **out);",
-                "The part of path before the last '/' into *out (\"/\" for \"/name\"). FAIL when path\n"
+                "The part of path before the last '/' into *out (\"/\" for \"/name\"). TLD_FAIL when path\n"
                 "contains no '/'.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 33: tld.h, path */
+        {       /* 27: tld.h, path */
                 "tld_path_read",
                 "tld.h",
                 "path",
                 "File and directory checks, absolute paths, file and directory names of a path, and capturing the command line.",
                 "int tld_path_read(const char *path, tld_strbuf **out);",
-                "The whole contents of the file at path into *out; the bytes may include NUL. FAIL\n"
+                "The whole contents of the file at path into *out; the bytes may include NUL. TLD_FAIL\n"
                 "when it cannot be opened or read (the error names the file and the reason) or is\n"
                 "larger than a buffer holds (INT32_MAX - 1 bytes).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 34: tld.h, path */
+        {       /* 28: tld.h, path */
                 "tld_cmdline_capture",
                 "tld.h",
                 "path",
@@ -674,7 +600,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 35: tld.h, timing */
+        {       /* 29: tld.h, timing */
                 "TLD_START_TIMER, TLD_END_TIMER",
                 "tld.h",
                 "timing",
@@ -686,7 +612,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 36: tld.h, bitfield */
+        {       /* 30: tld.h, bitfield */
                 "tld_bitfield",
                 "tld.h",
                 "bitfield",
@@ -701,7 +627,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 37: tld.h, bitfield */
+        {       /* 31: tld.h, bitfield */
                 "tld_bitfield_alloc",
                 "tld.h",
                 "bitfield",
@@ -711,7 +637,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 38: tld.h, bitfield */
+        {       /* 32: tld.h, bitfield */
                 "tld_bitfield_free",
                 "tld.h",
                 "bitfield",
@@ -721,7 +647,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 39: tld.h, bitfield */
+        {       /* 33: tld.h, bitfield */
                 "tld_bitfield_reset",
                 "tld.h",
                 "bitfield",
@@ -731,7 +657,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 40: tld.h, bitfield */
+        {       /* 34: tld.h, bitfield */
                 "tld_bitfield_set, tld_bitfield_get, tld_bitfield_clear",
                 "tld.h",
                 "bitfield",
@@ -739,12 +665,12 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "int tld_bitfield_set(tld_bitfield *b, int32_t index);\n"
                 "int tld_bitfield_get(tld_bitfield *b, int32_t index, uint8_t* bit);\n"
                 "int tld_bitfield_clear(tld_bitfield *b, int32_t index);",
-                "Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. FAIL, without a\n"
+                "Set bit index to 1, read it into *bit (0 or 1), or clear it to 0. TLD_FAIL, without a\n"
                 "message, when index is outside [0, len).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 41: tld.h, bitfield */
+        {       /* 35: tld.h, bitfield */
                 "tld_bitfield_copy",
                 "tld.h",
                 "bitfield",
@@ -754,7 +680,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 42: tld.h, bitfield */
+        {       /* 36: tld.h, bitfield */
                 "tld_bitfield_or",
                 "tld.h",
                 "bitfield",
@@ -764,7 +690,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 43: tld.h, bitfield */
+        {       /* 37: tld.h, bitfield */
                 "tld_bitfield_hamming",
                 "tld.h",
                 "bitfield",
@@ -775,7 +701,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 44: tld.h, hash */
+        {       /* 38: tld.h, hash */
                 "tld_hash",
                 "tld.h",
                 "hash",
@@ -786,7 +712,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 45: tld.h, hash */
+        {       /* 39: tld.h, hash */
                 "tld_hash_alloc",
                 "tld.h",
                 "hash",
@@ -797,7 +723,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 46: tld.h, hash */
+        {       /* 40: tld.h, hash */
                 "tld_hash_free",
                 "tld.h",
                 "hash",
@@ -807,7 +733,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 47: tld.h, hash */
+        {       /* 41: tld.h, hash */
                 "tld_hash_add",
                 "tld.h",
                 "hash",
@@ -818,40 +744,40 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 48: tld.h, hash */
+        {       /* 42: tld.h, hash */
                 "tld_hash_get",
                 "tld.h",
                 "hash",
                 "A string-to-string hash map (FNV-1a, chaining, grows automatically). Keys and values are copied in; pointers handed out are borrowed from the map. Not locked: one thread at a time per map.",
                 "int tld_hash_get(tld_hash *h, const char *key, const char **val);",
                 "Look up key: *val points to the stored value (borrowed and read-only: do not write\n"
-                "to it or free it; valid until the entry changes or the map is freed). Returns FAIL, without a message, and sets *val to NULL when key\n"
+                "to it or free it; valid until the entry changes or the map is freed). Returns TLD_FAIL, without a message, and sets *val to NULL when key\n"
                 "is absent.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 49: tld.h, hash */
+        {       /* 43: tld.h, hash */
                 "tld_hash_del",
                 "tld.h",
                 "hash",
                 "A string-to-string hash map (FNV-1a, chaining, grows automatically). Keys and values are copied in; pointers handed out are borrowed from the map. Not locked: one thread at a time per map.",
                 "int tld_hash_del(tld_hash *h, const char *key);",
-                "Remove key. Returns FAIL, without a message, when key is absent.",
+                "Remove key. Returns TLD_FAIL, without a message, when key is absent.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 50: tld.h, hash */
+        {       /* 44: tld.h, hash */
                 "tld_hash_rename",
                 "tld.h",
                 "hash",
                 "A string-to-string hash map (FNV-1a, chaining, grows automatically). Keys and values are copied in; pointers handed out are borrowed from the map. Not locked: one thread at a time per map.",
                 "int tld_hash_rename(tld_hash *h, const char *key, const char *new_key);",
-                "Move the value stored under key to new_key (replacing any value there). Returns FAIL\n"
+                "Move the value stored under key to new_key (replacing any value there). Returns TLD_FAIL\n"
                 "when key is absent.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 51: tld.h, hash */
+        {       /* 45: tld.h, hash */
                 "tld_hash_iter_init",
                 "tld.h",
                 "hash",
@@ -861,29 +787,29 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 52: tld.h, hash */
+        {       /* 46: tld.h, hash */
                 "tld_hash_iter_next",
                 "tld.h",
                 "hash",
                 "A string-to-string hash map (FNV-1a, chaining, grows automatically). Keys and values are copied in; pointers handed out are borrowed from the map. Not locked: one thread at a time per map.",
                 "int tld_hash_iter_next(tld_hash* h, const char **key, const char **value);",
-                "Next entry: *key and *value point into the map (borrowed and read-only). Returns FAIL, without a\n"
+                "Next entry: *key and *value point into the map (borrowed and read-only). Returns TLD_FAIL, without a\n"
                 "message, when there are no more entries. Do not add or delete while iterating.",
                 "tld_hash *h = NULL;\n"
                 "const char *k, *v;\n"
-                "RUN(tld_hash_add(&h, \"a\", \"1\"));\n"
-                "RUN(tld_hash_iter_init(h));\n"
-                "while(tld_hash_iter_next(h, &k, &v) == OK){\n"
+                "if(tld_hash_add(&h, \"a\", \"1\") != TLD_OK) return 1;\n"
+                "if(tld_hash_iter_init(h) != TLD_OK) return 1;\n"
+                "while(tld_hash_iter_next(h, &k, &v) == TLD_OK){\n"
                 "        printf(\"%s=%s\\n\", k, v);\n"
                 "}\n"
                 "tld_hash_free(h);",
                 TLD_DOC_ENTRY
         },
-        {       /* 53: tld.h, json types */
+        {       /* 47: tld.h, json */
                 "tld_json_type",
                 "tld.h",
-                "json types",
-                "The JSON tree. An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "typedef enum tld_json_type {\n"
                 "        TLD_JSON_OBJ,\n"
                 "        TLD_JSON_ARR,\n"
@@ -898,11 +824,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 54: tld.h, json types */
+        {       /* 48: tld.h, json */
                 "tld_json_val",
                 "tld.h",
-                "json types",
-                "The JSON tree. An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "typedef struct tld_json_val{\n"
                 "        tld_json_type type;\n"
                 "        union{\n"
@@ -920,11 +846,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 55: tld.h, json types */
+        {       /* 49: tld.h, json */
                 "tld_json_obj",
                 "tld.h",
-                "json types",
-                "The JSON tree. An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "typedef struct tld_json_obj{\n"
                 "        tld_strbuf** key;\n"
                 "        tld_json_val** v;\n"
@@ -939,11 +865,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 56: tld.h, json types */
+        {       /* 50: tld.h, json */
                 "tld_json_arr",
                 "tld.h",
-                "json types",
-                "The JSON tree. An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "typedef struct tld_json_arr {\n"
                 "        tld_json_val** v;\n"
                 "        int read_head;\n"
@@ -955,11 +881,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 57: tld.h, json types */
+        {       /* 51: tld.h, json */
                 "tld_json_decoration",
                 "tld.h",
-                "json types",
-                "The JSON tree. An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "typedef struct {\n"
                 "        char* key;\n"
                 "        void* value;\n"
@@ -972,102 +898,102 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 58: tld.h, json memory */
+        {       /* 52: tld.h, json */
                 "tld_json_obj_alloc",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_obj_alloc(tld_json_obj **obj);",
                 "A new empty object in *obj. Free with tld_json_obj_free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 59: tld.h, json memory */
+        {       /* 53: tld.h, json */
                 "tld_json_obj_free",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "void tld_json_obj_free(tld_json_obj *n);",
                 "Free an object with all its keys and values; NULL is ignored.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 60: tld.h, json memory */
+        {       /* 54: tld.h, json */
                 "tld_json_obj_copy",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_obj_copy(tld_json_obj **target, tld_json_obj *s);",
                 "Deep copy of the object s into a new object in *target (free with tld_json_obj_free).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 61: tld.h, json memory */
+        {       /* 55: tld.h, json */
                 "tld_json_arr_alloc",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_arr_alloc(tld_json_arr **arr);",
                 "A new empty array in *arr. Free with tld_json_arr_free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 62: tld.h, json memory */
+        {       /* 56: tld.h, json */
                 "tld_json_arr_free",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "void tld_json_arr_free(tld_json_arr *n);",
                 "Free an array with all its values; NULL is ignored.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 63: tld.h, json memory */
+        {       /* 57: tld.h, json */
                 "tld_json_arr_copy",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_arr_copy(tld_json_arr **t, tld_json_arr *s);",
                 "Deep copy of the array s into a new array in *t (free with tld_json_arr_free).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 64: tld.h, json memory */
+        {       /* 58: tld.h, json */
                 "tld_json_val_alloc",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_val_alloc(tld_json_val **node);",
                 "A new value of type TLD_JSON_NULL (null) in *node. Free with tld_json_val_free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 65: tld.h, json memory */
+        {       /* 59: tld.h, json */
                 "tld_json_val_free",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "void tld_json_val_free(tld_json_val *n);",
                 "Free a value and everything it owns; NULL is ignored.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 66: tld.h, json memory */
+        {       /* 60: tld.h, json */
                 "tld_json_val_copy",
                 "tld.h",
-                "json memory",
-                "Allocate, deep-copy and free JSON objects, arrays and values.",
+                "json",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_val_copy(tld_json_val *t, tld_json_val *s);",
                 "Deep copy s into t. Whatever t held is released first, so t may change type; s may\n"
                 "live inside t.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 67: tld.h, json */
+        {       /* 61: tld.h, json */
                 "tld_json_parse, tld_json_parse_n",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_parse(const char *text, tld_json_obj **out);\n"
                 "int tld_json_parse_n(const char *text, size_t len, tld_json_obj **out);",
                 "Parse the NUL-terminated JSON text (RFC 8259, nesting up to 512 levels) into a new\n"
@@ -1076,29 +1002,29 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "array). Strings must be well-formed UTF-8 without raw control characters; a lone\n"
                 "surrogate escape (\\ud800) becomes U+FFFD. Numbers too large for a double are an error\n"
                 "(underflow gives 0); integers outside int32_t are stored as doubles. Invalid JSON\n"
-                "prints an error naming the byte offset and returns FAIL. tld_json_parse_n parses the len bytes\n"
+                "prints an error naming the byte offset and returns TLD_FAIL. tld_json_parse_n parses the len bytes\n"
                 "at text instead (a NUL byte among them is invalid JSON). For a tld_strbuf b:\n"
                 "tld_json_parse(TLD_STR(b), &o).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 68: tld.h, json */
+        {       /* 62: tld.h, json */
                 "tld_json_search",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_search(tld_json_obj *n, char *key, tld_json_obj **ret);",
                 "Collect deep copies of every value stored under key, at any depth, into a new object\n"
-                "in *ret (entries named key, in document order; free with tld_json_obj_free). OK with\n"
+                "in *ret (entries named key, in document order; free with tld_json_obj_free). TLD_OK with\n"
                 "an empty result when nothing matches.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 69: tld.h, json */
+        {       /* 63: tld.h, json */
                 "tld_json_get_str, tld_json_get_num, tld_json_get_int, tld_json_get_bool, tld_json_get_obj, tld_json_get_arr",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_get_str(tld_json_obj *obj, const char *path, const char **out);\n"
                 "int tld_json_get_num(tld_json_obj *obj, const char *path, double *out);\n"
                 "int tld_json_get_int(tld_json_obj *obj, const char *path, int64_t *out);\n"
@@ -1109,7 +1035,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "e.g. \"message.content\", \"embeddings[0]\", \"models[2].name\". tld_json_parse\n"
                 "stores a top-level array under the key \"Top Level Arr\"; address it as\n"
                 "\"Top Level Arr[0]...\" or simply \"[0]...\". Keys containing '.' or '[' cannot\n"
-                "be addressed. All return OK, or FAIL (leaving *out unchanged) when the path\n"
+                "be addressed. All return TLD_OK, or TLD_FAIL (leaving *out unchanged) when the path\n"
                 "does not exist or the value has another type. Strings, objects and arrays\n"
                 "are borrowed from the tree. get_num accepts integers; get_int accepts\n"
                 "integral doubles inside the int64_t range. JSON null has type\n"
@@ -1118,27 +1044,27 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 70: tld.h, json */
+        {       /* 64: tld.h, json */
                 "tld_json_set_val",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_set_val(tld_json_obj *n, const char *path, tld_json_val *v);",
                 "Set the value at a path to a deep copy of v. key is a path in the syntax of the\n"
                 "tld_json_get_* getters (\"name\", \"a.b\", \"list[2].id\", \"[0]\" for a parsed top-level\n"
                 "array). Everything before the last step must exist. The last step may name a key\n"
                 "that is missing (it is added at the end of its object) or the index one past the\n"
                 "end of an array (v is appended). An existing value is replaced, even by one of\n"
-                "another type, and v may be part of n. Returns FAIL for a missing parent, an index\n"
+                "another type, and v may be part of n. Returns TLD_FAIL for a missing parent, an index\n"
                 "further past the end, or no memory. Keys containing '.' or '[' cannot be addressed.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 71: tld.h, json */
+        {       /* 65: tld.h, json */
                 "TLD_JAUTO, TLD_JOBJ, TLD_JARR",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "#define TLD_JAUTO(k,v) ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_AUTO, .value = (void*)(v)})\n"
                 "#define TLD_JOBJ(k,v) ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_OBJ, .value = (void*)(v)})\n"
                 "#define TLD_JARR(k,v) ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_ARR, .value = (void*)(v)})",
@@ -1152,11 +1078,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 72: tld.h, json */
+        {       /* 66: tld.h, json */
                 "TLD_JSTR, TLD_JNUM, TLD_JINT, TLD_JBOOL, TLD_JNULL",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "#define TLD_JSTR(k,v)  ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_STR, .value = (void*)(v)})\n"
                 "#define TLD_JNUM(k,v)  ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_NUM,  .value = (void*)&(double){(v)}})\n"
                 "#define TLD_JINT(k,v)  ((tld_json_decoration){.key =(char*)k, .type = TLD__JVAL_INT,  .value = (void*)&(long){(v)}})\n"
@@ -1170,11 +1096,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 73: tld.h, json */
+        {       /* 67: tld.h, json */
                 "TLD_JSON_OBJECT, TLD_JSON_ARRAY",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "#define TLD_JSON_OBJECT(...) tld__json_obj_build(NULL, (tld_json_decoration[]){__VA_ARGS__}, \\\n"
                 "                                            sizeof((tld_json_decoration[]){__VA_ARGS__})/sizeof(tld_json_decoration))\n"
                 "#define TLD_JSON_ARRAY(...) tld__json_arr_build(NULL, (tld_json_decoration[]){__VA_ARGS__}, \\\n"
@@ -1185,46 +1111,46 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "freed too. Free the result with tld_json_obj_free / tld_json_arr_free.",
                 "tld_json_obj *o = TLD_JSON_OBJECT(TLD_JSTR(\"name\", \"x\"), TLD_JINT(\"n\", 3),\n"
                 "                           TLD_JARR(\"v\", TLD_JSON_ARRAY(TLD_JNUM(NULL, 0.5), TLD_JNUM(NULL, 2))));\n"
-                "ASSERT(o != NULL, \"Could not build the object\");\n"
+                "if(o == NULL) return 1;\n"
                 "tld_json_obj_free(o);",
                 TLD_DOC_ENTRY
         },
-        {       /* 74: tld.h, json */
+        {       /* 68: tld.h, json */
                 "tld_json_obj_add, tld_json_arr_add",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_obj_add(tld_json_obj **obj, tld_json_decoration entry);\n"
                 "int tld_json_arr_add(tld_json_arr **arr, tld_json_decoration entry);",
                 "Add one entry to *obj / one value to *arr, creating it when *obj / *arr is NULL:\n"
                 "\n"
                 "Entries are those of TLD_JSON_OBJECT: a TLD_JOBJ/TLD_JARR value passes to the container,\n"
                 "also on failure (it is then freed), and a TLD_JAUTO/TLD_JSTR entry whose string is NULL\n"
-                "is skipped (nothing is created). FAIL with an error when out of memory or for a\n"
+                "is skipped (nothing is created). TLD_FAIL with an error when out of memory or for a\n"
                 "TLD_JOBJ/TLD_JARR holding NULL; the container keeps what it had (a new one is freed,\n"
                 "leaving *obj / *arr NULL).",
                 "tld_json_obj *req = NULL;\n"
-                "RUN(tld_json_obj_add(&req, TLD_JSTR(\"model\", \"inkling-2-mini\")));\n"
-                "RUN(tld_json_obj_add(&req, TLD_JBOOL(\"stream\", 0)));\n"
+                "if(tld_json_obj_add(&req, TLD_JSTR(\"model\", \"inkling-2-mini\")) != TLD_OK) return 1;\n"
+                "if(tld_json_obj_add(&req, TLD_JBOOL(\"stream\", 0)) != TLD_OK) return 1;\n"
                 "tld_json_obj_free(req);",
                 TLD_DOC_ENTRY
         },
-        {       /* 75: tld.h, json */
+        {       /* 69: tld.h, json */
                 "TLD_JSON_COMPACT",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "#define TLD_JSON_COMPACT (-1)",
                 "The indent for compact JSON: tld_json_dump(n, b, TLD_JSON_COMPACT) writes no spaces or\n"
                 "newlines outside strings.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 76: tld.h, json */
+        {       /* 70: tld.h, json */
                 "tld_json_dump, tld_json_dump_arr",
                 "tld.h",
                 "json",
-                "Parse JSON text into a tree (tld_json_parse), build trees with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search and update, and write JSON text (tld_json_dump).",
+                "A JSON tree and everything done to one: parse text into it (tld_json_parse), build it with TLD_JSON_OBJECT and TLD_JSON_ARRAY, read values by path (tld_json_get_*), search, update, deep-copy and write it as text (tld_json_dump). An object (tld_json_obj) maps n keys to values, an array (tld_json_arr) holds n values, and each value (tld_json_val) is tagged with its tld_json_type. Containers own everything below them.",
                 "int tld_json_dump(tld_json_obj *n, tld_strbuf *b,int indent);\n"
                 "int tld_json_dump_arr(tld_json_arr *n, tld_strbuf *b, int indent);",
                 "Append n as JSON text to b (b is not cleared): with indent >= 0, 4 spaces of\n"
@@ -1236,7 +1162,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 77: tld.h, template */
+        {       /* 71: tld.h, template */
                 "tld_template_apply",
                 "tld.h",
                 "template",
@@ -1248,18 +1174,18 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "braces is the key as written (no trimming, 1 to 63 characters). map must not be NULL.\n"
                 "A malformed template (unclosed IF or tag, ELSE or ENDIF without IF, an empty {{}}, an\n"
                 "IF with no name, IFs nested deeper than 512) prints the reason with its byte offset\n"
-                "and returns FAIL with txt unchanged.",
+                "and returns TLD_FAIL with txt unchanged.",
                 "tld_hash *m = NULL;\n"
                 "tld_strbuf *txt = NULL;\n"
-                "RUN(tld_hash_add(&m, \"who\", \"world\"));\n"
-                "RUN(tld_strbuf_alloc(&txt, 64));\n"
-                "RUN(tld_strbuf_append(txt, \"Hello {{who}}{{IF excl}}!{{ENDIF}}\"));\n"
-                "RUN(tld_template_apply(txt, m));        // txt is now \"Hello world\"\n"
+                "if(tld_hash_add(&m, \"who\", \"world\") != TLD_OK) return 1;\n"
+                "if(tld_strbuf_alloc(&txt, 64) != TLD_OK) return 1;\n"
+                "if(tld_strbuf_append(txt, \"Hello {{who}}{{IF excl}}!{{ENDIF}}\") != TLD_OK) return 1;\n"
+                "if(tld_template_apply(txt, m) != TLD_OK) return 1;      // txt is now \"Hello world\"\n"
                 "tld_strbuf_free(txt);\n"
                 "tld_hash_free(m);",
                 TLD_DOC_ENTRY
         },
-        {       /* 78: tld.h, template */
+        {       /* 72: tld.h, template */
                 "tld_template_vars",
                 "tld.h",
                 "template",
@@ -1270,7 +1196,509 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 79: tld.h, rng */
+        {       /* 73: tld.h, ai */
+                "AI_OK, AI_ENOSERVER, AI_EHTTP, AI_EPARSE, AI_ESCHEMA, AI_ENOMODEL, AI_EIO, AI_ENOMEM, AI_EARG",
+                "tld.h",
+                "ai",
+                "Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, \"---- ai: options ----\".",
+                "enum {\n"
+                "    AI_OK = 0,\n"
+                "    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */\n"
+                "    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */\n"
+                "    AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */\n"
+                "    AI_ESCHEMA,   /* valid JSON that does not fit the struct, labels or range   */\n"
+                "    AI_ENOMODEL,  /* the model is not installed on the server                   */\n"
+                "    AI_EIO,       /* cache, review or image file could not be read or written   */\n"
+                "    AI_ENOMEM,    /* out of memory                                              */\n"
+                "    AI_EARG       /* invalid argument (NULL format, n <= 0, ...)                */\n"
+                "};",
+                "Status codes: ai_status() returns the one for this thread's last call.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 74: tld.h, ai: options */
+                "ai_f, ai_i, AI_F, AI_I",
+                "tld.h",
+                "ai: options",
+                "",
+                "typedef struct { int set; double v; } ai_f;   /* optional double: unset is not 0 */\n"
+                "typedef struct { int set; long   v; } ai_i;   /* optional integer */\n"
+                "#define AI_F(x) ((ai_f){1, (x)})\n"
+                "#define AI_I(x) ((ai_i){1, (x)})",
+                "Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so an\n"
+                "unset field differs from 0. Write AI_F(0.2) and AI_I(7).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 75: tld.h, ai: options */
+                "ai_opts",
+                "tld.h",
+                "ai: options",
+                "",
+                "typedef struct {\n"
+                "    const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */\n"
+                "    const char *system;           /* system prompt (LLM calls) */\n"
+                "    ai_f temperature, top_p, min_p;\n"
+                "    ai_i top_k, seed, num_ctx, num_predict;\n"
+                "    const char *const *stop;      /* NULL-terminated stop sequences */\n"
+                "    const char *think;            /* \"true\", \"false\", \"low\", \"medium\", \"high\" */\n"
+                "    const char *keep_alive;       /* \"10m\", \"0\", ... */\n"
+                "    const char *const *images;    /* NULL-terminated image file paths */\n"
+                "    const char *extra_options;    /* raw JSON object merged into \"options\" */\n"
+                "    ai_i dimensions;              /* embeddings: output dimensions, if the model allows */\n"
+                "    int no_truncate;              /* embeddings: fail instead of truncating long input */\n"
+                "    int retries;                  /* extra attempts on malformed output (0 = default 2) */\n"
+                "    int fresh;                    /* 1 = bypass the cache for this call */\n"
+                "    ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */\n"
+                "} ai_opts;",
+                "Per-call options for the *_with calls; every field is optional (0 / NULL / unset).\n"
+                "Text calls (ai_text, ai_fill) use all fields except dimensions and no_truncate, with\n"
+                "unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)\n"
+                "use only model, images and fresh. Embeddings use model, dimensions, no_truncate,\n"
+                "fresh and the \"options\" fields (temperature .. num_predict, stop, extra_options),\n"
+                "think and keep_alive. retries and max_retries apply to ai_fill.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 76: tld.h, ai: options */
+                "AI_OPTS",
+                "tld.h",
+                "ai: options",
+                "",
+                "#define AI_OPTS(...) (&(const ai_opts){__VA_ARGS__})",
+                "AI_OPTS(.temperature = AI_F(0), .seed = AI_I(7)) -> const ai_opts *, pointing to a\n"
+                "compound literal that lives until the end of the enclosing block.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 77: tld.h, ai: program-set defaults */
+                "ai_config, AI_CONFIG",
+                "tld.h",
+                "ai: program-set defaults",
+                "",
+                "typedef struct {\n"
+                "    const char *host;      /* TLD_AI_HOST      e.g. \"http://localhost:11434\" (http:// only) */\n"
+                "    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill                  */\n"
+                "    const char *decider;   /* TLD_AI_DECIDER   decision model: ai_yesno, ai_choose, ai_rate  */\n"
+                "    const char *embedder;  /* TLD_AI_EMBEDDER  embedding model: ai_embed, ai_embed_all       */\n"
+                "    const char *db;        /* TLD_AI_DB        cache file, or \"off\"                          */\n"
+                "    const char *reviews;   /* TLD_AI_REVIEWS   review directory                              */\n"
+                "    ai_i num_ctx;          /* TLD_AI_NUM_CTX   context length for LLM and embedding calls    */\n"
+                "    ai_i timeout;          /* TLD_AI_TIMEOUT   seconds per request                           */\n"
+                "    ai_i fresh;            /* TLD_AI_FRESH     1 = ignore the cache                          */\n"
+                "    ai_i embed_dimensions; /* default output dimensions for embeddings, if the model allows */\n"
+                "    const ai_opts *opts;   /* default options for text calls (system, temperature, seed,\n"
+                "                              stop, think, keep_alive, retries, ...); decisions take only\n"
+                "                              .fresh from it, embeddings .dimensions, .no_truncate, .fresh */\n"
+                "} ai_config;\n"
+                "#define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})",
+                "Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = \"...\", ...). Precedence,\n"
+                "per setting: per-call options > environment > ai_defaults() > built-in. The\n"
+                "environment is read once, at the first call into tld.h.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 78: tld.h, ai: program-set defaults */
+                "ai_defaults",
+                "tld.h",
+                "ai: program-set defaults",
+                "",
+                "int ai_defaults(const ai_config *c);",
+                "Set program-wide defaults: the fields c sets replace the built-in defaults; NULL resets\n"
+                "to the built-ins. Each call replaces the previous call's settings; strings and .opts are\n"
+                "copied. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not\n"
+                "http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 79: tld.h, ai: plain calls */
+                "ai_text, ai_text_with",
+                "tld.h",
+                "ai: plain calls",
+                "",
+                "const char *ai_text(const char *fmt, ...) __attribute__((format(printf, 1, 2)));\n"
+                "const char *ai_text_with(const ai_opts *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));",
+                "Text from the LLM (TLD_AI_LLM, or o->model) for the printf-style prompt fmt. The\n"
+                "string is library memory, valid until ai_reset() (never free it); NULL on failure.\n"
+                "ai_text_with takes per-call options (o may be NULL).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 80: tld.h, ai: plain calls */
+                "ai_yesno, ai_yesno_with",
+                "tld.h",
+                "ai: plain calls",
+                "",
+                "double      ai_yesno(const char *question, const char *state);\n"
+                "double      ai_yesno_with(const ai_opts *o, const char *question, const char *state);",
+                "Probability in [0, 1] that the answer to question about state is yes, from the\n"
+                "decision model (TLD_AI_DECIDER, or o->model); -1 on failure. A state that starts\n"
+                "with '{' and parses as JSON is sent as a JSON object, anything else as text.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 81: tld.h, ai: embeddings */
+                "ai_vec, ai_vecs",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "typedef struct { int dim; const float *x; } ai_vec;              /* x == NULL on failure */\n"
+                "typedef struct { int n, dim; const float *x; } ai_vecs;          /* row i at x + i*dim */",
+                "An embedding of dim floats at x (x == NULL on failure), and n embeddings with row i at\n"
+                "x + i*dim. The floats are library memory, valid until ai_reset(); never free them.\n"
+                "Vectors from different embedding models are not comparable.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 82: tld.h, ai: embeddings */
+                "ai_embed, ai_embed_with",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "ai_vec  ai_embed(const char *text);\n"
+                "ai_vec  ai_embed_with(const ai_opts *o, const char *text);",
+                "The embedding of text from the embedding model (TLD_AI_EMBEDDER, or o->model); .x is\n"
+                "NULL on failure. Long input is truncated unless o->no_truncate is set.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 83: tld.h, ai: embeddings */
+                "ai_embed_all, ai_embed_all_with",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "ai_vecs ai_embed_all(const char *const *texts, int n);           /* one request, n rows */\n"
+                "ai_vecs ai_embed_all_with(const ai_opts *o, const char *const *texts, int n);",
+                "Embeddings of texts[0..n-1] in one request, as n rows; .x is NULL on failure.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 84: tld.h, ai: embeddings */
+                "ai_row",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "#define ai_row(vs, i) ((ai_vec){(vs).dim, (vs).x + (size_t)(i) * (vs).dim})",
+                "Row i of the ai_vecs vs as an ai_vec (no copy, no bounds check).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 85: tld.h, ai: embeddings */
+                "ai_cosine",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "double ai_cosine(ai_vec a, ai_vec b);                            /* -2 if dims differ */",
+                "Cosine similarity of a and b, in [-1, 1]; 0 if either is all zeros; -2 if the\n"
+                "dimensions differ or either .x is NULL. Vectors of 32 or more floats are summed in\n"
+                "single precision: within 1e-6 of the exact value.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 86: tld.h, ai: embeddings */
+                "ai_nearest",
+                "tld.h",
+                "ai: embeddings",
+                "",
+                "int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);",
+                "The k rows of m most similar to q (cosine), best first: row indices into idx and\n"
+                "similarities into score, two arrays of at least k elements. Returns how many were\n"
+                "written (fewer than k when m has fewer rows; 0 on bad input). q is compared with\n"
+                "every row and each score equals ai_cosine of q and that row; this is the search for\n"
+                "embeddings, where a tree (tld_kdtree_nn_search) saves nothing.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 87: tld.h, ai: typed structs filled by an LLM */
+                "ai_kind, ai_field, ai_type, ai_label, ai_labels",
+                "tld.h",
+                "ai: typed structs filled by an LLM",
+                "",
+                "typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool } ai_kind;\n"
+                "typedef struct { const char *name; ai_kind kind; size_t off; const char *desc; } ai_field;\n"
+                "typedef struct { const char *name; size_t size; const ai_field *f; int n; } ai_type;\n"
+                "typedef struct { const char *name; const char *desc; } ai_label;\n"
+                "typedef struct { const char *name; const char *question; const ai_label *labels; int n; } ai_labels;",
+                "Descriptions of a record and of labels: a member's type (ai_kind), one member\n"
+                "(ai_field), a record (ai_type), one choice or scale label (ai_label), and a question\n"
+                "with its labels (ai_labels). AI_STRUCT, AI_CHOICE and AI_SCALE make them at compile\n"
+                "time; a program that learns its schemas at run time (from a file, say) fills them\n"
+                "itself and passes them to ai_fill_dyn, ai_choose_dyn and ai_rate_dyn. size and off\n"
+                "place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 88: tld.h, ai: typed structs filled by an LLM */
+                "AI_STRUCT",
+                "tld.h",
+                "ai: typed structs filled by an LLM",
+                "",
+                "#define AI_STRUCT(name, FIELDS) ...",
+                "AI_STRUCT(name, FIELDS) defines struct name for ai_fill. FIELDS is an X-macro of\n"
+                "X(kind, member, \"description\") entries; kind is str (const char *), num (double), int\n"
+                "(long) or bool (int). The descriptions reach the model in a JSON schema.",
+                "#define FIX(X) X(str, title, \"One-line summary\") X(num, risk, \"Risk 0 to 1\")\n"
+                "AI_STRUCT(fix, FIX)      // struct fix { const char *title; double risk; };",
+                TLD_DOC_ENTRY
+        },
+        {       /* 89: tld.h, ai: decisions: pick one label */
+                "AI_CHOICE",
+                "tld.h",
+                "ai: decisions: pick one label",
+                "",
+                "#define AI_CHOICE(name, question, OPTIONS) ...",
+                "AI_CHOICE(name, question, OPTIONS) defines enum name, one constant per label in order,\n"
+                "and struct name_answer { int ok; enum name value; double confidence; double p[]; }\n"
+                "(p: one probability per label), for ai_choose. OPTIONS is an X-macro of\n"
+                "X(label, \"description\") entries. Labels become bare enum constants, so two choices\n"
+                "cannot share a label (the compiler reports the clash). It also defines name_count, the\n"
+                "number of labels, and name_name(i), label i as a string (\"\" when i is not a label).",
+                "#define TEAM(X) X(bug, \"Software defects\") X(billing, \"Payments and refunds\")\n"
+                "AI_CHOICE(team, \"Which team should handle this?\", TEAM)\n"
+                "// team_count is 2, team_name(billing) is \"billing\"",
+                TLD_DOC_ENTRY
+        },
+        {       /* 90: tld.h, ai: decisions: place on an ordered scale */
+                "AI_SCALE",
+                "tld.h",
+                "ai: decisions: place on an ordered scale",
+                "",
+                "#define AI_SCALE(name, question, LEVELS) ...",
+                "AI_SCALE(name, question, LEVELS) defines enum name, one constant per level from lowest\n"
+                "to highest, and struct name_answer { int ok; enum name level; double score; double\n"
+                "confidence; }, for ai_rate. LEVELS is an X-macro of X(level, \"description\") entries.\n"
+                "score is the model's probability-weighted position, 0 (lowest level) to n-1; level is\n"
+                "score rounded to the nearest level. It also defines name_count, the number of levels,\n"
+                "and name_name(i), level i as a string (\"\" when i is not a level).\n"
+                "\n"
+                "How many levels a scale may have depends on the decision model, and models do not\n"
+                "advertise it: autotrust-jev (the default) needs exactly 6. A count the model rejects\n"
+                "fails with AI_EHTTP and the model's own message in ai_error(), e.g. 'question\n"
+                "\"urgency\": score criteria must contain exactly 6 levels'.",
+                "#define URGENCY(X) X(none, \"No action\") X(someday, \"Within a month\")              \\\n"
+                "                   X(routine, \"Within a week\") X(soon, \"This week\")               \\\n"
+                "                   X(urgent, \"Today\") X(critical, \"Many customers, now\")\n"
+                "AI_SCALE(urgency, \"How urgent is this?\", URGENCY)",
+                TLD_DOC_ENTRY
+        },
+        {       /* 91: tld.h, ai: the calls a program makes */
+                "ai_fill, ai_fill_with",
+                "tld.h",
+                "ai: the calls a program makes",
+                "",
+                "#define ai_fill(out, T, ...) \\\n"
+                "    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), NULL, __VA_ARGS__))\n"
+                "#define ai_fill_with(o, out, T, ...) \\\n"
+                "    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), (o), __VA_ARGS__))",
+                "ai_fill(&s, T, fmt, ...): ask the LLM to fill s, a struct T made by AI_STRUCT, for the\n"
+                "printf-style task fmt. The struct's JSON schema is appended to the prompt; a reply\n"
+                "that does not fit is retried (o->retries, default 2 extra attempts). TLD_OK on success, TLD_FAIL\n"
+                "on failure with s zeroed. Strings in s are library memory until ai_reset(); never free\n"
+                "them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 92: tld.h, ai: the calls a program makes */
+                "ai_choose, ai_choose_with",
+                "tld.h",
+                "ai: the calls a program makes",
+                "",
+                "#define ai_choose(T, state)             T##__choose((state), NULL)\n"
+                "#define ai_choose_with(o, T, state)     T##__choose((state), (o))",
+                "ai_choose(T, state): ask the decision model which label of the choice T (AI_CHOICE)\n"
+                "fits state; returns struct T_answer (struct team_answer for T = team): .ok (0 on\n"
+                "failure), .value, .confidence and .p[label]. A state that starts with '{' and parses as JSON is sent as JSON.\n"
+                "ai_choose_with(o, T, state) takes options (model, images, fresh).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 93: tld.h, ai: the calls a program makes */
+                "ai_rate, ai_rate_with",
+                "tld.h",
+                "ai: the calls a program makes",
+                "",
+                "#define ai_rate(T, state)               T##__rate((state), NULL)\n"
+                "#define ai_rate_with(o, T, state)       T##__rate((state), (o))",
+                "ai_rate(T, state): place state on the scale T (AI_SCALE); returns struct T_answer:\n"
+                ".ok (0 on failure), .score (the model's score), .level (score rounded to the nearest\n"
+                "level and clamped to the scale) and .confidence. ai_rate_with(o, T, state) takes\n"
+                "options (model, images, fresh).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 94: tld.h, ai: descriptions built at run time */
+                "ai_fill_dyn, ai_fill_dyn_with",
+                "tld.h",
+                "ai: descriptions built at run time",
+                "",
+                "const char *ai_fill_dyn(const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));\n"
+                "const char *ai_fill_dyn_with(const ai_opts *o, const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 3, 4)));",
+                "ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai_type\n"
+                "the program filled (size and each off are ignored); the result is the reply, checked\n"
+                "against t, as compact JSON text: one object with exactly t's members, in t's order,\n"
+                "typed as declared (str a string, num a number, int an integer, bool true/false).\n"
+                "Library memory until ai_reset(); NULL on failure. The text can be passed on as the\n"
+                "state of a decision, which sends it as JSON. Retries as ai_fill does.\n"
+                "\n"
+                "Checked before anything is sent (AI_EARG): t->name and every member name are\n"
+                "non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are\n"
+                "distinct; every kind is one of ai_kind.\n"
+                "\n"
+                "ai_fill_dyn_with(o, t, fmt, ...) takes per-call options, as ai_fill_with.",
+                "ai_field f[] = { {.name = \"title\", .kind = AI_T_str, .desc = \"One-line summary\"},\n"
+                "                 {.name = \"risk\",  .kind = AI_T_num, .desc = \"Risk 0 to 1\"} };\n"
+                "ai_type t = { .name = \"fix\", .f = f, .n = 2 };\n"
+                "const char *j = ai_fill_dyn(&t, \"Propose a fix for:\\n%s\", \"The app crashes on start\");\n"
+                "// j: {\"title\":\"...\",\"risk\":0.2}, or NULL",
+                TLD_DOC_ENTRY
+        },
+        {       /* 95: tld.h, ai: descriptions built at run time */
+                "ai_pick",
+                "tld.h",
+                "ai: descriptions built at run time",
+                "",
+                "typedef struct { int ok; int value; double confidence; const double *p; } ai_pick;",
+                "The answer of ai_choose_dyn: .ok (0 on failure, when the rest is 0 and p NULL), the\n"
+                "index of the chosen label in .value, .confidence, and one probability per label in p\n"
+                "(n doubles, library memory until ai_reset()).",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 96: tld.h, ai: descriptions built at run time */
+                "ai_rating",
+                "tld.h",
+                "ai: descriptions built at run time",
+                "",
+                "typedef struct { int ok; int level; double score; double confidence; } ai_rating;",
+                "The answer of ai_rate_dyn: .ok (0 on failure), .score (0 for the first label to n-1\n"
+                "for the last), .level (score rounded to the nearest level and clamped) and\n"
+                ".confidence.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 97: tld.h, ai: descriptions built at run time */
+                "ai_choose_dyn, ai_choose_dyn_with, ai_rate_dyn, ai_rate_dyn_with",
+                "tld.h",
+                "ai: descriptions built at run time",
+                "",
+                "ai_pick   ai_choose_dyn(const ai_labels *c, const char *state);\n"
+                "ai_pick   ai_choose_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);\n"
+                "ai_rating ai_rate_dyn(const ai_labels *c, const char *state);\n"
+                "ai_rating ai_rate_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);",
+                "ai_choose_dyn(c, state): ai_choose for labels described at run time; c->name names the\n"
+                "decision, c->question is asked, and c->labels[0..n-1] are the choices.\n"
+                "ai_rate_dyn(c, state): ai_rate likewise, the labels ordered lowest to highest (the\n"
+                "default decision model needs exactly 6; see AI_SCALE).\n"
+                "\n"
+                "Checked before anything is sent (AI_EARG): c->name and every label name are non-empty\n"
+                "and made of letters, digits, '_' and '-'; label names are distinct; c->question and\n"
+                "every description are non-NULL; c->n >= 2.\n"
+                "\n"
+                "The _with forms take options (model, images, fresh), as ai_choose_with.",
+                "ai_label L[] = { {\"bug\", \"A software defect\"}, {\"billing\", \"Payments and refunds\"} };\n"
+                "ai_labels team = { .name = \"team\", .question = \"Which team?\", .labels = L, .n = 2 };\n"
+                "ai_pick a = ai_choose_dyn(&team, \"The app crashes on start\");\n"
+                "if (a.ok) printf(\"%s %.2f\\n\", L[a.value].name, a.confidence);",
+                TLD_DOC_ENTRY
+        },
+        {       /* 98: tld.h, ai: asking a person */
+                "ai_review",
+                "tld.h",
+                "ai: asking a person",
+                "",
+                "const char *ai_review(const char *what, const char *payload);",
+                "Ask a person (HUMAN REVIEW at the top of this file). The first call writes\n"
+                "TLD_AI_REVIEWS/<key>.json, the\n"
+                "key a hash of what and payload, and returns NULL with ai_status() == AI_OK; so does\n"
+                "every call while the review is open. Once a person has set \"status\" to \"done\" and\n"
+                "\"answer\" to a string, the call returns that answer (library memory). NULL with\n"
+                "another status on errors.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 99: tld.h, ai: errors and the last call */
+                "ai_error",
+                "tld.h",
+                "ai: errors and the last call",
+                "",
+                "const char *ai_error(void);",
+                "The message about this thread's last call: why it failed, or empty after a success\n"
+                "(ai_review leaves a note while a review is open). Valid until the thread's next call.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 100: tld.h, ai: errors and the last call */
+                "ai_status",
+                "tld.h",
+                "ai: errors and the last call",
+                "",
+                "int         ai_status(void);",
+                "The status code (AI_OK, AI_ENOSERVER, ...) of this thread's last call.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 101: tld.h, ai: errors and the last call */
+                "ai_info",
+                "tld.h",
+                "ai: errors and the last call",
+                "",
+                "typedef struct {\n"
+                "    const char *thinking;         /* model's thinking text, if requested */\n"
+                "    long   prompt_tokens, output_tokens;\n"
+                "    double seconds;               /* wall time of the HTTP call, 0 if cached */\n"
+                "    int    from_cache;\n"
+                "    const char *model;            /* model that answered */\n"
+                "    const char *host;             /* server that was asked */\n"
+                "} ai_info;",
+                "Details of a request to the server, from ai_last(). Strings are library memory.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 102: tld.h, ai: errors and the last call */
+                "ai_last",
+                "tld.h",
+                "ai: errors and the last call",
+                "",
+                "const ai_info *ai_last(void);",
+                "Details of the last request this thread sent (or tried to send) to the server.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 103: tld.h, ai: library memory */
+                "ai_fmt",
+                "tld.h",
+                "ai: library memory",
+                "",
+                "const char *ai_fmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));",
+                "sprintf into library memory: the formatted string, valid until ai_reset() (never free\n"
+                "it); NULL on failure.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 104: tld.h, ai: library memory */
+                "ai_reset",
+                "tld.h",
+                "ai: library memory",
+                "",
+                "void        ai_reset(void);",
+                "Free every string and vector the library has returned, in all threads. Call it only\n"
+                "when no thread still uses them; the library keeps working afterwards.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 105: tld.h, ai: parallel work */
+                "ai_parallel",
+                "tld.h",
+                "ai: parallel work",
+                "",
+                "void ai_parallel(int n, int threads, void (*fn)(int i, void *ctx), void *ctx);",
+                "Run fn(i, ctx) for i = 0..n-1 on `threads` threads and wait for all. The calling\n"
+                "thread works too; the calls run concurrently, in no fixed order, and may themselves\n"
+                "call tld.h.",
+                NULL,
+                TLD_DOC_ENTRY
+        },
+        {       /* 106: tld.h, rng */
                 "tld_rng",
                 "tld.h",
                 "rng",
@@ -1281,7 +1709,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 80: tld.h, rng */
+        {       /* 107: tld.h, rng */
                 "tld_rng_dist",
                 "tld.h",
                 "rng",
@@ -1291,7 +1719,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 81: tld.h, rng */
+        {       /* 108: tld.h, rng */
                 "tld_rng_alloc",
                 "tld.h",
                 "rng",
@@ -1304,7 +1732,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 82: tld.h, rng */
+        {       /* 109: tld.h, rng */
                 "tld_rng_split",
                 "tld.h",
                 "rng",
@@ -1316,7 +1744,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 83: tld.h, rng */
+        {       /* 110: tld.h, rng */
                 "tld_rng_set_seed",
                 "tld.h",
                 "rng",
@@ -1327,7 +1755,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 84: tld.h, rng */
+        {       /* 111: tld.h, rng */
                 "tld_rng_free",
                 "tld.h",
                 "rng",
@@ -1337,7 +1765,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 85: tld.h, rng */
+        {       /* 112: tld.h, rng */
                 "tld_rng_double",
                 "tld.h",
                 "rng",
@@ -1349,7 +1777,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 86: tld.h, rng */
+        {       /* 113: tld.h, rng */
                 "tld_rng_gaussian",
                 "tld.h",
                 "rng",
@@ -1361,7 +1789,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 87: tld.h, rng */
+        {       /* 114: tld.h, rng */
                 "tld_rng_gamma",
                 "tld.h",
                 "rng",
@@ -1371,7 +1799,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 88: tld.h, rng */
+        {       /* 115: tld.h, rng */
                 "tld_rng_int",
                 "tld.h",
                 "rng",
@@ -1381,7 +1809,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 89: tld.h, rng */
+        {       /* 116: tld.h, rng */
                 "tld_rng_dist_alloc",
                 "tld.h",
                 "rng",
@@ -1394,7 +1822,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 90: tld.h, rng */
+        {       /* 117: tld.h, rng */
                 "tld_rng_dist_sample",
                 "tld.h",
                 "rng",
@@ -1404,7 +1832,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 91: tld.h, rng */
+        {       /* 118: tld.h, rng */
                 "tld_rng_dist_free",
                 "tld.h",
                 "rng",
@@ -1414,7 +1842,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 92: tld.h, sort */
+        {       /* 119: tld.h, sort */
                 "tld_sort_desc_char, tld_sort_asc_char, tld_sort_desc_int8_t, tld_sort_asc_int8_t, tld_sort_desc_uint8_t, tld_sort_asc_uint8_t, tld_sort_desc_int16_t, tld_sort_asc_int16_t, tld_sort_desc_uint16_t, tld_sort_asc_uint16_t, tld_sort_desc_int32_t, tld_sort_asc_int32_t, tld_sort_desc_uint32_t, tld_sort_asc_uint32_t, tld_sort_desc_int64_t, tld_sort_asc_int64_t, tld_sort_desc_uint64_t, tld_sort_asc_uint64_t, tld_sort_desc_float, tld_sort_asc_float, tld_sort_desc_double, tld_sort_asc_double",
                 "tld.h",
                 "sort",
@@ -1442,11 +1870,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "int tld_sort_desc_double(double *a, int len);\n"
                 "int tld_sort_asc_double(double* a, int len);",
                 "Sort len elements of a in place, descending (sort_desc_*) or ascending (sort_asc_*),\n"
-                "with qsort (not stable). Always OK. Arrays holding NaN have no defined order.",
+                "with qsort (not stable). Always TLD_OK. Arrays holding NaN have no defined order.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 93: tld.h, sort */
+        {       /* 120: tld.h, sort */
                 "TLD_SORT_DESC",
                 "tld.h",
                 "sort",
@@ -1456,7 +1884,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 94: tld.h, sort */
+        {       /* 121: tld.h, sort */
                 "TLD_SORT_ASC",
                 "tld.h",
                 "sort",
@@ -1466,7 +1894,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 95: tld.h, shuffle */
+        {       /* 122: tld.h, shuffle */
                 "tld_shuffle_char, tld_shuffle_int8_t, tld_shuffle_uint8_t, tld_shuffle_int16_t, tld_shuffle_uint16_t, tld_shuffle_int32_t, tld_shuffle_uint32_t, tld_shuffle_int64_t, tld_shuffle_uint64_t, tld_shuffle_float, tld_shuffle_double",
                 "tld.h",
                 "shuffle",
@@ -1482,11 +1910,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "int tld_shuffle_uint64_t(uint64_t *a, int len, struct tld_rng* rng);\n"
                 "int tld_shuffle_float(float *a, int len, struct tld_rng* rng);\n"
                 "int tld_shuffle_double(double *a, int len, struct tld_rng* rng);",
-                "Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always OK.",
+                "Shuffle len elements of a in place, drawing from rng (see tld_rng_alloc). Always TLD_OK.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 96: tld.h, shuffle */
+        {       /* 123: tld.h, shuffle */
                 "TLD_SHUFFLE",
                 "tld.h",
                 "shuffle",
@@ -1496,54 +1924,54 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 97: tld.h, stats */
+        {       /* 124: tld.h, stats */
                 "tld_shannon",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_shannon(double *vec, int n, double *entropy);",
                 "Shannon entropy in bits of the distribution vec[i] / sum(vec) (n >= 1, every\n"
                 "vec[i] >= 0); 0 when all values are 0.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 98: tld.h, stats */
+        {       /* 125: tld.h, stats */
                 "tld_mean",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_mean(double *vec, int n, double *mean);",
                 "Arithmetic mean of n >= 1 values.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 99: tld.h, stats */
+        {       /* 126: tld.h, stats */
                 "tld_pop_variance, tld_sample_variance",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_pop_variance(double *vec, int n, double *variance);\n"
                 "int tld_sample_variance(double *vec, int n, double *variance);",
                 "Variance dividing by n (population, n >= 1) or by n - 1 (sample, n >= 2).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 100: tld.h, stats */
+        {       /* 127: tld.h, stats */
                 "tld_standardise",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_standardise(double *vec, int n, double *mean, double *stdev);",
                 "Standardise vec in place to (x - mean) / sd, with the sample standard deviation;\n"
-                "the mean and sd used come back in *mean and *stdev. FAIL when sd is 0 or n < 2.",
+                "the mean and sd used come back in *mean and *stdev. TLD_FAIL when sd is 0 or n < 2.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 101: tld.h, stats */
+        {       /* 128: tld.h, stats */
                 "tld_sample_covariance, tld_pop_covariance",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_sample_covariance(double *vec_a, double *vec_b, int n, double *cov);\n"
                 "int tld_pop_covariance(double *vec_a, double *vec_b, int n, double *cov);",
                 "Covariance of two arrays of n values, dividing by n - 1 (sample, n >= 2) or by n\n"
@@ -1551,82 +1979,82 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 102: tld.h, stats */
+        {       /* 129: tld.h, stats */
                 "tld_pearson_corr",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_pearson_corr(double *vec_a, double *vec_b, int n, double *corr);",
                 "Pearson correlation of two arrays of n values, in [-1, 1]; 0 when either array is\n"
                 "constant.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 103: tld.h, stats */
+        {       /* 130: tld.h, stats */
                 "tld_sigmoid",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_sigmoid(double x, double *out);",
                 "1 / (1 + exp(-x)) into *out, computed without overflow, for every x: NaN gives NaN,\n"
                 "+inf 1 and -inf 0.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 104: tld.h, stats */
+        {       /* 131: tld.h, stats */
                 "tld_normal_pdf",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_normal_pdf(double x, double mu, double sigma, double* p);",
                 "Density at x of the normal distribution with mean mu and standard deviation\n"
                 "sigma (> 0).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 105: tld.h, stats */
+        {       /* 132: tld.h, stats */
                 "tld_kde_pdf",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_kde_pdf(double *data, int data_len, int n_steps, double ***out);",
                 "Gaussian kernel density estimate of data[0..data_len-1], bandwidth sd * (3n/4)^(-1/5),\n"
                 "evaluated at the centres of n_steps equal bins spanning [min, max] of the data. *out\n"
-                "is a new n_steps x 2 galloc matrix, out[i][0] = x and out[i][1] = density; free with\n"
-                "gfree.",
+                "is a new n_steps x 2 tld_galloc matrix, out[i][0] = x and out[i][1] = density; free with\n"
+                "tld_gfree.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 106: tld.h, stats */
+        {       /* 133: tld.h, stats */
                 "tld_kde_count_pdf",
                 "tld.h",
                 "stats",
-                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density and Gaussian kernel density estimates. Results come back through the last argument.",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_kde_count_pdf(double *data,double* cnt, int data_len, double*** out);",
                 "Weighted kernel density estimate: value data[i] seen cnt[i] (>= 0) times. The density\n"
-                "is evaluated at each data[i]: *out is a new data_len x 2 galloc matrix, out[i][0] =\n"
-                "data[i] and out[i][1] = density; free with gfree.",
+                "is evaluated at each data[i]: *out is a new data_len x 2 tld_galloc matrix, out[i][0] =\n"
+                "data[i] and out[i][1] = density; free with tld_gfree.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 107: tld.h, quantile */
+        {       /* 134: tld.h, stats */
                 "tld_quantile_normalise",
                 "tld.h",
-                "quantile",
-                "Quantile normalisation of the columns of a matrix.",
+                "stats",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_quantile_normalise(double** data, int n, int m);",
                 "Quantile-normalise, in place, the m columns of the n x m matrix data (data[i][j] is\n"
-                "row i, column j; e.g. from galloc(&data, n, m)). Afterwards every column has the same\n"
+                "row i, column j; e.g. from tld_galloc(&data, n, m)). Afterwards every column has the same\n"
                 "distribution: the mean over columns of the sorted values. Tied values in a column\n"
                 "share the mean of their positions. NaN is an error.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 108: tld.h, auc */
+        {       /* 135: tld.h, stats */
                 "tld_auc",
                 "tld.h",
-                "auc",
-                "Area under the ROC curve, and the best score threshold, for 0/1 labels and real-valued scores.",
+                "stats",
+                "Descriptive statistics of double arrays (mean, variance, covariance, Pearson correlation, Shannon entropy, standardising), the sigmoid, the normal density, Gaussian kernel density estimates, quantile normalisation of the columns of a matrix, and the area under the ROC curve with the best score threshold. Results come back through pointer arguments.",
                 "int tld_auc(double *Y, double *Y_hat, int n, double *t, double *auc);",
                 "ROC analysis of n samples: Y[i] is the label (1.0 positive; any other value in [0, 1]\n"
                 "negative), Y_hat[i] the score (higher means more likely positive; no NaN). Both\n"
@@ -1634,10 +2062,10 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "the score nearest the (0, 1) corner of the curve: call Y_hat >= *t positive. Either\n"
                 "output may be NULL when it is not wanted:",
                 "double y[4] = {1, 1, 0, 0}, score[4] = {0.9, 0.4, 0.5, 0.1}, auc;\n"
-                "RUN(tld_auc(y, score, 4, NULL, &auc));      // auc is 0.75",
+                "if(tld_auc(y, score, 4, NULL, &auc) != TLD_OK) return 1;      // auc is 0.75",
                 TLD_DOC_ENTRY
         },
-        {       /* 109: tld.h, logsum */
+        {       /* 136: tld.h, logsum */
                 "tld_logsum_init",
                 "tld.h",
                 "logsum",
@@ -1647,7 +2075,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 110: tld.h, logsum */
+        {       /* 137: tld.h, logsum */
                 "tld_logsum",
                 "tld.h",
                 "logsum",
@@ -1659,7 +2087,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 111: tld.h, logsum */
+        {       /* 138: tld.h, logsum */
                 "tld_nearly_equal_float, tld_nearly_equal_double",
                 "tld.h",
                 "logsum",
@@ -1671,7 +2099,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 112: tld.h, logsum */
+        {       /* 139: tld.h, logsum */
                 "TLD_NEARLY_EQUAL",
                 "tld.h",
                 "logsum",
@@ -1685,52 +2113,52 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 113: tld.h, kdtree */
+        {       /* 140: tld.h, kdtree */
                 "tld_kdtree",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "typedef struct tld_kdtree tld_kdtree;",
                 "Opaque tree; create with tld_kdtree_alloc, free with tld_kdtree_free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 114: tld.h, kdtree */
+        {       /* 141: tld.h, kdtree */
                 "tld_kdtree_alloc",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_alloc(tld_kdtree **tree, int dim);",
                 "Allocate in *tree an empty tree for points of dim (> 0) doubles. Storage grows as\n"
                 "points are added. Free with tld_kdtree_free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 115: tld.h, kdtree */
+        {       /* 142: tld.h, kdtree */
                 "tld_kdtree_free",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "void tld_kdtree_free(tld_kdtree *t);",
                 "Free the tree and all its points; NULL is ignored.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 116: tld.h, kdtree */
+        {       /* 143: tld.h, kdtree */
                 "tld_kdtree_reset",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_reset(tld_kdtree *t);",
                 "Remove every point and keep the memory for reuse.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 117: tld.h, kdtree */
+        {       /* 144: tld.h, kdtree */
                 "tld_kdtree_build",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_build(tld_kdtree *t, double **x, uint32_t *ids, int n);",
                 "Add n points x[i] (each of the tree's dim doubles) with ids[i] and rebuild the tree\n"
                 "balanced. The points are copied; x and ids are not changed. On failure (no memory)\n"
@@ -1738,11 +2166,11 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 118: tld.h, kdtree */
+        {       /* 145: tld.h, kdtree */
                 "tld_kdtree_insert",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_insert(tld_kdtree *t, double *x, uint32_t id);",
                 "Insert one point x (dim doubles) with id (copied). Every 10000 insertions the tree is\n"
                 "rebuilt if its depth is more than 10 levels off the balanced depth. On failure (no\n"
@@ -1750,39 +2178,39 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 119: tld.h, kdtree */
+        {       /* 146: tld.h, kdtree */
                 "tld_kdtree_rebalance",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_rebalance(tld_kdtree *t);",
                 "Rebuild the tree balanced from the points it holds (allocates nothing).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 120: tld.h, kdtree */
+        {       /* 147: tld.h, kdtree */
                 "tld_kdtree_nn_search",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_nn_search(tld_kdtree *t, double *x, uint32_t *id);",
-                "The id of the stored point nearest to x (dim doubles) into *id. FAIL (with an error)\n"
+                "The id of the stored point nearest to x (dim doubles) into *id. TLD_FAIL (with an error)\n"
                 "when the tree is empty.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 121: tld.h, kdtree */
+        {       /* 148: tld.h, kdtree */
                 "tld_kdtree_bf_search",
                 "tld.h",
                 "kdtree",
-                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
+                "A k-d tree of double vectors with caller-chosen ids for nearest-neighbour search by Euclidean distance; points can be built in bulk or inserted one at a time. It is for points of few dimensions: up to about 10 a search visits a small part of the tree, from about 16 it visits most of the points and is no faster than comparing them all. For embeddings (hundreds of dimensions) use ai_nearest. Not locked: changing a tree (alloc, build, insert, rebalance, reset) needs it to itself, but searches only read it and may run at the same time.",
                 "int tld_kdtree_bf_search(tld_kdtree *t, double *x, uint32_t *id);",
-                "Brute force: the id of the stored point nearest to x, comparing every point; FAIL\n"
+                "Brute force: the id of the stored point nearest to x, comparing every point; TLD_FAIL\n"
                 "(with an error) when the tree is empty. For checking tld_kdtree_nn_search.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 122: tld.h, bpm */
+        {       /* 149: tld.h, bpm */
                 "tld_bpm",
                 "tld.h",
                 "bpm",
@@ -1793,7 +2221,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 123: tld.h, bpm */
+        {       /* 150: tld.h, bpm */
                 "tld_bpm_hit",
                 "tld.h",
                 "bpm",
@@ -1808,7 +2236,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 124: tld.h, bpm */
+        {       /* 151: tld.h, bpm */
                 "TLD_BPM_NOCASE, TLD_BPM_PLAIN",
                 "tld.h",
                 "bpm",
@@ -1821,7 +2249,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 125: tld.h, bpm */
+        {       /* 152: tld.h, bpm */
                 "tld_bpm_alloc",
                 "tld.h",
                 "bpm",
@@ -1834,7 +2262,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 126: tld.h, bpm */
+        {       /* 153: tld.h, bpm */
                 "tld_bpm_free",
                 "tld.h",
                 "bpm",
@@ -1844,7 +2272,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 127: tld.h, bpm */
+        {       /* 154: tld.h, bpm */
                 "tld_bpm_best",
                 "tld.h",
                 "bpm",
@@ -1857,14 +2285,13 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "tld_bpm *b = NULL;\n"
                 "tld_bpm_hit h;\n"
                 "const char text[] = \"a call to tld_json_get_string\";\n"
-                "RUN(tld_bpm_alloc(&b, \"tld_jsn_get_str\", 15, 0));\n"
-                "RUN(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h));\n"
-                "ASSERT(h.dist == 1 && h.start == 10 && h.end == 26, \"got %d at [%lld, %lld)\", h.dist,\n"
-                "       (long long)h.start, (long long)h.end);\n"
+                "if(tld_bpm_alloc(&b, \"tld_jsn_get_str\", 15, 0) != TLD_OK) return 1;\n"
+                "if(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &h) != TLD_OK) return 1;\n"
+                "if(h.dist != 1 || h.start != 10 || h.end != 26) return 1;      // 1 edit, at [10, 26)\n"
                 "tld_bpm_free(b);",
                 TLD_DOC_ENTRY
         },
-        {       /* 128: tld.h, bpm */
+        {       /* 155: tld.h, bpm */
                 "tld_bpm_find",
                 "tld.h",
                 "bpm",
@@ -1872,7 +2299,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits);",
                 "Every match with at most k (>= 0) edits in the len (>= 0) bytes at text, in order, none\n"
                 "overlapping another: *hits (which must be NULL) gets an array of *n_hits matches, freed\n"
-                "with MFREE, or stays NULL when there are none. A match ends where the distance is\n"
+                "with free(), or stays NULL when there are none. A match ends where the distance is\n"
                 "smallest locally and starts where the longest stretch of text with that distance does;\n"
                 "where two such matches overlap, the one with the smaller distance is kept (then the\n"
                 "one that starts first, then the longer one), deciding from left to right. k above the\n"
@@ -1881,16 +2308,16 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "tld_bpm_hit *hits = NULL;\n"
                 "int64_t n = 0;\n"
                 "const char text[] = \"colour, color or colr\";\n"
-                "RUN(tld_bpm_alloc(&b, \"color\", 5, 0));\n"
-                "RUN(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n));\n"
-                "ASSERT(n == 3, \"got %lld matches\", (long long)n);\n"
-                "ASSERT(hits[1].start == 8 && hits[1].end == 13 && hits[1].dist == 0, \"not color\");\n"
-                "ASSERT(hits[2].start == 17 && hits[2].end == 21 && hits[2].dist == 1, \"not colr\");\n"
-                "MFREE(hits);\n"
+                "if(tld_bpm_alloc(&b, \"color\", 5, 0) != TLD_OK) return 1;\n"
+                "if(tld_bpm_find(b, text, (int64_t)(sizeof text - 1), 1, &hits, &n) != TLD_OK) return 1;\n"
+                "if(n != 3) return 1;\n"
+                "if(hits[1].start != 8 || hits[1].end != 13 || hits[1].dist != 0) return 1;      // \"color\"\n"
+                "if(hits[2].start != 17 || hits[2].end != 21 || hits[2].dist != 1) return 1;     // \"colr\"\n"
+                "free(hits);\n"
                 "tld_bpm_free(b);",
                 TLD_DOC_ENTRY
         },
-        {       /* 129: tld.h, bpm */
+        {       /* 156: tld.h, bpm */
                 "tld_bpm_distance",
                 "tld.h",
                 "bpm",
@@ -1904,13 +2331,13 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "of at most 64 bytes the call allocates nothing.",
                 "tld_bpm *b = NULL;\n"
                 "int d = -1;\n"
-                "RUN(tld_bpm_alloc(&b, \"kitten\", 6, 0));\n"
-                "RUN(tld_bpm_distance(b, \"sitting\", 7, &d));\n"
-                "ASSERT(d == 3, \"got %d\", d);\n"
+                "if(tld_bpm_alloc(&b, \"kitten\", 6, 0) != TLD_OK) return 1;\n"
+                "if(tld_bpm_distance(b, \"sitting\", 7, &d) != TLD_OK) return 1;\n"
+                "if(d != 3) return 1;      // 3 edits\n"
                 "tld_bpm_free(b);",
                 TLD_DOC_ENTRY
         },
-        {       /* 130: tld.h, bpm */
+        {       /* 157: tld.h, bpm */
                 "tld_bpm_kernel",
                 "tld.h",
                 "bpm",
@@ -1922,7 +2349,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 131: tld.h, tpool */
+        {       /* 158: tld.h, tpool */
                 "tld_thread_pool",
                 "tld.h",
                 "tpool",
@@ -1932,7 +2359,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 132: tld.h, tpool */
+        {       /* 159: tld.h, tpool */
                 "tld_thread_pool_stop_all",
                 "tld.h",
                 "tpool",
@@ -1945,7 +2372,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 133: tld.h, tpool */
+        {       /* 160: tld.h, tpool */
                 "tld_thread_pool_alloc",
                 "tld.h",
                 "tpool",
@@ -1957,7 +2384,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 134: tld.h, tpool */
+        {       /* 161: tld.h, tpool */
                 "tld_thread_pool_add",
                 "tld.h",
                 "tpool",
@@ -1966,26 +2393,26 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in\n"
                 "[0, n_threads). start and end are passed through (e.g. a slice of an index range).\n"
                 "Thread-safe; may be called from inside a job. Once the pool has stopped (time limit\n"
-                "or tld_thread_pool_stop_all) the job is refused: FAIL without a message, and data is still\n"
+                "or tld_thread_pool_stop_all) the job is refused: TLD_FAIL without a message, and data is still\n"
                 "the caller's to free.",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 135: tld.h, tpool */
+        {       /* 162: tld.h, tpool */
                 "tld_thread_pool_wait",
                 "tld.h",
                 "tpool",
                 "A pthread pool. Jobs func(pool, data, start, end, thread_id) are queued with tld_thread_pool_add and run in FIFO order by a fixed set of worker threads; optional time limit and a program-wide stop (tld_thread_pool_stop_all).",
                 "int tld_thread_pool_wait(tld_thread_pool *p);",
                 "Block until the queue is empty and no job is running (after a stop: until every\n"
-                "worker has exited). OK when every job added to the pool has run; FAIL, without a\n"
+                "worker has exited). TLD_OK when every job added to the pool has run; TLD_FAIL, without a\n"
                 "message, when a stop refused or abandoned jobs (they did not run, so whatever they\n"
                 "would have done or freed did not happen). A running pool can take more jobs\n"
-                "afterwards. NULL is ignored (OK).",
+                "afterwards. NULL is ignored (TLD_OK).",
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 136: tld.h, tpool */
+        {       /* 163: tld.h, tpool */
                 "tld_thread_pool_free",
                 "tld.h",
                 "tpool",
@@ -1996,512 +2423,36 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_ENTRY
         },
-        {       /* 137: tld_ai.h, general */
-                "AI_VERSION",
-                "tld_ai.h",
-                "general",
+        {       /* 164: tld.h, Modules */
+                "tld.h: Modules",
+                "tld.h",
                 "",
-                "#define AI_VERSION \"0.4.0\"",
-                "Version of tld_ai.h.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 138: tld_ai.h, status codes (ai_status) */
-                "AI_OK, AI_ENOSERVER, AI_EHTTP, AI_EPARSE, AI_ESCHEMA, AI_ENOMODEL, AI_EIO, AI_ENOMEM, AI_EARG",
-                "tld_ai.h",
-                "status codes (ai_status)",
                 "",
-                "enum {\n"
-                "    AI_OK = 0,\n"
-                "    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */\n"
-                "    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */\n"
-                "    AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */\n"
-                "    AI_ESCHEMA,   /* valid JSON that does not fit the struct, labels or range   */\n"
-                "    AI_ENOMODEL,  /* the model is not installed on the server                   */\n"
-                "    AI_EIO,       /* cache, review or image file could not be read or written   */\n"
-                "    AI_ENOMEM,    /* out of memory                                              */\n"
-                "    AI_EARG       /* invalid argument (NULL format, n <= 0, ...)                */\n"
-                "};",
-                "Status codes: ai_status() returns the one for this thread's last call.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 139: tld_ai.h, options */
-                "ai_f, ai_i, AI_F, AI_I",
-                "tld_ai.h",
-                "options",
                 "",
-                "typedef struct { int set; double v; } ai_f;   /* optional double: unset is not 0 */\n"
-                "typedef struct { int set; long   v; } ai_i;   /* optional integer */\n"
-                "#define AI_F(x) ((ai_f){1, (x)})\n"
-                "#define AI_I(x) ((ai_i){1, (x)})",
-                "Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so an\n"
-                "unset field differs from 0. Write AI_F(0.2) and AI_I(7).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 140: tld_ai.h, options */
-                "ai_opts",
-                "tld_ai.h",
-                "options",
-                "",
-                "typedef struct {\n"
-                "    const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */\n"
-                "    const char *system;           /* system prompt (LLM calls) */\n"
-                "    ai_f temperature, top_p, min_p;\n"
-                "    ai_i top_k, seed, num_ctx, num_predict;\n"
-                "    const char *const *stop;      /* NULL-terminated stop sequences */\n"
-                "    const char *think;            /* \"true\", \"false\", \"low\", \"medium\", \"high\" */\n"
-                "    const char *keep_alive;       /* \"10m\", \"0\", ... */\n"
-                "    const char *const *images;    /* NULL-terminated image file paths */\n"
-                "    const char *extra_options;    /* raw JSON object merged into \"options\" */\n"
-                "    ai_i dimensions;              /* embeddings: output dimensions, if the model allows */\n"
-                "    int no_truncate;              /* embeddings: fail instead of truncating long input */\n"
-                "    int retries;                  /* extra attempts on malformed output (0 = default 2) */\n"
-                "    int fresh;                    /* 1 = bypass the cache for this call */\n"
-                "    ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */\n"
-                "} ai_opts;",
-                "Per-call options for the *_with calls; every field is optional (0 / NULL / unset).\n"
-                "Text calls (ai_text, ai_fill) use all fields except dimensions and no_truncate, with\n"
-                "unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)\n"
-                "use only model, images and fresh. Embeddings use model, dimensions, no_truncate,\n"
-                "fresh and the \"options\" fields (temperature .. num_predict, stop, extra_options),\n"
-                "think and keep_alive. retries and max_retries apply to ai_fill.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 141: tld_ai.h, options */
-                "AI_OPTS",
-                "tld_ai.h",
-                "options",
-                "",
-                "#define AI_OPTS(...) (&(const ai_opts){__VA_ARGS__})",
-                "AI_OPTS(.temperature = AI_F(0), .seed = AI_I(7)) -> const ai_opts *, pointing to a\n"
-                "compound literal that lives until the end of the enclosing block.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 142: tld_ai.h, program-set defaults */
-                "ai_config, AI_CONFIG",
-                "tld_ai.h",
-                "program-set defaults",
-                "",
-                "typedef struct {\n"
-                "    const char *host;      /* TLD_AI_HOST      e.g. \"http://localhost:11434\" (http:// only) */\n"
-                "    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill                  */\n"
-                "    const char *decider;   /* TLD_AI_DECIDER   decision model: ai_yesno, ai_choose, ai_rate  */\n"
-                "    const char *embedder;  /* TLD_AI_EMBEDDER  embedding model: ai_embed, ai_embed_all       */\n"
-                "    const char *db;        /* TLD_AI_DB        cache file, or \"off\"                          */\n"
-                "    const char *reviews;   /* TLD_AI_REVIEWS   review directory                              */\n"
-                "    ai_i num_ctx;          /* TLD_AI_NUM_CTX   context length for LLM and embedding calls    */\n"
-                "    ai_i timeout;          /* TLD_AI_TIMEOUT   seconds per request                           */\n"
-                "    ai_i fresh;            /* TLD_AI_FRESH     1 = ignore the cache                          */\n"
-                "    ai_i embed_dimensions; /* default output dimensions for embeddings, if the model allows */\n"
-                "    const ai_opts *opts;   /* default options for text calls (system, temperature, seed,\n"
-                "                              stop, think, keep_alive, retries, ...); decisions take only\n"
-                "                              .fresh from it, embeddings .dimensions, .no_truncate, .fresh */\n"
-                "} ai_config;\n"
-                "#define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})",
-                "Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = \"...\", ...). Precedence,\n"
-                "per setting: per-call options > environment > ai_defaults() > built-in. The\n"
-                "environment is read once, at the first call into tld_ai.h.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 143: tld_ai.h, program-set defaults */
-                "ai_defaults",
-                "tld_ai.h",
-                "program-set defaults",
-                "",
-                "int ai_defaults(const ai_config *c);",
-                "Set program-wide defaults: the fields c sets replace the built-in defaults; NULL resets\n"
-                "to the built-ins. Each call replaces the previous call's settings; strings and .opts are\n"
-                "copied. 0 on success, -1 with ai_status()/ai_error(); an invalid call (host not\n"
-                "http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 144: tld_ai.h, plain calls */
-                "ai_text, ai_text_with",
-                "tld_ai.h",
-                "plain calls",
-                "",
-                "const char *ai_text(const char *fmt, ...) __attribute__((format(printf, 1, 2)));\n"
-                "const char *ai_text_with(const ai_opts *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));",
-                "Text from the LLM (TLD_AI_LLM, or o->model) for the printf-style prompt fmt. The\n"
-                "string is library memory, valid until ai_reset() (never free it); NULL on failure.\n"
-                "ai_text_with takes per-call options (o may be NULL).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 145: tld_ai.h, plain calls */
-                "ai_yesno, ai_yesno_with",
-                "tld_ai.h",
-                "plain calls",
-                "",
-                "double      ai_yesno(const char *question, const char *state);\n"
-                "double      ai_yesno_with(const ai_opts *o, const char *question, const char *state);",
-                "Probability in [0, 1] that the answer to question about state is yes, from the\n"
-                "decision model (TLD_AI_DECIDER, or o->model); -1 on failure. A state that starts\n"
-                "with '{' and parses as JSON is sent as a JSON object, anything else as text.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 146: tld_ai.h, embeddings */
-                "ai_vec, ai_vecs",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "typedef struct { int dim; const float *x; } ai_vec;              /* x == NULL on failure */\n"
-                "typedef struct { int n, dim; const float *x; } ai_vecs;          /* row i at x + i*dim */",
-                "An embedding of dim floats at x (x == NULL on failure), and n embeddings with row i at\n"
-                "x + i*dim. The floats are library memory, valid until ai_reset(); never free them.\n"
-                "Vectors from different embedding models are not comparable.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 147: tld_ai.h, embeddings */
-                "ai_embed, ai_embed_with",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "ai_vec  ai_embed(const char *text);\n"
-                "ai_vec  ai_embed_with(const ai_opts *o, const char *text);",
-                "The embedding of text from the embedding model (TLD_AI_EMBEDDER, or o->model); .x is\n"
-                "NULL on failure. Long input is truncated unless o->no_truncate is set.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 148: tld_ai.h, embeddings */
-                "ai_embed_all, ai_embed_all_with",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "ai_vecs ai_embed_all(const char *const *texts, int n);           /* one request, n rows */\n"
-                "ai_vecs ai_embed_all_with(const ai_opts *o, const char *const *texts, int n);",
-                "Embeddings of texts[0..n-1] in one request, as n rows; .x is NULL on failure.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 149: tld_ai.h, embeddings */
-                "ai_row",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "#define ai_row(vs, i) ((ai_vec){(vs).dim, (vs).x + (size_t)(i) * (vs).dim})",
-                "Row i of the ai_vecs vs as an ai_vec (no copy, no bounds check).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 150: tld_ai.h, embeddings */
-                "ai_cosine",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "double ai_cosine(ai_vec a, ai_vec b);                            /* -2 if dims differ */",
-                "Cosine similarity of a and b, in [-1, 1]; 0 if either is all zeros; -2 if the\n"
-                "dimensions differ or either .x is NULL.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 151: tld_ai.h, embeddings */
-                "ai_nearest",
-                "tld_ai.h",
-                "embeddings",
-                "",
-                "int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);",
-                "The k rows of m most similar to q (cosine), best first: row indices into idx and\n"
-                "similarities into score, two arrays of at least k elements. Returns how many were\n"
-                "written (fewer than k when m has fewer rows; 0 on bad input).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 152: tld_ai.h, typed structs filled by an LLM */
-                "ai_kind, ai_field, ai_type, ai_label, ai_labels",
-                "tld_ai.h",
-                "typed structs filled by an LLM",
-                "",
-                "typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool } ai_kind;\n"
-                "typedef struct { const char *name; ai_kind kind; size_t off; const char *desc; } ai_field;\n"
-                "typedef struct { const char *name; size_t size; const ai_field *f; int n; } ai_type;\n"
-                "typedef struct { const char *name; const char *desc; } ai_label;\n"
-                "typedef struct { const char *name; const char *question; const ai_label *labels; int n; } ai_labels;",
-                "Descriptions of a record and of labels: a member's type (ai_kind), one member\n"
-                "(ai_field), a record (ai_type), one choice or scale label (ai_label), and a question\n"
-                "with its labels (ai_labels). AI_STRUCT, AI_CHOICE and AI_SCALE make them at compile\n"
-                "time; a program that learns its schemas at run time (from a file, say) fills them\n"
-                "itself and passes them to ai_fill_dyn, ai_choose_dyn and ai_rate_dyn. size and off\n"
-                "place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 153: tld_ai.h, typed structs filled by an LLM */
-                "AI_STRUCT",
-                "tld_ai.h",
-                "typed structs filled by an LLM",
-                "",
-                "#define AI_STRUCT(name, FIELDS) ...",
-                "AI_STRUCT(name, FIELDS) defines struct name for ai_fill. FIELDS is an X-macro of\n"
-                "X(kind, member, \"description\") entries; kind is str (const char *), num (double), int\n"
-                "(long) or bool (int). The descriptions reach the model in a JSON schema.",
-                "#define FIX(X) X(str, title, \"One-line summary\") X(num, risk, \"Risk 0 to 1\")\n"
-                "AI_STRUCT(fix, FIX)      // struct fix { const char *title; double risk; };",
-                TLD_DOC_ENTRY
-        },
-        {       /* 154: tld_ai.h, decisions: pick one label */
-                "AI_CHOICE",
-                "tld_ai.h",
-                "decisions: pick one label",
-                "",
-                "#define AI_CHOICE(name, question, OPTIONS) ...",
-                "AI_CHOICE(name, question, OPTIONS) defines enum name, one constant per label in order,\n"
-                "and struct name_answer { int ok; enum name value; double confidence; double p[]; }\n"
-                "(p: one probability per label), for ai_choose. OPTIONS is an X-macro of\n"
-                "X(label, \"description\") entries. Labels become bare enum constants, so two choices\n"
-                "cannot share a label (the compiler reports the clash).",
-                "#define TEAM(X) X(bug, \"Software defects\") X(billing, \"Payments and refunds\")\n"
-                "AI_CHOICE(team, \"Which team should handle this?\", TEAM)",
-                TLD_DOC_ENTRY
-        },
-        {       /* 155: tld_ai.h, decisions: place on an ordered scale */
-                "AI_SCALE",
-                "tld_ai.h",
-                "decisions: place on an ordered scale",
-                "",
-                "#define AI_SCALE(name, question, LEVELS) ...",
-                "AI_SCALE(name, question, LEVELS) defines enum name, one constant per level from lowest\n"
-                "to highest, and struct name_answer { int ok; enum name level; double score; double\n"
-                "confidence; }, for ai_rate. LEVELS is an X-macro of X(level, \"description\") entries.\n"
-                "score is the model's probability-weighted position, 0 (lowest level) to n-1; level is\n"
-                "score rounded to the nearest level.\n"
+                "In this order, in the declarations and again in the implementation:\n"
                 "\n"
-                "How many levels a scale may have depends on the decision model, and models do not\n"
-                "advertise it: autotrust-jev (the default) needs exactly 6. A count the model rejects\n"
-                "fails with AI_EHTTP and the model's own message in ai_error(), e.g. 'question\n"
-                "\"urgency\": score criteria must contain exactly 6 levels'.",
-                "#define URGENCY(X) X(none, \"No action\") X(someday, \"Within a month\")              \\\n"
-                "                   X(routine, \"Within a week\") X(soon, \"This week\")               \\\n"
-                "                   X(urgent, \"Today\") X(critical, \"Many customers, now\")\n"
-                "AI_SCALE(urgency, \"How urgent is this?\", URGENCY)",
-                TLD_DOC_ENTRY
-        },
-        {       /* 156: tld_ai.h, the calls a program makes */
-                "ai_fill, ai_fill_with",
-                "tld_ai.h",
-                "the calls a program makes",
-                "",
-                "#define ai_fill(out, T, ...) \\\n"
-                "    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), NULL, __VA_ARGS__))\n"
-                "#define ai_fill_with(o, out, T, ...) \\\n"
-                "    (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), (o), __VA_ARGS__))",
-                "ai_fill(&s, T, fmt, ...): ask the LLM to fill s, a struct T made by AI_STRUCT, for the\n"
-                "printf-style task fmt. The struct's JSON schema is appended to the prompt; a reply\n"
-                "that does not fit is retried (o->retries, default 2 extra attempts). 0 on success, -1\n"
-                "on failure with s zeroed. Strings in s are library memory until ai_reset(); never free\n"
-                "them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options.",
+                "  basics    core      TLD_OK and TLD_FAIL; log, warning and error messages\n"
+                "            alloc     tld_galloc: typed arrays and matrices that know their size\n"
+                "            string    tld_strbuf, a growable string\n"
+                "            path      file and directory checks, path names, the command line\n"
+                "            timing    a stopwatch\n"
+                "  data      bitfield  fixed-length bit sets\n"
+                "            hash      a string-to-string hash map\n"
+                "            json      parse, build, read, update and write JSON\n"
+                "            template  fill {{name}} placeholders in text\n"
+                "  models    ai        text, typed structs, decisions and embeddings from local models\n"
+                "  numerics  rng       random numbers and sampling from a distribution\n"
+                "            sort      sort arrays of any numeric type\n"
+                "            shuffle   shuffle arrays of any numeric type\n"
+                "            stats     mean, variance, correlation, entropy, density, AUC\n"
+                "            logsum    probabilities stored as logarithms\n"
+                "  search    kdtree    nearest neighbours among points of few dimensions\n"
+                "            bpm       approximate string search\n"
+                "  threads   tpool     a thread pool",
                 NULL,
-                TLD_DOC_ENTRY
+                TLD_DOC_SECTION
         },
-        {       /* 157: tld_ai.h, the calls a program makes */
-                "ai_choose, ai_choose_with",
-                "tld_ai.h",
-                "the calls a program makes",
-                "",
-                "#define ai_choose(T, state)             T##__choose((state), NULL)\n"
-                "#define ai_choose_with(o, T, state)     T##__choose((state), (o))",
-                "ai_choose(T, state): ask the decision model which label of the choice T (AI_CHOICE)\n"
-                "fits state; returns struct T_answer (struct team_answer for T = team): .ok (0 on\n"
-                "failure), .value, .confidence and .p[label]. A state that starts with '{' and parses as JSON is sent as JSON.\n"
-                "ai_choose_with(o, T, state) takes options (model, images, fresh).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 158: tld_ai.h, the calls a program makes */
-                "ai_rate, ai_rate_with",
-                "tld_ai.h",
-                "the calls a program makes",
-                "",
-                "#define ai_rate(T, state)               T##__rate((state), NULL)\n"
-                "#define ai_rate_with(o, T, state)       T##__rate((state), (o))",
-                "ai_rate(T, state): place state on the scale T (AI_SCALE); returns struct T_answer:\n"
-                ".ok (0 on failure), .score (the model's score), .level (score rounded to the nearest\n"
-                "level and clamped to the scale) and .confidence. ai_rate_with(o, T, state) takes\n"
-                "options (model, images, fresh).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 159: tld_ai.h, descriptions built at run time */
-                "ai_fill_dyn, ai_fill_dyn_with",
-                "tld_ai.h",
-                "descriptions built at run time",
-                "",
-                "const char *ai_fill_dyn(const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));\n"
-                "const char *ai_fill_dyn_with(const ai_opts *o, const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 3, 4)));",
-                "ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai_type\n"
-                "the program filled (size and each off are ignored); the result is the reply, checked\n"
-                "against t, as compact JSON text: one object with exactly t's members, in t's order,\n"
-                "typed as declared (str a string, num a number, int an integer, bool true/false).\n"
-                "Library memory until ai_reset(); NULL on failure. The text can be passed on as the\n"
-                "state of a decision, which sends it as JSON. Retries as ai_fill does.\n"
-                "\n"
-                "Checked before anything is sent (AI_EARG): t->name and every member name are\n"
-                "non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are\n"
-                "distinct; every kind is one of ai_kind.\n"
-                "\n"
-                "ai_fill_dyn_with(o, t, fmt, ...) takes per-call options, as ai_fill_with.",
-                "ai_field f[] = { {.name = \"title\", .kind = AI_T_str, .desc = \"One-line summary\"},\n"
-                "                 {.name = \"risk\",  .kind = AI_T_num, .desc = \"Risk 0 to 1\"} };\n"
-                "ai_type t = { .name = \"fix\", .f = f, .n = 2 };\n"
-                "const char *j = ai_fill_dyn(&t, \"Propose a fix for:\\n%s\", \"The app crashes on start\");\n"
-                "// j: {\"title\":\"...\",\"risk\":0.2}, or NULL",
-                TLD_DOC_ENTRY
-        },
-        {       /* 160: tld_ai.h, descriptions built at run time */
-                "ai_pick",
-                "tld_ai.h",
-                "descriptions built at run time",
-                "",
-                "typedef struct { int ok; int value; double confidence; const double *p; } ai_pick;",
-                "The answer of ai_choose_dyn: .ok (0 on failure, when the rest is 0 and p NULL), the\n"
-                "index of the chosen label in .value, .confidence, and one probability per label in p\n"
-                "(n doubles, library memory until ai_reset()).",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 161: tld_ai.h, descriptions built at run time */
-                "ai_rating",
-                "tld_ai.h",
-                "descriptions built at run time",
-                "",
-                "typedef struct { int ok; int level; double score; double confidence; } ai_rating;",
-                "The answer of ai_rate_dyn: .ok (0 on failure), .score (0 for the first label to n-1\n"
-                "for the last), .level (score rounded to the nearest level and clamped) and\n"
-                ".confidence.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 162: tld_ai.h, descriptions built at run time */
-                "ai_choose_dyn, ai_choose_dyn_with, ai_rate_dyn, ai_rate_dyn_with",
-                "tld_ai.h",
-                "descriptions built at run time",
-                "",
-                "ai_pick   ai_choose_dyn(const ai_labels *c, const char *state);\n"
-                "ai_pick   ai_choose_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);\n"
-                "ai_rating ai_rate_dyn(const ai_labels *c, const char *state);\n"
-                "ai_rating ai_rate_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);",
-                "ai_choose_dyn(c, state): ai_choose for labels described at run time; c->name names the\n"
-                "decision, c->question is asked, and c->labels[0..n-1] are the choices.\n"
-                "ai_rate_dyn(c, state): ai_rate likewise, the labels ordered lowest to highest (the\n"
-                "default decision model needs exactly 6; see AI_SCALE).\n"
-                "\n"
-                "Checked before anything is sent (AI_EARG): c->name and every label name are non-empty\n"
-                "and made of letters, digits, '_' and '-'; label names are distinct; c->question and\n"
-                "every description are non-NULL; c->n >= 2.\n"
-                "\n"
-                "The _with forms take options (model, images, fresh), as ai_choose_with.",
-                "ai_label L[] = { {\"bug\", \"A software defect\"}, {\"billing\", \"Payments and refunds\"} };\n"
-                "ai_labels team = { .name = \"team\", .question = \"Which team?\", .labels = L, .n = 2 };\n"
-                "ai_pick a = ai_choose_dyn(&team, \"The app crashes on start\");\n"
-                "if (a.ok) printf(\"%s %.2f\\n\", L[a.value].name, a.confidence);",
-                TLD_DOC_ENTRY
-        },
-        {       /* 163: tld_ai.h, asking a person */
-                "ai_review",
-                "tld_ai.h",
-                "asking a person",
-                "",
-                "const char *ai_review(const char *what, const char *payload);",
-                "Ask a person (see Human review above). The first call writes TLD_AI_REVIEWS/<key>.json, the\n"
-                "key a hash of what and payload, and returns NULL with ai_status() == AI_OK; so does\n"
-                "every call while the review is open. Once a person has set \"status\" to \"done\" and\n"
-                "\"answer\" to a string, the call returns that answer (library memory). NULL with\n"
-                "another status on errors.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 164: tld_ai.h, errors and the last call */
-                "ai_error",
-                "tld_ai.h",
-                "errors and the last call",
-                "",
-                "const char *ai_error(void);",
-                "The message about this thread's last call: why it failed, or empty after a success\n"
-                "(ai_review leaves a note while a review is open). Valid until the thread's next call.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 165: tld_ai.h, errors and the last call */
-                "ai_status",
-                "tld_ai.h",
-                "errors and the last call",
-                "",
-                "int         ai_status(void);",
-                "The status code (AI_OK, AI_ENOSERVER, ...) of this thread's last call.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 166: tld_ai.h, errors and the last call */
-                "ai_info",
-                "tld_ai.h",
-                "errors and the last call",
-                "",
-                "typedef struct {\n"
-                "    const char *thinking;         /* model's thinking text, if requested */\n"
-                "    long   prompt_tokens, output_tokens;\n"
-                "    double seconds;               /* wall time of the HTTP call, 0 if cached */\n"
-                "    int    from_cache;\n"
-                "    const char *model;            /* model that answered */\n"
-                "    const char *host;             /* server that was asked */\n"
-                "} ai_info;",
-                "Details of a request to the server, from ai_last(). Strings are library memory.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 167: tld_ai.h, errors and the last call */
-                "ai_last",
-                "tld_ai.h",
-                "errors and the last call",
-                "",
-                "const ai_info *ai_last(void);",
-                "Details of the last request this thread sent (or tried to send) to the server.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 168: tld_ai.h, library memory */
-                "ai_fmt",
-                "tld_ai.h",
-                "library memory",
-                "",
-                "const char *ai_fmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));",
-                "sprintf into library memory: the formatted string, valid until ai_reset() (never free\n"
-                "it); NULL on failure.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 169: tld_ai.h, library memory */
-                "ai_reset",
-                "tld_ai.h",
-                "library memory",
-                "",
-                "void        ai_reset(void);",
-                "Free every string and vector the library has returned, in all threads. Call it only\n"
-                "when no thread still uses them; the library keeps working afterwards.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 170: tld_ai.h, parallel work */
-                "ai_parallel",
-                "tld_ai.h",
-                "parallel work",
-                "",
-                "void ai_parallel(int n, int threads, void (*fn)(int i, void *ctx), void *ctx);",
-                "Run fn(i, ctx) for i = 0..n-1 on `threads` threads and wait for all. The calling\n"
-                "thread works too; the calls run concurrently, in no fixed order, and may themselves\n"
-                "call tld_ai.h.",
-                NULL,
-                TLD_DOC_ENTRY
-        },
-        {       /* 171: tld.h, Usage */
+        {       /* 165: tld.h, Usage */
                 "tld.h: Usage",
                 "tld.h",
                 "",
@@ -2509,55 +2460,68 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "",
                 "In exactly one .c file of your program, before any other #include:\n"
                 "\n"
-                "and plain #include \"tld.h\" everywhere else. C11 plus POSIX (pthreads, stat,\n"
-                "realpath); macOS and Linux. Build: cc -std=c11 prog.c -lm -lpthread.",
+                "and plain #include \"tld.h\" everywhere else. Build: cc -std=c11 prog.c -lm -lpthread.\n"
+                "Nothing else: no libcurl, no SQLite, no cJSON (HTTP, JSON, the cache and the reviews\n"
+                "of the ai module are done here).\n"
+                "\n"
+                "C11 plus POSIX (pthreads, stat, realpath, sockets, poll, flock); macOS and Linux. In\n"
+                "the TLD_IMPLEMENTATION file tld.h asks for POSIX.1-2008 itself (it defines\n"
+                "_POSIX_C_SOURCE, _DEFAULT_SOURCE and _DARWIN_C_SOURCE when they are not set), so\n"
+                "nothing needs -D flags; that is why tld.h comes before every system header there.",
                 "#define TLD_IMPLEMENTATION\n"
                 "#include \"tld.h\"",
                 TLD_DOC_SECTION
         },
-        {       /* 172: tld.h, Errors */
+        {       /* 166: tld.h, Errors */
                 "tld.h: Errors",
                 "tld.h",
                 "",
                 "",
                 "",
-                "A function that can fail returns int: OK (0) on success, FAIL (1) on failure, with\n"
-                "its results in pointer arguments; one that returns a pointer returns NULL on\n"
+                "A function that can fail returns int: TLD_OK (0) on success, TLD_FAIL (1) on failure,\n"
+                "with its results in pointer arguments; one that returns a pointer returns NULL on\n"
                 "failure. Failures print an ERROR line (time, message, file and line) to stderr;\n"
-                "lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return FAIL\n"
+                "lookups that just find nothing (tld_hash_get, tld_json_get_*, ...) return TLD_FAIL\n"
                 "silently. Yes/no questions (tld_path_exists, tld_path_is_dir, tld_nearly_equal_*,\n"
                 "tld_term_has_color) return 1 or 0, and a few functions return a plain value; each\n"
                 "one says so. Nothing exits or aborts.\n"
                 "\n"
                 "A NULL pointer argument is an error unless the function's comment allows it: an\n"
-                "ERROR line and the failure value (FAIL, NULL, 0 for a 1/0 answer, NaN for a double\n"
-                "result, -1 for an index). The free functions ignore NULL, like free().\n"
+                "ERROR line and the failure value (TLD_FAIL, NULL, 0 for a 1/0 answer, NaN for a\n"
+                "double result, -1 for an index). The free functions ignore NULL, like free().\n"
                 "\n"
-                "RUN(call), ASSERT(test, fmt, ...), ERROR_MSG(fmt, ...) and the allocation macros\n"
-                "MMALLOC, MREALLOC, MMALLOC_ALIGNED and galloc jump to a label named ERROR in the\n"
-                "calling function on failure. The usual shape of a function:\n"
+                "Error handling is plain C: check each call and write what happens next. No macro of\n"
+                "tld.h returns, jumps or exits. The usual shape of a function that owns something:\n"
                 "\n"
-                "Initialise every pointer to NULL: MMALLOC refuses a non-NULL pointer, and the\n"
-                "cleanup after ERROR: may run before an allocation happened.\n"
+                "Initialise every pointer to NULL, so the cleanup may run before an allocation\n"
+                "happened. The failing call has already printed why; to add a line of your own use\n"
+                "tld_error(fmt, ...), which prints and does nothing else.\n"
                 "\n"
-                "LOG_MSG, WARNING_MSG, ERROR_MSG, ASSERT and the rich-output calls take a printf\n"
-                "format, checked by the compiler. Print text from users or files with \"%s\", never as\n"
-                "the format itself: LOG_MSG(\"%s\", line), not LOG_MSG(line).",
+                "tld_log, tld_warn, tld_error and the rich-output calls take a printf format, checked\n"
+                "by the compiler. Print text from users or files with \"%s\", never as the format\n"
+                "itself: tld_log(\"%s\", line), not tld_log(line). The same holds for the prompts of\n"
+                "the ai module: ai_text(\"%s\", prompt).\n"
+                "\n"
+                "The ai_* calls return their failure values too (TLD_FAIL, NULL, .x == NULL,\n"
+                ".ok == 0, or -1 for a probability, as documented per call) but print nothing: ai_status() gives this thread's last code\n"
+                "(AI_OK, AI_ENOSERVER, AI_EHTTP, ...) and ai_error() the message. Their warnings (an\n"
+                "ignored environment value, a cache line that cannot be read or written, too many\n"
+                "kept results) and the review notices are WARNING and LOG lines on stderr, so\n"
+                "TLD_VERBOSE=0 silences them.",
                 "int load(const char *path, tld_strbuf **out)\n"
                 "{\n"
                 "        tld_strbuf *b = NULL;\n"
-                "        ASSERT(path != NULL, \"No path\");\n"
-                "        RUN(tld_strbuf_alloc(&b, 256));\n"
-                "        RUN(tld_strbuf_append(b, path));\n"
+                "        if(tld_strbuf_alloc(&b, 256) != TLD_OK) goto fail;\n"
+                "        if(tld_strbuf_append(b, path) != TLD_OK) goto fail;\n"
                 "        *out = b;\n"
-                "        return OK;\n"
-                "ERROR:\n"
+                "        return TLD_OK;\n"
+                "fail:\n"
                 "        tld_strbuf_free(b);\n"
-                "        return FAIL;\n"
+                "        return TLD_FAIL;\n"
                 "}",
                 TLD_DOC_SECTION
         },
-        {       /* 173: tld.h, Memory */
+        {       /* 167: tld.h, Memory */
                 "tld.h: Memory",
                 "tld.h",
                 "",
@@ -2568,16 +2532,25 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "to the caller, who frees them with the matching free function (tld_strbuf_free,\n"
                 "tld_hash_free, tld_kdtree_free, tld_rng_free, tld_json_obj_free, ...); every free\n"
                 "function accepts NULL.\n"
-                "galloc memory is freed with gfree, MMALLOC memory with MFREE, never with free();\n"
-                "both set the pointer to NULL, so freeing again on an error path is harmless.\n"
+                "tld_galloc memory is freed with tld_gfree, never with free(); tld_gfree sets the\n"
+                "pointer to NULL, so freeing again on a cleanup path is harmless. A plain array a\n"
+                "function hands back (the matches of tld_bpm_find) is freed with free(); each such\n"
+                "function says so.\n"
                 "Pointers handed out by an object (tld_hash_get, tld_json_get_str, ...) are borrowed\n"
                 "and const: valid until that object changes or is freed; never write through them\n"
                 "or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes\n"
-                "and refuses to grow past that.",
+                "and refuses to grow past that.\n"
+                "\n"
+                "What the ai_* calls return (strings, vectors and the strings in an AI_STRUCT) belongs\n"
+                "to the library: it is const, so the compiler warns when it is passed to free(). It\n"
+                "stays valid until ai_reset() or exit, which means memory grows with every call. A\n"
+                "program that calls in a loop should call ai_reset() each round, once it has used or\n"
+                "copied that round's results. When 100000 values are kept without an ai_reset(), the\n"
+                "library prints a warning to stderr.",
                 NULL,
                 TLD_DOC_SECTION
         },
-        {       /* 174: tld.h, Threads */
+        {       /* 168: tld.h, Threads */
                 "tld.h: Threads",
                 "tld.h",
                 "",
@@ -2585,70 +2558,23 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "",
                 "Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*\n"
                 "calls and tld_logsum_init are thread-safe; tld_progress and the TLD_START_TIMER\n"
-                "timer keep global state.",
+                "timer keep global state.\n"
+                "Every ai_* function may be called from any thread. Call ai_reset() only when no\n"
+                "thread still uses returned values. Error text, status and ai_last() are per thread.",
                 NULL,
                 TLD_DOC_SECTION
         },
-        {       /* 175: tld.h, Environment */
+        {       /* 169: tld.h, Environment */
                 "tld.h: Environment",
                 "tld.h",
                 "",
                 "",
                 "",
-                "TLD_VERBOSE  0 errors only, 1 normal (default), 2 also DEBUG_MSG lines\n"
-                "NO_COLOR     set and non-empty: no colour on stderr (likewise TERM=dumb)",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 176: tld.h, Limitations */
-                "tld.h: Limitations",
-                "tld.h",
-                "",
-                "",
-                "",
-                "JSON integers that fit in 32 bits are stored exactly; larger ones are stored as\n"
-                "double, exact only up to 2^53 (9007199254740992), so bigger values lose precision.\n"
-                "JSON parsing is strict (RFC 8259): True, NaN, leading zeros and trailing commas are\n"
-                "rejected. JSON keys containing '.' or '[' cannot be addressed by path.\n"
-                "tld_progress keeps one bar at a time and is not for concurrent use from threads.\n"
-                "POSIX only (macOS, Linux, other Unix); not Windows except through WSL.",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 177: tld_ai.h, Usage */
-                "tld_ai.h: Usage",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "In exactly one .c file, before any other #include:\n"
+                "TLD_VERBOSE  0 errors only, 1 normal (default), 2 also tld_debug lines\n"
+                "NO_COLOR     set and non-empty: no colour on stderr (likewise TERM=dumb)\n"
                 "\n"
-                "and plain #include \"tld_ai.h\" everywhere else. A plain include declares what this\n"
-                "header documents and includes only <stddef.h>: not tld.h, so a file that also wants\n"
-                "tld.h includes it itself. The program must compile\n"
-                "TLD_IMPLEMENTATION in some file (tld_ai.h uses tld's JSON, strings and hash map).\n"
-                "Build: cc -std=c11 prog.c -lpthread -lm. Nothing else: no libcurl, no SQLite, no\n"
-                "cJSON (HTTP, JSON, cache and reviews are done here and in tld.h).\n"
-                "\n"
-                "C11 plus POSIX (sockets, poll, flock, pthreads); macOS and Linux. In the\n"
-                "AI_IMPLEMENTATION file tld_ai.h asks for POSIX.1-2008 itself (it defines\n"
-                "_POSIX_C_SOURCE, _DEFAULT_SOURCE and _DARWIN_C_SOURCE when they are not set), so\n"
-                "nothing needs -D flags. That works when tld_ai.h comes before every system header in\n"
-                "that file; if a system header came first, tld_ai.h supplies the few declarations a\n"
-                "strict -std=c11 build hides.",
-                "#define TLD_IMPLEMENTATION      // unless another file already compiles tld.h\n"
-                "#define AI_IMPLEMENTATION\n"
-                "#include \"tld_ai.h\"                 // includes \"tld.h\", in this file only",
-                TLD_DOC_SECTION
-        },
-        {       /* 178: tld_ai.h, Environment */
-                "tld_ai.h: Environment",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "All optional; read once, at the first call into tld_ai.h, so a later setenv() has\n"
-                "no effect.\n"
+                "For the ai module, all optional; read once, at the first ai_* call, so a later\n"
+                "setenv() has no effect:\n"
                 "\n"
                 "TLD_AI_HOST      Ollama base URL                      default http://localhost:11434\n"
                 "                 (plain http only; https:// fails with AI_EHTTP)\n"
@@ -2674,9 +2600,62 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_SECTION
         },
-        {       /* 179: tld_ai.h, Defaults set in code */
-                "tld_ai.h: Defaults set in code",
-                "tld_ai.h",
+        {       /* 170: tld.h, Limitations */
+                "tld.h: Limitations",
+                "tld.h",
+                "",
+                "",
+                "",
+                "JSON integers that fit in 32 bits are stored exactly; larger ones are stored as\n"
+                "double, exact only up to 2^53 (9007199254740992), so bigger values lose precision.\n"
+                "JSON parsing is strict (RFC 8259): True, NaN, leading zeros and trailing commas are\n"
+                "rejected. JSON keys containing '.' or '[' cannot be addressed by path.\n"
+                "tld_progress keeps one bar at a time and is not for concurrent use from threads.\n"
+                "POSIX only (macOS, Linux, other Unix); not Windows except through WSL.",
+                NULL,
+                TLD_DOC_SECTION
+        },
+        {       /* 171: tld.h, Local models */
+                "tld.h: Local models",
+                "tld.h",
+                "",
+                "",
+                "",
+                "The ai module calls LLMs, decision models and embedding models through the Ollama\n"
+                "server on this machine, as ordinary C functions:\n"
+                "\n"
+                "#define TEAM(X) X(bug, \"A software defect\") X(billing, \"Payments and refunds\")\n"
+                "AI_CHOICE(team, \"Which team should handle this ticket?\", TEAM)\n"
+                "#define FIX(X) X(str, title, \"One-line summary\") X(num, risk, \"Risk 0 to 1\")\n"
+                "AI_STRUCT(fix, FIX)\n"
+                "const char *ticket = \"The app crashes on start and I want my money back.\";\n"
+                "const char *s = ai_text(\"Summarise:\\n%s\", ticket);\n"
+                "double p = ai_yesno(\"Is a refund being requested?\", ticket);\n"
+                "struct team_answer t = ai_choose(team, ticket);\n"
+                "struct fix f;\n"
+                "int rc = ai_fill(&f, fix, \"Propose a fix for:\\n%s\", ticket);\n"
+                "ai_vec v = ai_embed(ticket);\n"
+                "\n"
+                "Every call that needs the server probes GET /api/version first; with no server\n"
+                "every such call fails fast with AI_ENOSERVER, and the probe is retried at most\n"
+                "every 5 s.",
+                NULL,
+                TLD_DOC_SECTION
+        },
+        {       /* 172: tld.h, Server memory */
+                "tld.h: Server memory",
+                "tld.h",
+                "",
+                "",
+                "",
+                "On a machine that can hold only one model, start Ollama with\n"
+                "OLLAMA_MAX_LOADED_MODELS=1; the server then swaps models safely between requests.",
+                NULL,
+                TLD_DOC_SECTION
+        },
+        {       /* 173: tld.h, Defaults set in code */
+                "tld.h: Defaults set in code",
+                "tld.h",
                 "",
                 "",
                 "",
@@ -2685,7 +2664,7 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "per-call options win over both. Each call replaces the previous one's settings;\n"
                 "ai_defaults(NULL) resets to the built-ins. Strings and .opts are copied. Invalid\n"
                 "input (a host that is not http://, an empty model name, a number <= 0) changes\n"
-                "nothing and returns -1. db is read when the cache is first opened, so a later\n"
+                "nothing and returns TLD_FAIL. db is read when the cache is first opened, so a later\n"
                 "change has no effect on that run; reviews is read by each ai_review call. .opts is\n"
                 "merged field by field under each call's options, for text calls only (its .model\n"
                 "is ignored); embeddings take .embed_dimensions as their default dimensions. Calls\n"
@@ -2697,51 +2676,23 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "                      .opts = AI_OPTS(.temperature = AI_F(0.2))));",
                 TLD_DOC_SECTION
         },
-        {       /* 180: tld_ai.h, Errors */
-                "tld_ai.h: Errors",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "Failure values: NULL, -1, .x == NULL or .ok == 0, as documented per call. Nothing\n"
-                "exits or aborts. ai_status() gives this thread's last code (AI_OK, AI_ENOSERVER,\n"
-                "AI_EHTTP, ...) and ai_error() the message. Every call that needs the server probes\n"
-                "GET /api/version first; with no server every such call fails fast with\n"
-                "AI_ENOSERVER, and the probe is retried at most every 5 s. Failures print nothing;\n"
-                "warnings (an ignored environment value, a cache line that cannot be read or\n"
-                "written, too many kept results) and the review notices are tld.h WARNING and LOG\n"
-                "lines on stderr, so TLD_VERBOSE=0 silences them.",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 181: tld_ai.h, Server memory */
-                "tld_ai.h: Server memory",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "On a machine that can hold only one model, start Ollama with\n"
-                "OLLAMA_MAX_LOADED_MODELS=1; the server then swaps models safely between requests.",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 182: tld_ai.h, Cloud models */
-                "tld_ai.h: Cloud models",
-                "tld_ai.h",
+        {       /* 174: tld.h, Cloud models */
+                "tld.h: Cloud models",
+                "tld.h",
                 "",
                 "",
                 "",
                 "Opt-in only. A cloud model is one whose /api/tags entry has \"remote_host\"; it is\n"
-                "reached through the local server like any other (tld_ai.h does no HTTPS). The defaults\n"
+                "reached through the local server like any other (tld.h does no HTTPS). The defaults\n"
                 "are local models, so prompts leave the machine only when a cloud model is named in\n"
                 "TLD_AI_LLM, TLD_AI_DECIDER, TLD_AI_EMBEDDER or .model. A server that is not signed in answers\n"
                 "with an HTTP error, which comes back as AI_EHTTP with the server's message.",
                 NULL,
                 TLD_DOC_SECTION
         },
-        {       /* 183: tld_ai.h, Cache and replay */
-                "tld_ai.h: Cache and replay",
-                "tld_ai.h",
+        {       /* 175: tld.h, Cache and replay */
+                "tld.h: Cache and replay",
+                "tld.h",
                 "",
                 "",
                 "",
@@ -2756,9 +2707,9 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 NULL,
                 TLD_DOC_SECTION
         },
-        {       /* 184: tld_ai.h, Human review */
-                "tld_ai.h: Human review",
-                "tld_ai.h",
+        {       /* 176: tld.h, Human review */
+                "tld.h: Human review",
+                "tld.h",
                 "",
                 "",
                 "",
@@ -2766,32 +2717,6 @@ static const tld_doc_entry tld__doc_corpus[TLD__DOC_N_ENTRIES] = {
                 "{\"what\":..., \"payload\":..., \"status\":\"open\", \"answer\":null} and returns NULL (with\n"
                 "ai_status() == AI_OK) while the review is open. A person edits the file, sets\n"
                 "\"status\" to \"done\" and \"answer\" to a string; the next run returns that answer.",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 185: tld_ai.h, Memory */
-                "tld_ai.h: Memory",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "Strings, vectors and the strings in an AI_STRUCT belong to the library: they are\n"
-                "const, so the compiler warns when one is passed to free(). They stay valid until\n"
-                "ai_reset() or exit, which means memory grows with every call. A program that calls\n"
-                "in a loop should call ai_reset() each round, once it has used or copied that round's\n"
-                "results. When 100000 values are kept without an ai_reset(), the library prints a\n"
-                "warning to stderr.",
-                NULL,
-                TLD_DOC_SECTION
-        },
-        {       /* 186: tld_ai.h, Threads */
-                "tld_ai.h: Threads",
-                "tld_ai.h",
-                "",
-                "",
-                "",
-                "Every function may be called from any thread. Call ai_reset() only when no thread\n"
-                "still uses returned values. Error text, status and ai_last() are per thread.",
                 NULL,
                 TLD_DOC_SECTION
         }
@@ -2805,7 +2730,7 @@ int tld_doc_n_entries(void)
 
 const tld_doc_entry *tld_doc_entry_at(int i)
 {
-        ASSERT(i >= 0 && i < TLD__DOC_N_ENTRIES, "Corpus entry %d is outside 0..%d", i,
+        TLD__ASSERT(i >= 0 && i < TLD__DOC_N_ENTRIES, "Corpus entry %d is outside 0..%d", i,
                TLD__DOC_N_ENTRIES - 1);
         return &tld__doc_corpus[i];
 ERROR:
@@ -2825,8 +2750,7 @@ const char *tld_doc_corpus_id(void)
  *      other byte separates words. At most TLD__DOC_MAX_WORDS distinct words are used,
  *      each cut to TLD__DOC_MAX_WORD bytes; the head of the text names the first
  *      TLD__DOC_MAX_IGNORED of the words left out. A word is an identifier when it contains
- *      '_' or is exactly (with case) one of the corpus names ("MMALLOC", "galloc").
- *      Other words are lower-cased; a word in tld__doc_stopwords, or of fewer than 3
+ *      '_' (every name of the manuals does). Other words are lower-cased; a word in tld__doc_stopwords, or of fewer than 3
  *      bytes, is dropped.
  *   2. Stems. A plain word is searched as its stem: one suffix is taken off, "ation",
  *      "ing", "ies", "ed" or "es" when at least 4 bytes remain, or "s" when at least 3
@@ -2952,21 +2876,21 @@ static int tld__doc_appendf(tld_strbuf *b, const char *fmt, ...)
         va_start(ap, fmt);
         n = vsnprintf(small, sizeof small, fmt, ap);
         va_end(ap);
-        ASSERT(n >= 0, "Could not format text");
+        TLD__ASSERT(n >= 0, "Could not format text");
         if((size_t)n < sizeof small){
-                RUN(tld_strbuf_append_n(b, small, (size_t)n));
-                return OK;
+                TLD__RUN(tld_strbuf_append_n(b, small, (size_t)n));
+                return TLD_OK;
         }
-        MMALLOC(big, (size_t)n + 1);
+        TLD__MMALLOC(big, (size_t)n + 1);
         va_start(ap, fmt);
         vsnprintf(big, (size_t)n + 1, fmt, ap);
         va_end(ap);
-        RUN(tld_strbuf_append_n(b, big, (size_t)n));
-        MFREE(big);
-        return OK;
+        TLD__RUN(tld_strbuf_append_n(b, big, (size_t)n));
+        TLD__MFREE(big);
+        return TLD_OK;
 ERROR:
-        MFREE(big);
-        return FAIL;
+        TLD__MFREE(big);
+        return TLD_FAIL;
 }
 
 /* The length of the well-formed UTF-8 sequence (RFC 3629) that starts the n > 0 bytes
@@ -3085,15 +3009,15 @@ static int tld__doc_name_distance(const tld_bpm *b, const tld_doc_entry *e, int 
                 const char *c = strstr(s, ", ");
                 size_t len = c ? (size_t)(c - s) : strlen(s);
                 int d = 0;
-                RUN(tld_bpm_distance(b, s, (int64_t)len, &d));
+                TLD__RUN(tld_bpm_distance(b, s, (int64_t)len, &d));
                 if(d < *dist){
                         *dist = d;
                 }
                 s += len + (c ? 2 : 0);
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int tld__doc_stopword(const char *w)
@@ -3156,9 +3080,6 @@ static void tld__doc_words(const char *question, tld__doc_query *q)
                         n = TLD__DOC_MAX_WORD;
                 }
                 ident = has_us;
-                for(int r = 0; !ident && r < TLD__DOC_N_ENTRIES; r++){
-                        ident = tld__doc_is_name(&tld__doc_corpus[r], t, n, 0);
-                }
                 memset(&x, 0, sizeof x);
                 memcpy(x.word, t, n);
                 for(size_t i = 0; i < n; i++){
@@ -3172,14 +3093,6 @@ static void tld__doc_words(const char *question, tld__doc_query *q)
                                 continue;
                         }
                         dup = 1;
-                        /* an identifier spelling wins over a plain word of the same
-                           lower-case form, so the answer does not depend on which comes
-                           first */
-                        if(ident && !q->w[j].ident){
-                                memcpy(q->w[j].word, x.word, sizeof x.word);
-                                memcpy(q->w[j].stem, x.low, sizeof x.low);
-                                q->w[j].ident = 1;
-                        }
                 }
                 for(int j = 0; j < q->n_ignored; j++){
                         dup |= tld__doc_eq_nocase(q->ignored[j], strlen(q->ignored[j]), x.low, n);
@@ -3223,23 +3136,23 @@ static int tld__doc_near_form(tld__doc_word *w, const tld_bpm *b, const char *t,
                 z++;
         }
         if(z == a){
-                return OK;
+                return TLD_OK;
         }
         if(z < end || a > st){
                 /* the word is not the whole span: its own distance (a word continuing past
                    the span, as "Complete" for a match "Comple", stays cut at the span) */
-                RUN(tld_bpm_distance(b, t + a, z - a, &dist));
+                TLD__RUN(tld_bpm_distance(b, t + a, z - a, &dist));
                 if(dist > k){
-                        return OK;
+                        return TLD_OK;
                 }
         }
         if(dist < w->near_dist){
                 w->near_dist = dist;
                 tld__doc_clean(w->near, TLD__DOC_MAX_WORD, t + a, (size_t)(z - a));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Count the matches of b (with up to k edits) of word j in every field of every record
@@ -3261,7 +3174,7 @@ static int tld__doc_count(tld__doc_query *q, int j, const tld_bpm *b, int k, int
                                 if(t == NULL || *t == 0){
                                         continue;
                                 }
-                                RUN(tld_bpm_find(b, t, (int64_t)strlen(t), k, &hits, &nh));
+                                TLD__RUN(tld_bpm_find(b, t, (int64_t)strlen(t), k, &hits, &nh));
                                 for(int64_t x = 0; x < nh; x++){
                                         int64_t st = hits[x].start;
                                         int at_start = st == 0 || !tld__doc_alnum((unsigned char)t[st - 1]);
@@ -3272,11 +3185,11 @@ static int tld__doc_count(tld__doc_query *q, int j, const tld_bpm *b, int k, int
                                         }
                                         cnt++;
                                         if(k > 0 && hits[x].dist < w->near_dist){
-                                                RUN(tld__doc_near_form(w, b, t, st, hits[x].end, hits[x].dist,
+                                                TLD__RUN(tld__doc_near_form(w, b, t, st, hits[x].end, hits[x].dist,
                                                                        k));
                                         }
                                 }
-                                MFREE(hits);
+                                TLD__MFREE(hits);
                                 nh = 0;
                         }
                         cnt = cnt > 65535 ? 65535 : cnt;
@@ -3286,10 +3199,10 @@ static int tld__doc_count(tld__doc_query *q, int j, const tld_bpm *b, int k, int
                 }
                 *df += any;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(hits);
-        return FAIL;
+        TLD__MFREE(hits);
+        return TLD_FAIL;
 }
 
 /* Search word j of q in every record (rules 3 to 5). */
@@ -3301,20 +3214,20 @@ static int tld__doc_search_word(tld__doc_query *q, int j)
         size_t sl = strlen(w->stem);
         int df = 0;
         w->near_dist = INT32_MAX;
-        RUN(tld_bpm_alloc(&b, w->stem, (int)sl, TLD_BPM_NOCASE));
-        RUN(tld__doc_count(q, j, b, 0, &df));
+        TLD__RUN(tld_bpm_alloc(&b, w->stem, (int)sl, TLD_BPM_NOCASE));
+        TLD__RUN(tld__doc_count(q, j, b, 0, &df));
         w->found = df > 0;
         if(w->ident){
                 size_t n = strlen(w->word);
                 for(int r = 0; r < TLD__DOC_N_ENTRIES; r++){
                         const tld_doc_entry *e = &tld__doc_corpus[r];
                         int d = 0;
-                        if(tld__doc_is_name(e, w->word, n, strchr(w->word, '_') != NULL)){
+                        if(tld__doc_is_name(e, w->word, n, 1)){
                                 q->m[r][j].name = 2;
                                 w->found = 1;
                                 continue;
                         }
-                        RUN(tld__doc_name_distance(b, e, &d));
+                        TLD__RUN(tld__doc_name_distance(b, e, &d));
                         if(d <= 3 && (size_t)d * 6 <= n){
                                 q->m[r][j].name = 1;
                         }
@@ -3323,20 +3236,20 @@ static int tld__doc_search_word(tld__doc_query *q, int j)
         /* rule 4: the stem first, then the word as written (a misspelled word can stem to
            something short and garbled: "alocation" -> "aloc") */
         if(!w->found && sl >= 6){
-                RUN(tld__doc_count(q, j, b, sl >= 12 ? 2 : 1, &df));
+                TLD__RUN(tld__doc_count(q, j, b, sl >= 12 ? 2 : 1, &df));
         }
         if(!w->found && df == 0 && len >= 6 && strcmp(w->low, w->stem) != 0){
                 tld_bpm_free(b);
                 b = NULL;
-                RUN(tld_bpm_alloc(&b, w->low, (int)len, TLD_BPM_NOCASE));
-                RUN(tld__doc_count(q, j, b, len >= 12 ? 2 : 1, &df));
+                TLD__RUN(tld_bpm_alloc(&b, w->low, (int)len, TLD_BPM_NOCASE));
+                TLD__RUN(tld__doc_count(q, j, b, len >= 12 ? 2 : 1, &df));
         }
         w->df = df;
         tld_bpm_free(b);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_bpm_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The search for question: q (the words, matches and scores) and, in a (zeroed), up to
@@ -3359,7 +3272,7 @@ static int tld__doc_search(const char *question, int top_n, tld__doc_query *q, t
                 }
         }
         for(int j = 0; j < q->n_words; j++){
-                RUN(tld__doc_search_word(q, j));
+                TLD__RUN(tld__doc_search_word(q, j));
         }
         for(int r = 0; r < TLD__DOC_N_ENTRIES; r++){
                 for(int j = 0; j < q->n_words; j++){
@@ -3379,7 +3292,7 @@ static int tld__doc_search(const char *question, int top_n, tld__doc_query *q, t
         }
         n = n < top_n ? n : top_n;
         if(n > 0){
-                MMALLOC(a->hits, sizeof(tld_doc_hit) * (size_t)n);
+                TLD__MMALLOC(a->hits, sizeof(tld_doc_hit) * (size_t)n);
         }
         for(int i = 0; i < n; i++){
                 int pick = -1;
@@ -3399,9 +3312,9 @@ static int tld__doc_search(const char *question, int top_n, tld__doc_query *q, t
                 a->hits[i].score = q->score[pick];
         }
         a->n_hits = n;
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* ---- the answer text ---------------------------------------------------- */
@@ -3415,15 +3328,15 @@ static int tld__doc_indent(tld_strbuf *b, const char *s, size_t n)
                 const char *nl = memchr(s + i, '\n', n - i);
                 size_t len = nl ? (size_t)(nl - (s + i)) : n - i;
                 if(len){
-                        RUN(tld_strbuf_append(b, "    "));
-                        RUN(tld_strbuf_append_n(b, s + i, len));
+                        TLD__RUN(tld_strbuf_append(b, "    "));
+                        TLD__RUN(tld_strbuf_append_n(b, s + i, len));
                 }
-                RUN(tld_strbuf_append_char(b, '\n'));
+                TLD__RUN(tld_strbuf_append_char(b, '\n'));
                 i += len + 1;
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The length tld__doc_indent gives the n bytes at s. */
@@ -3454,11 +3367,11 @@ static int tld__doc_short_names(tld_strbuf *b, const tld_doc_entry *e)
                         cut = i;
                 }
         }
-        RUN(tld_strbuf_append_n(b, e->names, cut));
-        RUN(tld_strbuf_append(b, ", ..."));
-        return OK;
+        TLD__RUN(tld_strbuf_append_n(b, e->names, cut));
+        TLD__RUN(tld_strbuf_append(b, ", ..."));
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Does a sentence end at the '.' s[i] (of n bytes)? At the end of the text, or when
@@ -3495,61 +3408,61 @@ _Static_assert(TLD__DOC_MAX_HEAD <= 2300, "the head can be longer than the 2300 
 static int tld__doc_head(tld_strbuf *b, const tld_doc_answer *a, const tld__doc_query *q)
 {
         int found = 0;
-        RUN(tld__doc_appendf(b, "tld_doc answer\nQuestion: %s\n", q->question));
+        TLD__RUN(tld__doc_appendf(b, "tld_doc answer\nQuestion: %s\n", q->question));
         for(int j = 0; j < q->n_words; j++){
                 found += q->w[j].found;
         }
         if(q->n_words == 0){
-                RUN(tld_strbuf_append(b, "The question has no words to search for (only common words, or "
+                TLD__RUN(tld_strbuf_append(b, "The question has no words to search for (only common words, or "
                                       "words shorter than 3 letters).\n"));
         }else{
-                RUN(tld_strbuf_append(b, "Words found in the manuals:"));
+                TLD__RUN(tld_strbuf_append(b, "Words found in the manuals:"));
                 for(int j = 0, k = 0; j < q->n_words; j++){
                         if(q->w[j].found){
-                                RUN(tld__doc_appendf(b, "%s %s", k++ ? "," : "", q->w[j].word));
+                                TLD__RUN(tld__doc_appendf(b, "%s %s", k++ ? "," : "", q->w[j].word));
                         }
                 }
-                RUN(tld_strbuf_append(b, found ? ". Not found:" : " none. Not found:"));
+                TLD__RUN(tld_strbuf_append(b, found ? ". Not found:" : " none. Not found:"));
                 for(int j = 0, k = 0; j < q->n_words; j++){
                         const tld__doc_word *w = &q->w[j];
                         if(w->found){
                                 continue;
                         }
-                        RUN(tld__doc_appendf(b, "%s %s", k++ ? "," : "", w->word));
+                        TLD__RUN(tld__doc_appendf(b, "%s %s", k++ ? "," : "", w->word));
                         if(w->near[0]){
-                                RUN(tld__doc_appendf(b, " (nearest: \"%s\", %d edit%s)", w->near, w->near_dist,
+                                TLD__RUN(tld__doc_appendf(b, " (nearest: \"%s\", %d edit%s)", w->near, w->near_dist,
                                                      w->near_dist == 1 ? "" : "s"));
                         }
                 }
-                RUN(tld_strbuf_append(b, found == q->n_words ? " none.\n" : ".\n"));
+                TLD__RUN(tld_strbuf_append(b, found == q->n_words ? " none.\n" : ".\n"));
         }
         if(q->n_ignored){
-                RUN(tld_strbuf_append(b, "Not searched:"));
+                TLD__RUN(tld_strbuf_append(b, "Not searched:"));
                 for(int j = 0; j < q->n_ignored; j++){
-                        RUN(tld__doc_appendf(b, "%s %s", j ? "," : "", q->ignored[j]));
+                        TLD__RUN(tld__doc_appendf(b, "%s %s", j ? "," : "", q->ignored[j]));
                 }
-                RUN(tld__doc_appendf(b, "%s (only the first %d distinct words of a question are searched).\n",
+                TLD__RUN(tld__doc_appendf(b, "%s (only the first %d distinct words of a question are searched).\n",
                                      q->more_ignored ? " and more" : "", TLD__DOC_MAX_WORDS));
         }
         if(a->n_hits){
-                RUN(tld_strbuf_append(b, "Entries ranked by word match. Everything under ENTRY or SECTION is "
+                TLD__RUN(tld_strbuf_append(b, "Entries ranked by word match. Everything under ENTRY or SECTION is "
                                       "copied exactly from the tld manuals.\n"));
         }else if(q->n_words){
-                RUN(tld_strbuf_append(b, "No entry of the tld manuals matches these words.\n"));
+                TLD__RUN(tld_strbuf_append(b, "No entry of the tld manuals matches these words.\n"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The "Matched:" line of record r. */
 static int tld__doc_match_line(tld_strbuf *b, const tld__doc_query *q, int r)
 {
         int k = 0;
-        RUN(tld_strbuf_append(b, "Matched:"));
+        TLD__RUN(tld_strbuf_append(b, "Matched:"));
         for(int j = 0; j < q->n_words; j++){
                 if(q->m[r][j].name){
-                        RUN(tld__doc_appendf(b, "%s %s \"%s\"", k++ ? ";" : "",
+                        TLD__RUN(tld__doc_appendf(b, "%s %s \"%s\"", k++ ? ";" : "",
                                              q->m[r][j].name == 2 ? "name" : "close to name", q->w[j].word));
                 }
         }
@@ -3563,20 +3476,20 @@ static int tld__doc_match_line(tld_strbuf *b, const tld__doc_query *q, int r)
                         if(m->name || !any || m->near != near){
                                 continue;
                         }
-                        RUN(tld__doc_appendf(b, "%s%s", n++ ? ", " : k++ ? (near ? "; near " : "; words ") :
+                        TLD__RUN(tld__doc_appendf(b, "%s%s", n++ ? ", " : k++ ? (near ? "; near " : "; words ") :
                                              (near ? " near " : " words "), q->w[j].word));
                 }
         }
-        RUN(tld_strbuf_append(b, "\n"));
-        return OK;
+        TLD__RUN(tld_strbuf_append(b, "\n"));
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The "See also" line of e: the names of other records its doc text mentions (as whole
  * identifiers), at most TLD__DOC_MAX_SEE and "... and N more"; nothing when there are
  * none. Only the doc text: there a name is a deliberate reference, while the examples
- * name the idioms (RUN, ASSERT, ...) everywhere. */
+ * name the common calls (tld_strbuf_alloc, tld_strbuf_free, ...) everywhere. */
 static int tld__doc_see_also(tld_strbuf *b, const tld_doc_entry *e)
 {
         const tld_doc_entry *seen[TLD__DOC_N_ENTRIES];
@@ -3604,7 +3517,7 @@ static int tld__doc_see_also(tld_strbuf *b, const tld_doc_entry *e)
                                         continue;
                                 }
                                 if(n_seen < TLD__DOC_MAX_SEE){
-                                        RUN(tld__doc_appendf(b, "%s%.*s", n_seen ? ", " : "See also: ", (int)(i - st),
+                                        TLD__RUN(tld__doc_appendf(b, "%s%.*s", n_seen ? ", " : "See also: ", (int)(i - st),
                                                              s + st));
                                 }
                                 seen[n_seen++] = o;
@@ -3613,14 +3526,14 @@ static int tld__doc_see_also(tld_strbuf *b, const tld_doc_entry *e)
                 }
         }
         if(n_seen > TLD__DOC_MAX_SEE){
-                RUN(tld__doc_appendf(b, ", ... and %d more", n_seen - TLD__DOC_MAX_SEE));
+                TLD__RUN(tld__doc_appendf(b, ", ... and %d more", n_seen - TLD__DOC_MAX_SEE));
         }
         if(n_seen){
-                RUN(tld_strbuf_append(b, "\n"));
+                TLD__RUN(tld_strbuf_append(b, "\n"));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Append to b the block of record e in at most limit bytes, as complete as fits: the
@@ -3637,7 +3550,6 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
         static const char ex_none[] = "Example: none in the manual.\n";
         static const char ex_min[] = "Example: not shown (byte budget).\n";
         int r = (int)(e - tld__doc_corpus);
-        int ai = strcmp(e->header, "tld_ai.h") == 0;
         char num[16] = "";
         tld_strbuf *top = NULL;
         tld_strbuf *see = NULL;
@@ -3647,33 +3559,33 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
         long rem;
         int doc_full = 0;
         *shown = 0;
-        RUN(tld_strbuf_alloc(&top, 1024));
-        RUN(tld_strbuf_alloc(&see, 256));
-        RUN(tld_strbuf_alloc(&doc, 1024));
-        RUN(tld_strbuf_alloc(&ex, 1024));
+        TLD__RUN(tld_strbuf_alloc(&top, 1024));
+        TLD__RUN(tld_strbuf_alloc(&see, 256));
+        TLD__RUN(tld_strbuf_alloc(&doc, 1024));
+        TLD__RUN(tld_strbuf_alloc(&ex, 1024));
         if(q){
                 snprintf(num, sizeof num, " %d", rank);
         }
         if(e->kind == TLD_DOC_SECTION){
-                RUN(tld__doc_appendf(top, "\nSECTION%s: %s\n", num, e->names));
+                TLD__RUN(tld__doc_appendf(top, "\nSECTION%s: %s\n", num, e->names));
                 if(q){
-                        RUN(tld__doc_match_line(top, q, r));
+                        TLD__RUN(tld__doc_match_line(top, q, r));
                 }
         }else{
-                RUN(tld__doc_appendf(top, "\nENTRY%s: %s\nHeader: %s, %s %s", num, e->names, e->header,
-                                     ai ? "section" : "module", e->module));
+                TLD__RUN(tld__doc_appendf(top, "\nENTRY%s: %s\nHeader: %s, module %s", num, e->names, e->header,
+                                     e->module));
                 if(e->module_desc[0] && desc){
-                        RUN(tld__doc_appendf(top, " (%s)", e->module_desc));
+                        TLD__RUN(tld__doc_appendf(top, " (%s)", e->module_desc));
                 }
-                RUN(tld_strbuf_append(top, "\n"));
+                TLD__RUN(tld_strbuf_append(top, "\n"));
                 if(q){
-                        RUN(tld__doc_match_line(top, q, r));
+                        TLD__RUN(tld__doc_match_line(top, q, r));
                 }
-                RUN(tld_strbuf_append(top, "Declaration:\n"));
-                RUN(tld__doc_indent(top, e->decl, strlen(e->decl)));
+                TLD__RUN(tld_strbuf_append(top, "Declaration:\n"));
+                TLD__RUN(tld__doc_indent(top, e->decl, strlen(e->decl)));
         }
         if(e->kind != TLD_DOC_SECTION){ /* a section names many entries, all in its text */
-                RUN(tld__doc_see_also(see, e));
+                TLD__RUN(tld__doc_see_also(see, e));
         }
         need = TLD_STRLEN(top) + TLD_STRLEN(see) + (long)strlen(doc_min) + (long)strlen(e->example ? ex_min : ex_none);
         if(need > limit){
@@ -3681,8 +3593,8 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
         }
         rem = limit - need;
         /* the doc text: whole, or its first sentences and " ..." */
-        RUN(tld_strbuf_append(doc, "Documentation:\n"));
-        RUN(tld__doc_indent(doc, e->doc, strlen(e->doc)));
+        TLD__RUN(tld_strbuf_append(doc, "Documentation:\n"));
+        TLD__RUN(tld__doc_indent(doc, e->doc, strlen(e->doc)));
         if(TLD_STRLEN(doc) - (long)strlen(doc_min) <= rem){
                 doc_full = 1;
         }else{
@@ -3698,50 +3610,50 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
                                 cut = i + 1;
                         }
                 }
-                RUN(tld_strbuf_clear(doc));
+                TLD__RUN(tld_strbuf_clear(doc));
                 if(cut){
                         tld_strbuf *t = NULL;
-                        RUN(tld_strbuf_alloc(&t, (int)cut + 8));
-                        if(tld_strbuf_append_n(t, e->doc, cut) != OK || tld_strbuf_append(t, " ...") != OK ||
-                           tld_strbuf_append(doc, "Documentation:\n") != OK ||
-                           tld__doc_indent(doc, TLD_STR(t), (size_t)TLD_STRLEN(t)) != OK){
+                        TLD__RUN(tld_strbuf_alloc(&t, (int)cut + 8));
+                        if(tld_strbuf_append_n(t, e->doc, cut) != TLD_OK || tld_strbuf_append(t, " ...") != TLD_OK ||
+                           tld_strbuf_append(doc, "Documentation:\n") != TLD_OK ||
+                           tld__doc_indent(doc, TLD_STR(t), (size_t)TLD_STRLEN(t)) != TLD_OK){
                                 tld_strbuf_free(t);
-                                ERROR_MSG("Could not cut the doc text");
+                                TLD__ERROR_MSG("Could not cut the doc text");
                         }
                         tld_strbuf_free(t);
                 }else{
-                        RUN(tld_strbuf_append(doc, doc_min));
+                        TLD__RUN(tld_strbuf_append(doc, doc_min));
                 }
         }
         rem -= TLD_STRLEN(doc) - (long)strlen(doc_min);
         /* the example */
         if(e->example){
-                RUN(tld_strbuf_append(ex, "Example:\n"));
-                RUN(tld__doc_indent(ex, e->example, strlen(e->example)));
+                TLD__RUN(tld_strbuf_append(ex, "Example:\n"));
+                TLD__RUN(tld__doc_indent(ex, e->example, strlen(e->example)));
                 if(!doc_full || TLD_STRLEN(ex) - (long)strlen(ex_min) > rem){
-                        RUN(tld_strbuf_clear(ex));
-                        RUN(tld_strbuf_append(ex, ex_min));
+                        TLD__RUN(tld_strbuf_clear(ex));
+                        TLD__RUN(tld_strbuf_append(ex, ex_min));
                 }
         }else{
-                RUN(tld_strbuf_append(ex, ex_none));
+                TLD__RUN(tld_strbuf_append(ex, ex_none));
         }
-        RUN(tld_strbuf_append(b, TLD_STR(top)));
-        RUN(tld_strbuf_append(b, TLD_STR(doc)));
-        RUN(tld_strbuf_append(b, TLD_STR(ex)));
-        RUN(tld_strbuf_append(b, TLD_STR(see)));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(top)));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(doc)));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(ex)));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(see)));
         *shown = 1;
 DONE:
         tld_strbuf_free(top);
         tld_strbuf_free(see);
         tld_strbuf_free(doc);
         tld_strbuf_free(ex);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(top);
         tld_strbuf_free(see);
         tld_strbuf_free(doc);
         tld_strbuf_free(ex);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Append the "Not shown (byte budget)" line for hits from .. n_hits - 1 in at most
@@ -3754,36 +3666,36 @@ static int tld__doc_footer(tld_strbuf *b, const tld_doc_answer *a, int from, lon
         int done = 0;
         int n = a->n_hits - from;
         if(n <= 0){
-                return OK;
+                return TLD_OK;
         }
-        RUN(tld_strbuf_alloc(&s, 256));
-        RUN(tld_strbuf_alloc(&name, 128));
-        RUN(tld_strbuf_append(s, "\nNot shown (byte budget): "));
+        TLD__RUN(tld_strbuf_alloc(&s, 256));
+        TLD__RUN(tld_strbuf_alloc(&name, 128));
+        TLD__RUN(tld_strbuf_append(s, "\nNot shown (byte budget): "));
         for(int i = from; i < a->n_hits; i++){
                 long tail;
-                RUN(tld_strbuf_clear(name));
-                RUN(tld_strbuf_append(name, done ? "; " : ""));
-                RUN(tld__doc_short_names(name, a->hits[i].entry));
+                TLD__RUN(tld_strbuf_clear(name));
+                TLD__RUN(tld_strbuf_append(name, done ? "; " : ""));
+                TLD__RUN(tld__doc_short_names(name, a->hits[i].entry));
                 /* room for "; ... and N more" and the newline */
                 tail = done + 1 < n ? snprintf(NULL, 0, "; ... and %d more\n", n - done - 1) : 1;
                 if(TLD_STRLEN(s) + TLD_STRLEN(name) + tail > limit){
                         break;
                 }
-                RUN(tld_strbuf_append(s, TLD_STR(name)));
+                TLD__RUN(tld_strbuf_append(s, TLD_STR(name)));
                 done++;
         }
         if(done < n){
-                RUN(tld__doc_appendf(s, "%s... and %d more", done ? "; " : "", n - done));
+                TLD__RUN(tld__doc_appendf(s, "%s... and %d more", done ? "; " : "", n - done));
         }
-        RUN(tld_strbuf_append(s, "\n"));
-        RUN(tld_strbuf_append(b, TLD_STR(s)));
+        TLD__RUN(tld_strbuf_append(s, "\n"));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(s)));
         tld_strbuf_free(s);
         tld_strbuf_free(name);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(s);
         tld_strbuf_free(name);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* Write a->text from a and q within max_bytes (see tld_doc_ask): the head, the hits in
@@ -3795,9 +3707,9 @@ static int tld__doc_render(tld_doc_answer *a, const tld__doc_query *q, int max_b
         tld_strbuf *b = NULL;
         tld_strbuf *f = NULL;
         int from = 0;
-        RUN(tld_strbuf_alloc(&b, (max_bytes < 8192 ? max_bytes : 8192) + 64));
-        RUN(tld_strbuf_alloc(&f, 1024));
-        RUN(tld__doc_head(b, a, q));
+        TLD__RUN(tld_strbuf_alloc(&b, (max_bytes < 8192 ? max_bytes : 8192) + 64));
+        TLD__RUN(tld_strbuf_alloc(&f, 1024));
+        TLD__RUN(tld__doc_head(b, a, q));
         for(; from < a->n_hits; from++){
                 const tld_doc_entry *e = a->hits[from].entry;
                 int shown = 0;
@@ -3806,26 +3718,26 @@ static int tld__doc_render(tld_doc_answer *a, const tld__doc_query *q, int max_b
                         desc &= !(strcmp(a->hits[x].entry->module, e->module) == 0 &&
                                   strcmp(a->hits[x].entry->header, e->header) == 0);
                 }
-                RUN(tld_strbuf_clear(f));
-                RUN(tld__doc_footer(f, a, from + 1, (long)INT32_MAX));
-                RUN(tld__doc_entry(b, e, q, from + 1, desc, (long)max_bytes - TLD_STRLEN(b) - TLD_STRLEN(f),
+                TLD__RUN(tld_strbuf_clear(f));
+                TLD__RUN(tld__doc_footer(f, a, from + 1, (long)INT32_MAX));
+                TLD__RUN(tld__doc_entry(b, e, q, from + 1, desc, (long)max_bytes - TLD_STRLEN(b) - TLD_STRLEN(f),
                                    &shown));
                 if(!shown){
                         break;
                 }
         }
-        RUN(tld_strbuf_clear(f));
-        RUN(tld__doc_footer(f, a, from, (long)max_bytes - TLD_STRLEN(b)));
-        RUN(tld_strbuf_append(b, TLD_STR(f)));
-        MMALLOC(a->text, (size_t)TLD_STRLEN(b) + 1);
+        TLD__RUN(tld_strbuf_clear(f));
+        TLD__RUN(tld__doc_footer(f, a, from, (long)max_bytes - TLD_STRLEN(b)));
+        TLD__RUN(tld_strbuf_append(b, TLD_STR(f)));
+        TLD__MMALLOC(a->text, (size_t)TLD_STRLEN(b) + 1);
         memcpy(a->text, TLD_STR(b), (size_t)TLD_STRLEN(b) + 1);
         tld_strbuf_free(f);
         tld_strbuf_free(b);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_strbuf_free(f);
         tld_strbuf_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int tld_doc_ask(const char *question, const tld_doc_opts *o, tld_doc_answer **out)
@@ -3834,34 +3746,34 @@ int tld_doc_ask(const char *question, const tld_doc_opts *o, tld_doc_answer **ou
         tld__doc_query *q = NULL;
         int max_bytes = 4096;
         int top_n = 8;
-        ASSERT(out != NULL, "No place for the answer (out is NULL)");
+        TLD__ASSERT(out != NULL, "No place for the answer (out is NULL)");
         *out = NULL;
-        ASSERT(question != NULL, "No question (question is NULL)");
+        TLD__ASSERT(question != NULL, "No question (question is NULL)");
         if(o){
-                ASSERT(o->max_bytes >= 0, "max_bytes must not be negative (got %d)", o->max_bytes);
-                ASSERT(o->top_n >= 0, "top_n must not be negative (got %d)", o->top_n);
+                TLD__ASSERT(o->max_bytes >= 0, "max_bytes must not be negative (got %d)", o->max_bytes);
+                TLD__ASSERT(o->top_n >= 0, "top_n must not be negative (got %d)", o->top_n);
                 max_bytes = o->max_bytes ? o->max_bytes : max_bytes;
                 top_n = o->top_n ? o->top_n : top_n;
         }
-        MMALLOC(a, sizeof *a);
-        MMALLOC(q, sizeof *q);
-        RUN(tld__doc_search(question, top_n, q, a));
-        RUN(tld__doc_render(a, q, max_bytes));
-        MFREE(q);
+        TLD__MMALLOC(a, sizeof *a);
+        TLD__MMALLOC(q, sizeof *q);
+        TLD__RUN(tld__doc_search(question, top_n, q, a));
+        TLD__RUN(tld__doc_render(a, q, max_bytes));
+        TLD__MFREE(q);
         *out = a;
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(q);
+        TLD__MFREE(q);
         tld_doc_answer_free(a);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 void tld_doc_answer_free(tld_doc_answer *a)
 {
         if(a){
-                MFREE(a->hits);
-                MFREE(a->text);
-                MFREE(a);
+                TLD__MFREE(a->hits);
+                TLD__MFREE(a->text);
+                TLD__MFREE(a);
         }
 }
 
@@ -3870,7 +3782,7 @@ char *tld_doc_manual(const char *header)
         tld_strbuf *out = NULL;
         char *text = NULL;
         int n_done = 0;
-        RUN(tld_strbuf_alloc(&out, 8192));
+        TLD__RUN(tld_strbuf_alloc(&out, 8192));
         for(int i = 0; i < TLD__DOC_N_ENTRIES; i++){
                 const char *h = tld__doc_corpus[i].header;
                 const char *module = NULL;
@@ -3881,7 +3793,7 @@ char *tld_doc_manual(const char *header)
                 if(!first || (header && strcmp(header, h) != 0)){
                         continue;
                 }
-                RUN(tld__doc_appendf(out, "%stld manual of %s, corpus %s. Everything under SECTION or ENTRY is "
+                TLD__RUN(tld__doc_appendf(out, "%stld manual of %s, corpus %s. Everything under SECTION or ENTRY is "
                                      "copied exactly from it.\n", n_done++ ? "\n" : "", h, TLD__DOC_CORPUS_ID));
                 /* the general sections of h, then its entries; both are in manual order */
                 for(int kind = TLD_DOC_SECTION; kind >= TLD_DOC_ENTRY; kind--){
@@ -3896,12 +3808,12 @@ char *tld_doc_manual(const char *header)
                                         desc = !module || strcmp(module, e->module) != 0;
                                         module = e->module;
                                 }
-                                RUN(tld__doc_entry(out, e, NULL, 0, desc, (long)INT32_MAX, &shown));
+                                TLD__RUN(tld__doc_entry(out, e, NULL, 0, desc, (long)INT32_MAX, &shown));
                         }
                 }
         }
-        ASSERT(n_done > 0, "No manual of '%s' in the corpus (tld.h, tld_ai.h, or NULL for both)", header);
-        MMALLOC(text, (size_t)TLD_STRLEN(out) + 1);
+        TLD__ASSERT(n_done > 0, "No manual of '%s' in the corpus (tld.h, or NULL)", header);
+        TLD__MMALLOC(text, (size_t)TLD_STRLEN(out) + 1);
         memcpy(text, TLD_STR(out), (size_t)TLD_STRLEN(out) + 1);
         tld_strbuf_free(out);
         return text;

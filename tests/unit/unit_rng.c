@@ -12,21 +12,21 @@ static int demo(int argc, char **argv)
         char *end = NULL;
         const char *kind = argc > 3 ? argv[3] : "double";
         uint64_t seed = strtoull(argv[1], &end, 10);
-        ASSERT(end != argv[1] && *end == 0, "SEED must be a number: %s", argv[1]);
+        TEST_ASSERT(end != argv[1] && *end == 0, "SEED must be a number: %s", argv[1]);
         long n = strtol(argv[2], &end, 10);
-        ASSERT(end != argv[2] && *end == 0 && n >= 0, "N must be a non-negative number: %s", argv[2]);
+        TEST_ASSERT(end != argv[2] && *end == 0 && n >= 0, "N must be a non-negative number: %s", argv[2]);
         int k = 0;
         if(strncmp(kind, "int:", 4) == 0){
                 k = atoi(kind + 4);
-                ASSERT(k > 0, "int:K needs K > 0: %s", kind);
+                TEST_ASSERT(k > 0, "int:K needs K > 0: %s", kind);
         } else {
-                ASSERT(strcmp(kind, "double") == 0 || strcmp(kind, "gaussian") == 0 ||
+                TEST_ASSERT(strcmp(kind, "double") == 0 || strcmp(kind, "gaussian") == 0 ||
                        strcmp(kind, "gamma") == 0, "unknown KIND %s (see -h)", kind);
         }
-        SECTION_MSG("%ld draws", n);
-        KV_MSG("seed", "%llu", (unsigned long long)seed);
-        KV_MSG("kind", "%s", kind);
-        RUN(tld_rng_alloc(&rng, seed));
+        tld_section("%ld draws", n);
+        tld_kv("seed", "%llu", (unsigned long long)seed);
+        tld_kv("kind", "%s", kind);
+        TEST_RUN(tld_rng_alloc(&rng, seed));
         for(long i = 0; i < n; i++){
                 if(k){
                         fprintf(stdout, "%d\n", tld_rng_int(rng, k));
@@ -38,12 +38,12 @@ static int demo(int argc, char **argv)
                         fprintf(stdout, "%f\n", tld_rng_gamma(rng, 2.0, 1.0));
                 }
         }
-        OK_MSG("done");
+        tld_success("done");
         tld_rng_free(rng);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_rng_free(rng);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -65,7 +65,7 @@ int main(int argc, char *argv[])
                   "int:K (uniform integers 0..K-1).\n"
                   "Example: unit-rng 42 5 int:6");
         if(argc == 3 || argc == 4){
-                RUN(demo(argc, argv));
+                TEST_RUN(demo(argc, argv));
                 return EXIT_SUCCESS;
         }
         if(argc != 1){
@@ -73,11 +73,11 @@ int main(int argc, char *argv[])
                 return 2;
         }
 
-        RUN(tld_rng_alloc(&rng,0));
+        TEST_RUN(tld_rng_alloc(&rng,0));
 
-        MMALLOC(values,sizeof(double) * num_val);
+        TEST_ASSERT((values = calloc(num_val, sizeof(double))) != NULL, "No memory");
 
-        SECTION_MSG("Gaussian");
+        tld_section("Gaussian");
         for(i = 0; i < num_val;i++){
                 values[i] = tld_rng_gaussian(rng,mean,stdev);
                 if((i + 1) % 10000 == 0){
@@ -86,8 +86,8 @@ int main(int argc, char *argv[])
         }
 
         printHistogram(values,num_val);
-        OK_MSG("%d gaussian draws", num_val);
-        SECTION_MSG("Gamma");
+        tld_success("%d gaussian draws", num_val);
+        tld_section("Gamma");
 
         for(i = 0; i < 100;i+=5){
                 mean = 0.0;
@@ -103,23 +103,23 @@ int main(int argc, char *argv[])
                 for(j = 0; j < 10;j++){
                         o += snprintf(line + o, sizeof line - o, "%0.2f ", values[j]);
                 }
-                DEBUG_MSG("shape %5.2f: %s", (double) i + 0.01, line);
+                tld_debug("shape %5.2f: %s", (double) i + 0.01, line);
         }
-        OK_MSG("gamma draws normalised");
+        tld_success("gamma draws normalised");
 
-        MFREE(values);
+        TEST_FREE(values);
 
-        SECTION_MSG("Double");
+        tld_section("Double");
         for(int i = 0; i < 10;i++){
                 double r = tld_rng_double( rng);
-                DEBUG_MSG("%d %f",i, r);
+                tld_debug("%d %f",i, r);
         }
-        OK_MSG("10 doubles drawn");
+        tld_success("10 doubles drawn");
         tld_rng_free(rng);
 
-        SECTION_MSG("Test rngdist");
-        RUN(rng_dist_test());
-        OK_MSG("sampled from the weighted distribution");
+        tld_section("Test rngdist");
+        TEST_RUN(rng_dist_test());
+        tld_success("sampled from the weighted distribution");
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;
@@ -132,8 +132,8 @@ int rng_dist_test(void)
         struct tld_rng_dist* d = NULL;
         struct tld_rng* rng = NULL;
         double sum;
-        galloc(&w, 6);
-        galloc(&out,6);
+        TEST_RUN(tld_galloc(&w, 6));
+        TEST_RUN(tld_galloc(&out,6));
         for(int i = 0; i < 6;i++){
                 w[i] = 1.0;
                 out[i] = 0;
@@ -144,8 +144,8 @@ int rng_dist_test(void)
         for(int i = 0; i < 6;i++){
                 sum += w[i];
         }
-        RUN(tld_rng_alloc(&rng, 0));
-        RUN(tld_rng_dist_alloc(&d, w, 6));
+        TEST_RUN(tld_rng_alloc(&rng, 0));
+        TEST_RUN(tld_rng_dist_alloc(&d, w, 6));
         for(int i = 0; i < 10000000;i++){
                 out[tld_rng_dist_sample(d, rng)]++;
                 if((i + 1) % 100000 == 0){
@@ -156,17 +156,17 @@ int rng_dist_test(void)
         for(int i = 0; i < 6;i++){
                 char key[16];
                 snprintf(key, sizeof key, "bin %d", i);
-                KV_MSG(key, "observed %f expected %f", (double) out[i] /  10000000.0, w[i]/sum);
+                tld_kv(key, "observed %f expected %f", (double) out[i] /  10000000.0, w[i]/sum);
         }
         tld_rng_dist_free(d);
         tld_rng_free(rng);
-        gfree(w);
-        gfree(out);
-        return OK;
+        tld_gfree(w);
+        tld_gfree(out);
+        return TLD_OK;
 ERROR:
-        gfree(w);
-        gfree(out);
-        return FAIL;
+        tld_gfree(w);
+        tld_gfree(out);
+        return TLD_FAIL;
 }
 
 /* from RosettaCode */
@@ -203,7 +203,7 @@ void printHistogram(double* values, int n)
                         k = (int)( (double)width * (double)bins[j] / (double)max );
                         bar[k] = 0;
                         while(k-- > 0) bar[k] = '*';
-                        DEBUG_MSG("(%5.2f, %5.2f) |%s  %-.1f%%", low + j * delta, low + (j + 1) * delta,
+                        tld_debug("(%5.2f, %5.2f) |%s  %-.1f%%", low + j * delta, low + (j + 1) * delta,
                                   bar, bins[j] * 100.0 / (double)n);
                 }
 

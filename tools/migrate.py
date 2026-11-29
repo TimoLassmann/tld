@@ -24,13 +24,26 @@ What it does, in code only (comments and string literals are left alone):
       kdtree_build(t, x, ids, n, size)                -> tld_kdtree_build(t, x, ids, n)
       tld_json_parse(b, &o)                           -> tld_json_parse(TLD_STR(b), &o)
       tld_global_stop_run = 1                         -> tld_thread_pool_stop_all()
-      #include "string/str.h" (a moved module header)  -> #include "string/tld-string.h"
-      RUN(f(x)) / ASSERT / galloc / gfree / MMALLOC / MREALLOC / MFREE with no ';'
-                                                      -> RUN(f(x));
-      LOG_MSG(text) (any *_MSG, one non-literal arg)  -> LOG_MSG("%s", text)
+      #include "string/str.h" (any module header)     -> #include "tld.h", or removed
+                                                         when tld.h is already included
+      LOG_MSG(text) (any *_MSG, one non-literal arg)  -> tld_log("%s", text)
       (not inside a #define, where the format is a parameter the compiler checks
       at each use)
-  - flags, with file and line, every place that needs a person: a path predicate used
+  - rewrites the macros that jumped to the ERROR label, which tld.h no longer has, to
+    plain C that does the same (the ERROR: labels stay as they are):
+      RUN(f(x));                  -> if(f(x) != TLD_OK) goto ERROR;
+      ASSERT(c, "fmt", ..);       -> if(!(c)){ tld_error("fmt", ..); goto ERROR; }
+      ERROR_MSG("fmt", ..);       -> tld_error("fmt", ..); goto ERROR;
+      galloc(&a, n);              -> if(tld_galloc(&a, n) != TLD_OK) goto ERROR;
+      MMALLOC(p, size);           -> if((p = calloc(1, size)) == NULL){ tld_error(..); goto ERROR; }
+      MREALLOC(p, size);          -> { void *tld_new_ = realloc(p, size); if(..){ .. } p = tld_new_; }
+      MFREE(p);                   -> free(p); p = NULL;
+    A use that is the whole body of an if, else or loop gets braces, so the statements
+    stay together and a following else keeps its if. The functions print their own ERROR line, so the only output
+    lost is RUN's extra "Function .. failed." line per call level. MMALLOC no longer
+    checks that p was NULL.
+  - flags, with file and line, every place that needs a person: a jumping macro inside
+    a #define or used as an expression, MMALLOC_ALIGNED, a path predicate used
     any other way (its answer is now 1 = yes, 0 = no), tld_get_filename/dirname (they
     now write a tld_strbuf **), tl_random_sdist_smpl (it now needs a generator), other
     uses of tld_global_stop_run, gfree(&p), a message whose format is not a literal,
@@ -62,8 +75,8 @@ for names, why in [
     ("tld_hash_print tld_json_obj_print tld_json_arr_print kdtree_debug_chk kdtree_debug_print",
      "debug printer removed (tld_json_dump writes JSON into a tld_strbuf)"),
     ("prob2scaledprob scaledprob2prob", "removed: use logf / expf"),
-    ("H1_MSG H2_MSG H3_MSG tld_heading", "removed: use SECTION_MSG"),
-    ("tld_valid_1D tld_valid_2D", "removed: galloc takes any element type"),
+    ("H1_MSG H2_MSG H3_MSG tld_heading", "removed: use tld_section"),
+    ("tld_valid_1D tld_valid_2D", "removed: tld_galloc takes any element type"),
     ("tld_internal", "removed: make the function static"),
     ("kd_node kddist_euclidian kdplane_check_euclidian",
      "the k-d tree is opaque and Euclidean; its node type and distance hooks are gone"),
@@ -87,21 +100,23 @@ for names, why in [
         if why:
             REMOVED[n] = why
 
-# module headers that moved (src/<module>/tld-<module>.h)
-HEADERS = {
-    "data/bitfield.h": "bitfield/tld-bitfield.h",
-    "hash/hash.h": "hash/tld-hash.h",
-    "hash/hash_struct.h": "hash/tld-hash_struct.h",
-    "misc/misc.h": "path/tld-path.h",
-    "stats/auc.h": "stats/tld-auc.h",
-    "stats/basic.h": "stats/tld-stats.h",
-    "stats/norm_quantile.h": "stats/tld-quantile.h",
-    "string/str.h": "string/tld-string.h",
-    "template/template.h": "template/tld-template.h",
-    "tpool/tpool.h": "tpool/tld-tpool.h",
-}
+# tld is one file now: an #include of one of its module headers becomes #include "tld.h"
+MODULE_HEADERS = [
+    "data/bitfield.h", "hash/hash.h", "hash/hash_struct.h", "misc/misc.h", "stats/auc.h",
+    "stats/basic.h", "stats/norm_quantile.h", "string/str.h", "template/template.h",
+    "tpool/tpool.h",
+    "alloc/tld-alloc.h", "bitfield/tld-bitfield.h", "bpm/tld-bpm.h", "core/tld-core.h",
+    "hash/tld-hash.h", "hash/tld-hash_struct.h", "json/tld-json.h", "json/tld-json_mem.h",
+    "json/tld-json_misc.h", "json/tld-json_struct.h", "kdtree/tld-kdtree.h",
+    "logsum/tld-logsum.h", "path/tld-path.h", "rng/tld-rng.h", "shuffle/tld-shuffle.h",
+    "sort/tld-sort.h", "stats/tld-auc.h", "stats/tld-quantile.h", "stats/tld-stats.h",
+    "string/tld-string.h", "template/tld-template.h", "timing/tld-timing.h",
+    "tpool/tld-tpool.h",
+    "tld_ai.h",     # now the ai module of tld.h
+]
 GONE_HEADERS = {
     "tpool/tpool_internal.h": "the thread pool's internals are private: include tld.h",
+    "tpool/tld-tpool_internal.h": "the thread pool's internals are private: include tld.h",
     "tpool/tpool_sig.h": "tld installs no signal handlers: call tld_thread_pool_stop_all() "
                          "from your own",
     "seq/tld-seq.h": "the seq/ module was removed from tld",
@@ -311,15 +326,113 @@ def rewrite_calls(f, pairs):
                                    "format must be a literal)"))
             else:
                 f.flag(s, f"{name}: the format must be a string literal", close + 1)
+    included = {m.group(2) for m in INCLUDE.finditer(text)}
     for m in INCLUDE.finditer(text):
         path = m.group(2)
-        for old, new in HEADERS.items():
+        for old in MODULE_HEADERS:
             if path == old or path.endswith("/" + old):
-                edits.append((m.start(2), m.end(2), path[:len(path) - len(old)] + new))
-                f.rewrites.append((f.line(m.start()), f'#include "{path}" -> "{path[:len(path) - len(old)] + new}"'))
+                # "lib/tld/src/stats/auc.h" -> "lib/tld/tld.h": tld.h sits above src/
+                lead = path[:len(path) - len(old)]
+                new = (lead[:-4] if lead.endswith("src/") else lead) + "tld.h"
+                if new in included:
+                    end = text.find("\n", m.end())
+                    end = len(text) if end < 0 else end + 1
+                    edits.append((m.start(), end, ""))
+                    f.rewrites.append((f.line(m.start()), f'#include "{path}" removed ("{new}" is included)'))
+                else:
+                    included.add(new)
+                    edits.append((m.start(2), m.end(2), new))
+                    f.rewrites.append((f.line(m.start()), f'#include "{path}" -> "{new}"'))
+                break
         for old, why in GONE_HEADERS.items():
             if path == old or path.endswith("/" + old):
                 f.flag(m.start(), why, m.end())
+    for s, e, new in sorted(edits, reverse=True):
+        text = text[:s] + new + text[e:]
+    f.text = text
+
+
+# The macros that jumped to the ERROR label. tld.h has none any more: each use becomes
+# plain C that does the same.
+JUMPING = {"RUN", "ASSERT", "ERROR_MSG", "MMALLOC", "MMALLOC_ALIGNED", "MREALLOC", "MFREE",
+           "galloc"}
+OOM = '{ tld_error("Out of memory"); goto ERROR; }'
+SIMPLE_CALL = re.compile(r"[A-Za-z_]\w*\s*\(")
+
+
+def is_one_call(text, mask, s, e):
+    """True when text[s:e] is one call, f(..), and nothing else."""
+    m = SIMPLE_CALL.match(text, s)
+    if not m or m.end() > e:
+        return False
+    close, _ = call_args(text, mask, m.end() - 1)
+    return close == e - 1
+
+
+def plain_form(name, text, mask, args, inner):
+    """The plain C for one use, as statements without braces around them; None when the
+    use cannot be rewritten."""
+    a = [text[s:e].strip() for s, e in args]
+    if name == "RUN":
+        s, e = inner
+        while s < e and text[s] in " \t\n":
+            s += 1
+        while e > s and text[e - 1] in " \t\n":
+            e -= 1
+        cond = text[s:e] if is_one_call(text, mask, s, e) else f"({text[s:e]})"
+        return f"if({cond} != TLD_OK) goto ERROR;"
+    if name == "galloc":
+        return f"if(tld_galloc({text[inner[0]:inner[1]].strip()}) != TLD_OK) goto ERROR;"
+    if name == "ASSERT" and len(a) >= 2:
+        msg = text[args[1][0]:inner[1]].strip()
+        return f"if(!({a[0]})){{ tld_error({msg}); goto ERROR; }}"
+    if name == "ERROR_MSG" and a and a[0]:
+        return f"tld_error({text[inner[0]:inner[1]].strip()}); goto ERROR;"
+    if name == "MMALLOC" and len(a) == 2:
+        return f"if(({a[0]} = calloc(1, {a[1]})) == NULL){OOM}"
+    if name == "MREALLOC" and len(a) == 2:
+        return (f"{{ void *tld_new_ = realloc({a[0]}, {a[1]}); if(tld_new_ == NULL){OOM} "
+                f"{a[0]} = tld_new_; }}")
+    if name == "MFREE" and len(a) == 1:
+        return f"free({a[0]}); {a[0]} = NULL;"
+    return None
+
+
+def rewrite_idioms(f, skip, counts):
+    """RUN, ASSERT, ERROR_MSG, galloc and the MMALLOC family -> plain C (see the top)."""
+    text = f.text
+    mask = code_mask(text)
+    directive = directive_mask(text)
+    edits, done = [], 0
+    for s, e, name in idents(text, mask):
+        if name not in JUMPING or name in skip or s < done or member_access(text, s):
+            continue
+        p = skip_ws(text, e)
+        if not (p < len(text) and text[p] == "(" and mask[p]):
+            continue
+        close, args = call_args(text, mask, p)
+        if close is None:
+            continue
+        end = skip_ws(text, close + 1)
+        # where the use stands: after ; { } or a label it is a statement of its own, after
+        # ) or else/do it is the whole body of an if or loop, anywhere else an expression
+        j = s - 1
+        while j >= 0 and (text[j] in " \t\n" or not mask[j]):
+            j -= 1
+        own = j < 0 or text[j] in ";{}:"
+        body = not own and (text[j] == ")" or re.search(r"\b(else|do)$", text[:j + 1]) is not None)
+        new = None
+        if not directive[s] and end < len(text) and text[end] == ";" and (own or body):
+            new = plain_form(name, text, mask, args, (p + 1, close))
+        if new is None:
+            f.flag(s, f"{name} jumped to the ERROR label and tld.h no longer has it: write the "
+                   "check and the goto here by hand", close + 1)
+            continue
+        if body and not new.startswith("{"):
+            new = "{ " + new + " }"     # keeps a later else with its if
+        edits.append((s, end + 1, new))
+        done = end + 1
+        counts[name] = counts.get(name, 0) + 1
     for s, e, new in sorted(edits, reverse=True):
         text = text[:s] + new + text[e:]
     f.text = text
@@ -413,13 +526,14 @@ def main():
 
     own = {}
     for f in files:
-        for n in defined_names(f.text, code_mask(f.text), set(pairs) | set(REMOVED)):
+        for n in defined_names(f.text, code_mask(f.text), set(pairs) | set(REMOVED) | JUMPING):
             own.setdefault(n, []).append(str(f.path))
 
-    counts, changed = {}, 0
+    counts, plain, changed = {}, {}, 0
     for f in files:
         before = f.text
         rewrite_calls(f, pairs)
+        rewrite_idioms(f, set(own), plain)
         rename(f, pairs, set(own), counts)
         if f.text != before:
             changed += 1
@@ -431,13 +545,17 @@ def main():
 
     print(f"# {len(files)} files read, {changed} {'changed' if opt.write else 'would change'}")
     if own:
-        print("# not renamed: the code defines these names itself")
+        print("# not renamed or rewritten: the code defines these names itself")
         for n, where in sorted(own.items()):
             print(f"  {n}: {', '.join(where[:3])}{' ...' if len(where) > 3 else ''}")
     if counts:
         print("# renamed (uses)")
         for n, c in sorted(counts.items(), key=lambda x: (-x[1], x[0])):
             print(f"  {n} -> {pairs[n]}: {c}")
+    if plain:
+        print("# rewritten to plain C that jumps to ERROR itself (uses)")
+        for n, c in sorted(plain.items(), key=lambda x: (-x[1], x[0])):
+            print(f"  {n}: {c}")
     rewrites = [(f, r) for f in files for r in f.rewrites]
     if rewrites:
         print(f"# rewritten calls ({len(rewrites)})")

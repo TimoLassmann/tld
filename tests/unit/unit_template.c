@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* A key and its text as KV_MSG lines; a text longer than 87 bytes continues on the next
+/* A key and its text as tld_kv lines; a text longer than 87 bytes continues on the next
  * lines (broken at a space, which is dropped), so no line passes column 100. */
 static void show(const char *key, const char *text)
 {
@@ -24,7 +24,7 @@ static void show(const char *key, const char *text)
                                 n = width;
                         }
                 }
-                KV_MSG(key, "%.*s", n, text);
+                tld_kv(key, "%.*s", n, text);
                 text += n;
                 len -= n;
                 if(*text == ' '){
@@ -46,36 +46,36 @@ static int demo(int argc, char **argv)
         tld_strbuf *t = NULL;
         const char *key = NULL;
         const char *value = NULL;
-        RUN(tld_strbuf_alloc(&t, 64));
-        RUN(tld_strbuf_append(t, argv[1]));
-        RUN(tld_hash_alloc(&h, 16));
-        SECTION_MSG("template");
-        KV_MSG("template", "%s", argv[1]);
+        TEST_RUN(tld_strbuf_alloc(&t, 64));
+        TEST_RUN(tld_strbuf_append(t, argv[1]));
+        TEST_RUN(tld_hash_alloc(&h, 16));
+        tld_section("template");
+        tld_kv("template", "%s", argv[1]);
         for(int i = 2; i < argc; i++){
                 char *eq = strchr(argv[i], '=');
-                ASSERT(eq != NULL && eq != argv[i], "expected key=value, got %s", argv[i]);
+                TEST_ASSERT(eq != NULL && eq != argv[i], "expected key=value, got %s", argv[i]);
                 *eq = 0;
-                RUN(tld_hash_add(&h, argv[i], eq + 1));
-                KV_MSG(argv[i], "%s", eq + 1);
+                TEST_RUN(tld_hash_add(&h, argv[i], eq + 1));
+                tld_kv(argv[i], "%s", eq + 1);
         }
-        if(tld_template_vars(t, &vars) == OK){
-                RUN(tld_hash_iter_init(vars));
-                while(tld_hash_iter_next(vars, &key, &value) == OK){
-                        DEBUG_MSG("template uses variable %s", key);
+        if(tld_template_vars(t, &vars) == TLD_OK){
+                TEST_RUN(tld_hash_iter_init(vars));
+                while(tld_hash_iter_next(vars, &key, &value) == TLD_OK){
+                        tld_debug("template uses variable %s", key);
                 }
         }
-        RUN(tld_template_apply(t, h));
+        TEST_RUN(tld_template_apply(t, h));
         fprintf(stdout, "%s\n", TLD_STR(t));
-        OK_MSG("applied");
+        tld_success("applied");
         tld_hash_free(vars);
         tld_hash_free(h);
         tld_strbuf_free(t);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_hash_free(vars);
         tld_hash_free(h);
         tld_strbuf_free(t);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -88,15 +88,15 @@ int main(int argc, char *argv[])
                   "lists the variables the template uses). A malformed template fails.\n"
                   "Example: unit-template '{{IF name}}Hi {{name}}!{{ELSE}}Hi stranger{{ENDIF}}' name=Ada");
         if(argc > 1){
-                RUN(demo(argc, argv));
+                TEST_RUN(demo(argc, argv));
                 return EXIT_SUCCESS;
         }
-        SECTION_MSG("tld_template_apply");
-        RUN(test_new_template());
-        OK_MSG("templates applied");
-        SECTION_MSG("tld_template_vars");
-        RUN(test_get_vars_template());
-        OK_MSG("variables extracted");
+        tld_section("tld_template_apply");
+        TEST_RUN(test_new_template());
+        tld_success("templates applied");
+        tld_section("tld_template_vars");
+        TEST_RUN(test_get_vars_template());
+        tld_success("variables extracted");
         return EXIT_SUCCESS;
 ERROR:
         return EXIT_FAILURE;
@@ -168,27 +168,27 @@ int test_get_vars_template(void)
         tld_hash* h = NULL;
         tld_strbuf* template = NULL;
         tld_strbuf* vars = NULL;
-        RUN(tld_strbuf_alloc(&template, 64));
-        RUN(tld_strbuf_alloc(&vars, 64));
+        TEST_RUN(tld_strbuf_alloc(&template, 64));
+        TEST_RUN(tld_strbuf_alloc(&vars, 64));
 
         for (int i = 0; i < num_test_templates; i++) {
                 tld_strbuf_clear(template);
-                RUN(tld_strbuf_append(template, test_templates[i]));
+                TEST_RUN(tld_strbuf_append(template, test_templates[i]));
                 show("template", TLD_STR(template));
                 int rc;
                 test_expect_errors();
                 rc = tld_template_vars(template, &h);
                 test_expect_errors_end();
-                if(rc == OK){
-                        RUN(tld_hash_iter_init(h));
+                if(rc == TLD_OK){
+                        TEST_RUN(tld_hash_iter_init(h));
                         const char* key = NULL;
                         const char* value = NULL;
                         tld_strbuf_clear(vars);
-                        while(tld_hash_iter_next(h, &key, &value) == OK){
+                        while(tld_hash_iter_next(h, &key, &value) == TLD_OK){
                                 if(TLD_STRLEN(vars)){
-                                        RUN(tld_strbuf_append(vars, ", "));
+                                        TEST_RUN(tld_strbuf_append(vars, ", "));
                                 }
-                                RUN(tld_strbuf_append(vars, key));
+                                TEST_RUN(tld_strbuf_append(vars, key));
                         }
                         show("vars", TLD_STRLEN(vars) ? TLD_STR(vars) : "(none)");
                         tld_hash_free(h);
@@ -200,9 +200,9 @@ int test_get_vars_template(void)
         tld_strbuf_free(template);
         tld_strbuf_free(vars);
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 
 }
 
@@ -272,19 +272,19 @@ int test_new_template(void)
 
         tld_hash* h = NULL;
         tld_strbuf* template = NULL;
-        RUN(tld_strbuf_alloc(&template, 64));
-        RUN(tld_hash_add(&h, "name", "Alica"));
-        RUN(tld_hash_add(&h, "age", "101"));
-        RUN(tld_hash_add(&h, "is_student", "yes"));
-        RUN(tld_hash_add(&h, "major", "Computer Science"));
+        TEST_RUN(tld_strbuf_alloc(&template, 64));
+        TEST_RUN(tld_hash_add(&h, "name", "Alica"));
+        TEST_RUN(tld_hash_add(&h, "age", "101"));
+        TEST_RUN(tld_hash_add(&h, "is_student", "yes"));
+        TEST_RUN(tld_hash_add(&h, "major", "Computer Science"));
 
         for (int i = 0; i < num_test_templates; i++) {
                 tld_strbuf_clear(template);
-                RUN(tld_strbuf_append(template, test_templates[i]));
+                TEST_RUN(tld_strbuf_append(template, test_templates[i]));
                 show("template", TLD_STR(template));
                 test_expect_errors();
-                if(tld_template_apply(template, h) != OK){
-                        DEBUG_MSG("template %d rejected (some test templates are malformed on purpose)", i);
+                if(tld_template_apply(template, h) != TLD_OK){
+                        tld_debug("template %d rejected (some test templates are malformed on purpose)", i);
                 }
                 test_expect_errors_end();
                 show("result", TLD_STR(template));
@@ -292,8 +292,8 @@ int test_new_template(void)
         tld_strbuf_free(template);
         tld_hash_free(h);
 
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 

@@ -201,7 +201,7 @@ static void check_case(const uint8_t *p, int m, const uint8_t *t, int64_t n, con
                 tld_bpm *b = NULL;
                 tld_bpm_hit best;
                 const char *kern;
-                if(tld_bpm_alloc(&b, (const char *)p, m, flags | (plain ? TLD_BPM_PLAIN : 0)) != OK){
+                if(tld_bpm_alloc(&b, (const char *)p, m, flags | (plain ? TLD_BPM_PLAIN : 0)) != TLD_OK){
                         CHECK(0, "%s: alloc m=%d", what, m);
                         continue;
                 }
@@ -210,7 +210,7 @@ static void check_case(const uint8_t *p, int m, const uint8_t *t, int64_t n, con
                 else if(plain) CHECK(!strcmp(kern, "block"), "%s: m=%d plain kernel %s", what, m, kern);
 
                 /* best */
-                CHECK(tld_bpm_best(b, (const char *)t, n, &best) == OK, "%s: best failed", what);
+                CHECK(tld_bpm_best(b, (const char *)t, n, &best) == TLD_OK, "%s: best failed", what);
                 if(n == 0){
                         CHECK(best.start == 0 && best.end == 0 && best.dist == m, "%s: best on empty text", what);
                 }else{
@@ -243,7 +243,7 @@ static void check_case(const uint8_t *p, int m, const uint8_t *t, int64_t n, con
                 /* the distance of the whole text */
                 {
                         int dist = -1;
-                        CHECK(tld_bpm_distance(b, (const char *)t, n, &dist) == OK && dist == whole,
+                        CHECK(tld_bpm_distance(b, (const char *)t, n, &dist) == TLD_OK && dist == whole,
                               "%s [%s] m=%d n=%lld: distance %d, reference %d", what, kern, m, (long long)n, dist,
                               whole);
                 }
@@ -256,7 +256,7 @@ static void check_case(const uint8_t *p, int m, const uint8_t *t, int64_t n, con
                         const int64_t nr = n_ref[ik];
                         const tld_bpm_hit *r = ref[ik];
                         int same = 1;
-                        if(tld_bpm_find(b, (const char *)t, n, k, &hits, &nh) != OK){
+                        if(tld_bpm_find(b, (const char *)t, n, k, &hits, &nh) != TLD_OK){
                                 CHECK(0, "%s: find failed (m=%d k=%d)", what, m, k);
                                 continue;
                         }
@@ -281,7 +281,7 @@ static void check_case(const uint8_t *p, int m, const uint8_t *t, int64_t n, con
                                               kern, (long long)hits[i].start, (long long)hits[i].end, hits[i].dist);
                                 }
                         }
-                        MFREE(hits);
+                        TEST_FREE(hits);
                 }
                 tld_bpm_free(b);
         }
@@ -442,7 +442,7 @@ static int find_str(const char *pat, const char *text, int k, int flags, tld_bpm
 {
         tld_bpm *b = NULL;
         int r;
-        if(tld_bpm_alloc(&b, pat, (int)strlen(pat), flags) != OK) return FAIL;
+        if(tld_bpm_alloc(&b, pat, (int)strlen(pat), flags) != TLD_OK) return TLD_FAIL;
         r = tld_bpm_find(b, text, (int64_t)strlen(text), k, hits, n);
         tld_bpm_free(b);
         return r;
@@ -461,68 +461,68 @@ static void hand_cases(void)
         int64_t n = 0;
 
         /* the manual's examples */
-        CHECK(find_str("color", "colour, color or colr", 1, 0, &h, &n) == OK && n == 3, "colour: %lld", (long long)n);
+        CHECK(find_str("color", "colour, color or colr", 1, 0, &h, &n) == TLD_OK && n == 3, "colour: %lld", (long long)n);
         if(n == 3){
                 CHECK(hit_is(&h[0], 0, 6, 1), "colour [%lld, %lld) %d",
                       (long long)h[0].start, (long long)h[0].end, h[0].dist);
                 CHECK(hit_is(&h[1], 8, 13, 0), "color");
                 CHECK(hit_is(&h[2], 17, 21, 1), "colr");
         }
-        MFREE(h);
-        if(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0) == OK){
+        TEST_FREE(h);
+        if(tld_bpm_alloc(&b, "tld_jsn_get_str", 15, 0) == TLD_OK){
                 const char text[] = "a call to tld_json_get_string";
-                CHECK(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &best) == OK && hit_is(&best, 10, 26, 1),
+                CHECK(tld_bpm_best(b, text, (int64_t)(sizeof text - 1), &best) == TLD_OK && hit_is(&best, 10, 26, 1),
                       "best tld_json_get_str: [%lld, %lld) %d", (long long)best.start, (long long)best.end, best.dist);
         }
         tld_bpm_free(b);
         b = NULL;
 
         /* every exact occurrence, back to back and apart */
-        CHECK(find_str("abc", "abcabcxxabc", 0, 0, &h, &n) == OK && n == 3, "abc x3: %lld", (long long)n);
+        CHECK(find_str("abc", "abcabcxxabc", 0, 0, &h, &n) == TLD_OK && n == 3, "abc x3: %lld", (long long)n);
         if(n == 3) CHECK(hit_is(&h[0], 0, 3, 0) && hit_is(&h[1], 3, 6, 0) && hit_is(&h[2], 8, 11, 0), "abc positions");
-        MFREE(h);
+        TEST_FREE(h);
         /* overlapping exact occurrences: the non-overlapping ones from the left */
-        CHECK(find_str("aa", "aaaaa", 0, 0, &h, &n) == OK && n == 2, "aa in aaaaa: %lld", (long long)n);
+        CHECK(find_str("aa", "aaaaa", 0, 0, &h, &n) == TLD_OK && n == 2, "aa in aaaaa: %lld", (long long)n);
         if(n == 2) CHECK(hit_is(&h[0], 0, 2, 0) && hit_is(&h[1], 2, 4, 0), "aa positions");
-        MFREE(h);
+        TEST_FREE(h);
         /* one insertion: one match covering it, not three */
-        CHECK(find_str("abc", "abXc", 1, 0, &h, &n) == OK && n == 1, "abXc: %lld", (long long)n);
+        CHECK(find_str("abc", "abXc", 1, 0, &h, &n) == TLD_OK && n == 1, "abXc: %lld", (long long)n);
         if(n == 1) CHECK(hit_is(&h[0], 0, 4, 1), "abXc [%lld, %lld) %d", (long long)h[0].start, (long long)h[0].end, h[0].dist);
-        MFREE(h);
+        TEST_FREE(h);
         /* a substitution is preferred to a deletion at the start (the longer stretch) */
-        CHECK(find_str("abcd", "xxbcd", 1, 0, &h, &n) == OK && n == 1 && hit_is(&h[0], 1, 5, 1), "xbcd");
-        MFREE(h);
+        CHECK(find_str("abcd", "xxbcd", 1, 0, &h, &n) == TLD_OK && n == 1 && hit_is(&h[0], 1, 5, 1), "xbcd");
+        TEST_FREE(h);
         /* nothing within k */
-        CHECK(find_str("hello", "abcdefgh", 1, 0, &h, &n) == OK && n == 0 && h == NULL, "no match");
-        MFREE(h);
+        CHECK(find_str("hello", "abcdefgh", 1, 0, &h, &n) == TLD_OK && n == 0 && h == NULL, "no match");
+        TEST_FREE(h);
         /* pattern longer than the text */
-        if(tld_bpm_alloc(&b, "abcdef", 6, 0) == OK){
-                CHECK(tld_bpm_best(b, "abc", 3, &best) == OK && hit_is(&best, 0, 3, 3), "long pattern best");
-                CHECK(tld_bpm_best(b, "", 0, &best) == OK && hit_is(&best, 0, 0, 6), "empty text best");
-                CHECK(tld_bpm_find(b, "", 0, 6, &h, &n) == OK && n == 0 && h == NULL, "empty text find");
-                MFREE(h);
+        if(tld_bpm_alloc(&b, "abcdef", 6, 0) == TLD_OK){
+                CHECK(tld_bpm_best(b, "abc", 3, &best) == TLD_OK && hit_is(&best, 0, 3, 3), "long pattern best");
+                CHECK(tld_bpm_best(b, "", 0, &best) == TLD_OK && hit_is(&best, 0, 0, 6), "empty text best");
+                CHECK(tld_bpm_find(b, "", 0, 6, &h, &n) == TLD_OK && n == 0 && h == NULL, "empty text find");
+                TEST_FREE(h);
                 /* k above the pattern length is the pattern length */
-                CHECK(tld_bpm_find(b, "zzzz", 4, 1000, &h, &n) == OK && n > 0, "k clamp");
+                CHECK(tld_bpm_find(b, "zzzz", 4, 1000, &h, &n) == TLD_OK && n > 0, "k clamp");
                 for(int64_t i = 0; i < n; i++) CHECK(h[i].dist <= 6, "k clamp dist");
-                MFREE(h);
+                TEST_FREE(h);
         }
         tld_bpm_free(b);
         b = NULL;
         /* case */
-        CHECK(find_str("CoLoR", "the COLOR red", 0, TLD_BPM_NOCASE, &h, &n) == OK && n == 1 && hit_is(&h[0], 4, 9, 0), "nocase");
-        MFREE(h);
-        CHECK(find_str("CoLoR", "the COLOR red", 1, 0, &h, &n) == OK && n == 0, "case matters without NOCASE");
-        MFREE(h);
-        CHECK(find_str("a-1", "A-1 a_1", 0, TLD_BPM_NOCASE, &h, &n) == OK && n == 1 && hit_is(&h[0], 0, 3, 0), "nocase non-letters");
-        MFREE(h);
+        CHECK(find_str("CoLoR", "the COLOR red", 0, TLD_BPM_NOCASE, &h, &n) == TLD_OK && n == 1 && hit_is(&h[0], 4, 9, 0), "nocase");
+        TEST_FREE(h);
+        CHECK(find_str("CoLoR", "the COLOR red", 1, 0, &h, &n) == TLD_OK && n == 0, "case matters without NOCASE");
+        TEST_FREE(h);
+        CHECK(find_str("a-1", "A-1 a_1", 0, TLD_BPM_NOCASE, &h, &n) == TLD_OK && n == 1 && hit_is(&h[0], 0, 3, 0), "nocase non-letters");
+        TEST_FREE(h);
         /* bytes 0 and 255 */
         {
                 const char pat[] = { 'x', 0, (char)255, 'y' };
                 const char text[] = { 'a', 'x', 0, (char)255, 'y', 'b', 'x', 0, 0, 'y' };
-                if(tld_bpm_alloc(&b, pat, 4, 0) == OK){
-                        CHECK(tld_bpm_find(b, text, 10, 1, &h, &n) == OK && n == 2, "bytes: %lld", (long long)n);
+                if(tld_bpm_alloc(&b, pat, 4, 0) == TLD_OK){
+                        CHECK(tld_bpm_find(b, text, 10, 1, &h, &n) == TLD_OK && n == 2, "bytes: %lld", (long long)n);
                         if(n == 2) CHECK(hit_is(&h[0], 1, 5, 0) && hit_is(&h[1], 6, 10, 1), "bytes positions");
-                        MFREE(h);
+                        TEST_FREE(h);
                 }
                 tld_bpm_free(b);
                 b = NULL;
@@ -536,8 +536,8 @@ static void hand_cases(void)
                 };
                 for(int i = 0; i < (int)(sizeof dc / sizeof dc[0]); i++){
                         int dist = -1;
-                        if(tld_bpm_alloc(&b, dc[i].a, (int)strlen(dc[i].a), dc[i].flags) == OK){
-                                CHECK(tld_bpm_distance(b, dc[i].b, (int64_t)strlen(dc[i].b), &dist) == OK && dist == dc[i].d,
+                        if(tld_bpm_alloc(&b, dc[i].a, (int)strlen(dc[i].a), dc[i].flags) == TLD_OK){
+                                CHECK(tld_bpm_distance(b, dc[i].b, (int64_t)strlen(dc[i].b), &dist) == TLD_OK && dist == dc[i].d,
                                       "distance(%s, %s) = %d, want %d", dc[i].a, dc[i].b, dist, dc[i].d);
                         }
                         tld_bpm_free(b);
@@ -545,8 +545,8 @@ static void hand_cases(void)
                 }
         }
         /* a 1-byte pattern */
-        CHECK(find_str("q", "aqbqq", 0, 0, &h, &n) == OK && n == 3, "1-byte: %lld", (long long)n);
-        MFREE(h);
+        CHECK(find_str("q", "aqbqq", 0, 0, &h, &n) == TLD_OK && n == 3, "1-byte: %lld", (long long)n);
+        TEST_FREE(h);
         /* the best match far into a long text (the second pass starts late) */
         {
                 const int m = 150;
@@ -556,8 +556,8 @@ static void hand_cases(void)
                 fill(t, len, 4);
                 plant(t + 19000, len - 19000, p, m, 3, 4);
                 for(int plain = 0; plain < 2; plain++){
-                        if(tld_bpm_alloc(&b, (const char *)p, m, plain ? TLD_BPM_PLAIN : 0) == OK){
-                                CHECK(tld_bpm_best(b, (const char *)t, len, &best) == OK && best.start >= 18990 &&
+                        if(tld_bpm_alloc(&b, (const char *)p, m, plain ? TLD_BPM_PLAIN : 0) == TLD_OK){
+                                CHECK(tld_bpm_best(b, (const char *)t, len, &best) == TLD_OK && best.start >= 18990 &&
                                       best.end <= 19000 + m + 10 && best.dist <= 3, "late best [%lld, %lld) %d",
                                       (long long)best.start, (long long)best.end, best.dist);
                                 CHECK(ref_ed(p, m, t + best.start, best.end - best.start, 0) == best.dist, "late best dist");
@@ -577,23 +577,23 @@ static void error_cases(void)
         tld_bpm_hit one;
         tld_bpm_hit dummy;
         int64_t n = 0;
-        CHECK(tld_bpm_alloc(&b, "x", 0, 0) == FAIL && b == NULL, "len 0");
-        CHECK(tld_bpm_alloc(&b, "x", -1, 0) == FAIL && b == NULL, "len -1");
-        CHECK(tld_bpm_alloc(&b, "x", 1, 8) == FAIL && b == NULL, "unknown flag");
-        if(tld_bpm_alloc(&b, "abc", 3, 0) != OK){
+        CHECK(tld_bpm_alloc(&b, "x", 0, 0) == TLD_FAIL && b == NULL, "len 0");
+        CHECK(tld_bpm_alloc(&b, "x", -1, 0) == TLD_FAIL && b == NULL, "len -1");
+        CHECK(tld_bpm_alloc(&b, "x", 1, 8) == TLD_FAIL && b == NULL, "unknown flag");
+        if(tld_bpm_alloc(&b, "abc", 3, 0) != TLD_OK){
                 CHECK(0, "alloc");
                 return;
         }
-        CHECK(tld_bpm_find(b, "abc", 3, -1, &h, &n) == FAIL, "k < 0");
-        CHECK(tld_bpm_find(b, "abc", -1, 0, &h, &n) == FAIL, "len < 0");
-        CHECK(tld_bpm_best(b, "abc", -1, &one) == FAIL, "best len < 0");
+        CHECK(tld_bpm_find(b, "abc", 3, -1, &h, &n) == TLD_FAIL, "k < 0");
+        CHECK(tld_bpm_find(b, "abc", -1, 0, &h, &n) == TLD_FAIL, "len < 0");
+        CHECK(tld_bpm_best(b, "abc", -1, &one) == TLD_FAIL, "best len < 0");
         {
                 int dist = -1;
-                CHECK(tld_bpm_distance(b, "abc", -1, &dist) == FAIL, "distance len < 0");
-                CHECK(tld_bpm_distance(b, "abc", (int64_t)INT32_MAX, &dist) == FAIL, "distance len too large");
+                CHECK(tld_bpm_distance(b, "abc", -1, &dist) == TLD_FAIL, "distance len < 0");
+                CHECK(tld_bpm_distance(b, "abc", (int64_t)INT32_MAX, &dist) == TLD_FAIL, "distance len too large");
         }
         h = &dummy;
-        CHECK(tld_bpm_find(b, "abc", 3, 0, &h, &n) == FAIL, "*hits not NULL");
+        CHECK(tld_bpm_find(b, "abc", 3, 0, &h, &n) == TLD_FAIL, "*hits not NULL");
         h = NULL;
         tld_bpm_free(b);
         tld_bpm_free(NULL);
@@ -625,12 +625,12 @@ static void long_text(void)
                 }
                 for(int plain = 0; plain < 2; plain++){
                         tld_bpm *b = NULL;
-                        if(tld_bpm_alloc(&b, (const char *)p, m, plain ? TLD_BPM_PLAIN : 0) != OK){
+                        if(tld_bpm_alloc(&b, (const char *)p, m, plain ? TLD_BPM_PLAIN : 0) != TLD_OK){
                                 CHECK(0, "long alloc");
                                 continue;
                         }
                         kern[plain] = tld_bpm_kernel(b);
-                        CHECK(tld_bpm_find(b, (const char *)t, len, k, &hits[plain], &nh[plain]) == OK, "long find");
+                        CHECK(tld_bpm_find(b, (const char *)t, len, k, &hits[plain], &nh[plain]) == TLD_OK, "long find");
                         tld_bpm_free(b);
                 }
                 CHECK(nh[0] == nh[1], "long m=%d: %s %lld matches, %s %lld", m, kern[0], (long long)nh[0],
@@ -647,22 +647,22 @@ static void long_text(void)
                         }
                         CHECK(found, "long m=%d: copy %d at %lld not found", m, i, (long long)at[i]);
                 }
-                KV_MSG("1 MB", "m = %d, k = %d: %lld matches; %s and %s agree", m, k, (long long)nh[0], kern[0],
+                tld_kv("1 MB", "m = %d, k = %d: %lld matches; %s and %s agree", m, k, (long long)nh[0], kern[0],
                        kern[1]);
-                MFREE(hits[0]);
-                MFREE(hits[1]);
+                TEST_FREE(hits[0]);
+                TEST_FREE(hits[1]);
                 free(p);
         }
         free(t);
 }
 
-/* The OK line of a section: the checks since the last one, when none of them failed. */
+/* The TLD_OK line of a section: the checks since the last one, when none of them failed. */
 static void section_ok(void)
 {
         static int checks_before = 0;
         static int fails_before = 0;
         if(n_fail == fails_before){
-                OK_MSG("%d checks passed", n_check - checks_before);
+                tld_success("%d checks passed", n_check - checks_before);
         }
         checks_before = n_check;
         fails_before = n_fail;
@@ -675,22 +675,22 @@ static int run_args(int argc, char *argv[])
         tld_bpm_hit best;
         int64_t n = 0;
         int k = argc > 3 ? atoi(argv[3]) : 1;
-        RUN(tld_bpm_alloc(&b, argv[1], (int)strlen(argv[1]), 0));
-        RUN(tld_bpm_best(b, argv[2], (int64_t)strlen(argv[2]), &best));
-        RUN(tld_bpm_find(b, argv[2], (int64_t)strlen(argv[2]), k, &hits, &n));
+        TEST_RUN(tld_bpm_alloc(&b, argv[1], (int)strlen(argv[1]), 0));
+        TEST_RUN(tld_bpm_best(b, argv[2], (int64_t)strlen(argv[2]), &best));
+        TEST_RUN(tld_bpm_find(b, argv[2], (int64_t)strlen(argv[2]), k, &hits, &n));
         printf("kernel %s\nbest   [%lld, %lld) distance %d: %.*s\n", tld_bpm_kernel(b), (long long)best.start,
                (long long)best.end, best.dist, (int)(best.end - best.start), argv[2] + best.start);
         for(int64_t i = 0; i < n; i++){
                 printf("match  [%lld, %lld) distance %d: %.*s\n", (long long)hits[i].start, (long long)hits[i].end,
                        hits[i].dist, (int)(hits[i].end - hits[i].start), argv[2] + hits[i].start);
         }
-        MFREE(hits);
+        TEST_FREE(hits);
         tld_bpm_free(b);
-        return OK;
+        return TLD_OK;
 ERROR:
-        MFREE(hits);
+        TEST_FREE(hits);
         tld_bpm_free(b);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -700,29 +700,29 @@ int main(int argc, char *argv[])
                   "With PATTERN TEXT prints the kernel, the best match and the matches with at most K\n"
                   "edits (default 1).");
         if(argc > 2){
-                return run_args(argc, argv) == OK ? EXIT_SUCCESS : EXIT_FAILURE;
+                return run_args(argc, argv) == TLD_OK ? EXIT_SUCCESS : EXIT_FAILURE;
         }
-        SECTION_MSG("hand-worked cases");
+        tld_section("hand-worked cases");
         hand_cases();
         section_ok();
-        SECTION_MSG("argument errors");
+        tld_section("argument errors");
         test_expect_errors();
         error_cases();
         test_expect_errors_end();
         section_ok();
-        SECTION_MSG("random cases against the reference");
+        tld_section("random cases against the reference");
         random_cases();
         section_ok();
-        SECTION_MSG("matches at the chunk boundaries");
+        tld_section("matches at the chunk boundaries");
         chunk_edges();
         section_ok();
-        SECTION_MSG("a long text");
+        tld_section("a long text");
         long_text();
         section_ok();
         if(n_fail){
                 fprintf(stderr, "unit-bpm: %d of %d checks failed\n", n_fail, n_check);
                 return EXIT_FAILURE;
         }
-        KV_MSG("total", "%d checks, 0 failed", n_check);
+        tld_kv("total", "%d checks, 0 failed", n_check);
         return EXIT_SUCCESS;
 }

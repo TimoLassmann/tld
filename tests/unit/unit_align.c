@@ -51,16 +51,16 @@ int main(int argc, char *argv[])
                         return 2;
                 }
         }
-        SECTION_MSG("allocating over-aligned structs");
-        KV_MSG("allocs", "%d per constructor", n);
+        tld_section("allocating over-aligned structs");
+        tld_kv("allocs", "%d per constructor", n);
         for (int i = 0; i < n; i++) {
-                RUN(tld_rng_alloc(&rng[i], (uint64_t)(i + 1)));
+                TEST_RUN(tld_rng_alloc(&rng[i], (uint64_t)(i + 1)));
                 check(rng[i], 64, "tld_rng_alloc tld_rng", i);
-                RUN(tld_rng_split(&rng2[i], rng[i]));
+                TEST_RUN(tld_rng_split(&rng2[i], rng[i]));
                 check(rng2[i], 64, "tld_rng_split tld_rng", i);
-                RUN(tld_rng_dist_alloc(&dist[i], w, 4));
+                TEST_RUN(tld_rng_dist_alloc(&dist[i], w, 4));
                 check(dist[i], 32, "tld_rng_dist_alloc tld_rng_dist", i);
-                DEBUG_MSG("#%d: rng %p, rng2 %p, dist %p", i, (void *)rng[i], (void *)rng2[i], (void *)dist[i]);
+                tld_debug("#%d: rng %p, rng2 %p, dist %p", i, (void *)rng[i], (void *)rng2[i], (void *)dist[i]);
                 tld_progress(i + 1, n, "allocating");
         }
         for (int i = 0; i < n; i++) {
@@ -75,7 +75,7 @@ int main(int argc, char *argv[])
                 fprintf(stderr, "unit-align: %d misaligned allocation(s)\n", n_fail);
                 return EXIT_FAILURE;
         }
-        OK_MSG("all %d over-aligned structs correctly aligned", 3 * n);
+        tld_success("all %d over-aligned structs correctly aligned", 3 * n);
         return EXIT_SUCCESS;
 ERROR:
         fprintf(stderr, "unit-align: setup error\n");

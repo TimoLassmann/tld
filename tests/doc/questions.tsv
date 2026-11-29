@@ -12,8 +12,8 @@ c04	covered	write a json object back out as text	tld_json_dump
 c05	covered	build a json object with a string field and an integer field	TLD_JSON_OBJECT,TLD_JSTR,TLD_JINT,tld_json_obj_add	
 c06	covered	deep copy a json value	tld_json_val_copy,tld_json_obj_copy,tld_json_arr_copy	
 c07	covered	what are the type tags of a json value	tld_json_type,tld_json_val	
-c08	covered	allocate a zeroed 2D matrix of doubles	galloc	
-c09	covered	how do I resize memory I allocated with MMALLOC	MREALLOC	
+c08	covered	allocate a zeroed 2D matrix of doubles	tld_galloc	
+c09	covered	how do I free a matrix I allocated with tld_galloc	tld_gfree	
 c10	covered	show a progress bar in the terminal	tld_progress	
 c11	covered	append text to a growable string buffer	tld_strbuf_append,tld_strbuf_append_n	
 c12	covered	read a whole file into memory	tld_path_read	
@@ -77,11 +77,11 @@ o15	off	make an https request to a REST API	-
 # General sections (records of kind TLD_DOC_SECTION): the expected name is "header: Title".
 s01	covered	what happens when a function fails	tld.h: Errors	
 s02	covered	who frees the memory	tld.h: Memory	
-s03	covered	is it thread safe	tld.h: Threads,tld_ai.h: Threads	
+s03	covered	is it thread safe	tld.h: Threads	
 s04	covered	how do I compile a program that uses tld.h	tld.h: Usage	miss: synonym: compile vs build (the section says "Build: cc ..."); program occurs in many entries
-s05	covered	which environment variables does tld read	tld.h: Environment,tld_ai.h: Environment	
+s05	covered	which environment variables does tld read	tld.h: Environment	
 s06	covered	what are the limitations of tld	tld.h: Limitations	
-s07	covered	how does the cache work and how do I replay answers	tld_ai.h: Cache and replay	
-s08	covered	can I use a cloud model	tld_ai.h: Cloud models	
-s09	covered	how do I free the memory the server uses for a model	tld_ai.h: Server memory	
-s10	covered	how does a person review an answer	tld_ai.h: Human review	
+s07	covered	how does the cache work and how do I replay answers	tld.h: Cache and replay	
+s08	covered	can I use a cloud model	tld.h: Cloud models	
+s09	covered	how do I free the memory the server uses for a model	tld.h: Server memory	
+s10	covered	how does a person review an answer	tld.h: Human review	

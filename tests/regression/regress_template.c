@@ -18,7 +18,7 @@ static int n_check = 0;
         } while(0)
 
 /* Apply template t with the key/value pairs in kv (NULL-terminated) and
-   compare with expect. expect == NULL means tld_template_apply must FAIL. */
+   compare with expect. expect == NULL means tld_template_apply must TLD_FAIL. */
 static void check_apply(const char *t, const char **kv, const char *expect)
 {
         tld_strbuf* b = NULL;
@@ -32,14 +32,14 @@ static void check_apply(const char *t, const char **kv, const char *expect)
         }
         r = tld_template_apply(b, h);
         if(expect){
-                CHECK(r == OK);
+                CHECK(r == TLD_OK);
                 CHECK(strcmp(TLD_STR(b), expect) == 0);
-                if(r != OK || strcmp(TLD_STR(b), expect) != 0){
+                if(r != TLD_OK || strcmp(TLD_STR(b), expect) != 0){
                         fprintf(stderr, "  template [%s]\n  expected [%s]\n  got      [%s]\n", t, expect, TLD_STR(b));
                 }
         }else{
-                CHECK(r == FAIL);
-                if(r != FAIL){
+                CHECK(r == TLD_FAIL);
+                if(r != TLD_FAIL){
                         fprintf(stderr, "  template [%s] should fail\n", t);
                 }
         }
@@ -108,26 +108,26 @@ static void test_errors(void)
         tld_strbuf_alloc(&b, 64);
         tld_strbuf_append(b, "{{IF name}}Hello");
         tld_hash_alloc(&h, 64);
-        CHECK(tld_template_apply(b, h) == FAIL);
+        CHECK(tld_template_apply(b, h) == TLD_FAIL);
         CHECK(strcmp(TLD_STR(b), "{{IF name}}Hello") == 0);
         tld_hash_free(h);
         h = NULL;
 
-        CHECK(tld_template_vars(b, &h) == FAIL);
+        CHECK(tld_template_vars(b, &h) == TLD_FAIL);
         tld_strbuf_clear(b);
         tld_strbuf_append(b, "Hello {{name");
-        CHECK(tld_template_vars(b, &h) == FAIL);
+        CHECK(tld_template_vars(b, &h) == TLD_FAIL);
         tld_strbuf_clear(b);
         tld_strbuf_append(b, "{{IF a}}{{b}}{{ELSE}}{{c}}{{ENDIF}}");
-        CHECK(tld_template_vars(b, &h) == OK);
+        CHECK(tld_template_vars(b, &h) == TLD_OK);
         {
                 const char* v = NULL;
                 CHECK(h != NULL);
-                CHECK(tld_hash_get(h, "a", &v) == OK && v != NULL);
+                CHECK(tld_hash_get(h, "a", &v) == TLD_OK && v != NULL);
                 v = NULL;
-                CHECK(tld_hash_get(h, "b", &v) == OK && v != NULL);
+                CHECK(tld_hash_get(h, "b", &v) == TLD_OK && v != NULL);
                 v = NULL;
-                CHECK(tld_hash_get(h, "c", &v) == OK && v != NULL);
+                CHECK(tld_hash_get(h, "c", &v) == TLD_OK && v != NULL);
         }
         tld_hash_free(h);
         tld_strbuf_free(b);
@@ -193,7 +193,7 @@ static int fails_saying(const char *t, const char *want)
         unlink(name);
         tld_hash_free(h);
         tld_strbuf_free(b);
-        if(r != FAIL || strstr(text, want) == NULL){
+        if(r != TLD_FAIL || strstr(text, want) == NULL){
                 fprintf(stderr, "  template [%s]: r=%d, wanted '%s' in:\n%s", t, r, want, text);
                 return 0;
         }
@@ -263,18 +263,18 @@ int main(int argc, char *argv[])
                 if(!want){
                         continue;
                 }
-                SECTION_MSG("%s: %s", checks[k].name, checks[k].about);
+                tld_section("%s: %s", checks[k].name, checks[k].about);
                 test_expect_errors();
                 checks[k].fn();
                 test_expect_errors_end();
                 if(n_fail == f0){
-                        OK_MSG("%s: %d checks passed", checks[k].name, n_check - c0);
+                        tld_success("%s: %d checks passed", checks[k].name, n_check - c0);
                 }
         }
         if(n_fail){
                 fprintf(stderr, "regress-template: %d checks, %d failed\n", n_check, n_fail);
                 return EXIT_FAILURE;
         }
-        KV_MSG("total", "%d checks, 0 failed", n_check);
+        tld_kv("total", "%d checks, 0 failed", n_check);
         return EXIT_SUCCESS;
 }

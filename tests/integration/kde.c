@@ -10,10 +10,10 @@ static int checks(void)
         double r = 0.0;
         int len = 10000;
 
-        RUN(tld_rng_alloc(&rng,0));
-        galloc(&x, len);
+        TEST_RUN(tld_rng_alloc(&rng,0));
+        TEST_RUN(tld_galloc(&x, len));
 
-        SECTION_MSG("tld_kde_pdf on %d draws from 0.3 N(1, 0.2) + 0.7 N(5, 1)", len);
+        tld_section("tld_kde_pdf on %d draws from 0.3 N(1, 0.2) + 0.7 N(5, 1)", len);
         for(int i = 0;i < len;i++){
                 r = tld_rng_double(rng);
                 if(r < 0.3){
@@ -25,27 +25,27 @@ static int checks(void)
         }
 
         double** ladder = NULL;
-        RUN(tld_kde_pdf(x, len, 20, &ladder));
+        TEST_RUN(tld_kde_pdf(x, len, 20, &ladder));
 
         for(int i = 0; i < 20;i++){
-                DEBUG_MSG("%2d x %f density %f", i, ladder[i][0], ladder[i][1]);
+                tld_debug("%2d x %f density %f", i, ladder[i][0], ladder[i][1]);
         }
-        OK_MSG("density at 20 points");
+        tld_success("density at 20 points");
 
-        gfree(ladder);
-        gfree(x);
+        tld_gfree(ladder);
+        tld_gfree(x);
         x = NULL;
 
         double* y = NULL;
         len = 10;
-        galloc(&x,len);
-        galloc(&y,len);
+        TEST_RUN(tld_galloc(&x,len));
+        TEST_RUN(tld_galloc(&y,len));
         for(int i = 0;i < len;i++){
                 x[i] = i;
                 y[i] = 0.0;
         }
 
-        SECTION_MSG("tld_kde_count_pdf on counts of 10000 rounded draws in 0..9");
+        tld_section("tld_kde_count_pdf on counts of 10000 rounded draws in 0..9");
         for(int i = 0;i < 10000;i++){
                 r = tld_rng_double(rng);
                 int a = 0;
@@ -62,26 +62,26 @@ static int checks(void)
         }
 
         ladder = NULL;
-        RUN(tld_kde_count_pdf(x,y,len ,&ladder));
+        TEST_RUN(tld_kde_count_pdf(x,y,len ,&ladder));
 
         for(int i = 0; i < len;i++){
-                DEBUG_MSG("%f count %f -> %f,%f",x[i],y[i], ladder[i][0],ladder[i][1]);
+                tld_debug("%f count %f -> %f,%f",x[i],y[i], ladder[i][0],ladder[i][1]);
         }
-        OK_MSG("density at %d values", len);
+        tld_success("density at %d values", len);
 
-        gfree(ladder);
+        tld_gfree(ladder);
 
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
         if(y){
-                gfree(y);
+                tld_gfree(y);
         }
 
         tld_rng_free(rng);
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* int-kde NUMBER ...: density of the user's numbers at 20 points. */
@@ -91,31 +91,31 @@ static int demo(int n, char **args)
         double **ladder = NULL;
         int steps = 20;
         int len = 0;
-        galloc(&x, n);
+        TEST_RUN(tld_galloc(&x, n));
         for(int i = 0; i < n; i++){
                 char *end = NULL;
                 x[len] = strtod(args[i], &end);
                 if(end == args[i] || *end){
-                        ERROR_MSG("not a number: %s", args[i]);
+                        TEST_FAIL("not a number: %s", args[i]);
                 }
                 len++;
         }
-        SECTION_MSG("tld_kde_pdf on %d numbers", len);
-        KV_MSG("steps", "%d", steps);
-        RUN(tld_kde_pdf(x, len, steps, &ladder));
+        tld_section("tld_kde_pdf on %d numbers", len);
+        tld_kv("steps", "%d", steps);
+        TEST_RUN(tld_kde_pdf(x, len, steps, &ladder));
         fprintf(stdout, "x\tdensity\n");
         for(int i = 0; i < steps; i++){
                 fprintf(stdout, "%f\t%f\n", ladder[i][0], ladder[i][1]);
         }
-        OK_MSG("done");
-        gfree(ladder);
-        gfree(x);
-        return OK;
+        tld_success("done");
+        tld_gfree(ladder);
+        tld_gfree(x);
+        return TLD_OK;
 ERROR:
         if(x){
-                gfree(x);
+                tld_gfree(x);
         }
-        return FAIL;
+        return TLD_FAIL;
 }
 
 int main(int argc, char *argv[])
@@ -126,9 +126,9 @@ int main(int argc, char *argv[])
                   "With NUMBERs: prints the density of those numbers at 20 points (x, density).\n"
                   "Example: int-kde 1 1.2 0.9 5 5.5 4.8 6");
         if(argc > 1){
-                RUN(demo(argc - 1, argv + 1));
+                TEST_RUN(demo(argc - 1, argv + 1));
         }else{
-                RUN(checks());
+                TEST_RUN(checks());
         }
         return EXIT_SUCCESS;
 ERROR:

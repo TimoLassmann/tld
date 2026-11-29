@@ -84,22 +84,22 @@ static void test_roundtrip_prompts(void)
                                    ))
                         );
                 CHECK(o != NULL);
-                CHECK(tld_json_dump(o, b, 0) == OK);
-                CHECK(parse_cstr(TLD_STR(b), &p) == OK);
+                CHECK(tld_json_dump(o, b, 0) == TLD_OK);
+                CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
                 if(p){
-                        CHECK(tld_json_get_str(p, "prompt", &got) == OK);
+                        CHECK(tld_json_get_str(p, "prompt", &got) == TLD_OK);
                         CHECK(got != NULL && strcmp(got, prompts[i]) == 0);
                         if(got && strcmp(got, prompts[i]) != 0){
                                 fprintf(stderr, "  expected [%s]\n  got      [%s]\n", prompts[i], got);
                         }
                         got = NULL;
-                        CHECK(tld_json_get_str(p, "messages[0].content", &got) == OK);
+                        CHECK(tld_json_get_str(p, "messages[0].content", &got) == TLD_OK);
                         CHECK(got != NULL && strcmp(got, prompts[i]) == 0);
                         got = NULL;
-                        CHECK(tld_json_get_str(p, "messages[1]", &got) == OK);
+                        CHECK(tld_json_get_str(p, "messages[1]", &got) == TLD_OK);
                         CHECK(got != NULL && strcmp(got, prompts[i]) == 0);
                         got = NULL;
-                        CHECK(tld_json_get_str(p, "model", &got) == OK);
+                        CHECK(tld_json_get_str(p, "model", &got) == TLD_OK);
                         CHECK(got != NULL && strcmp(got, "llama3.2") == 0);
                         /* type is string, never retyped */
                         CHECK(get_val(p, "prompt")->type == TLD_JSON_STR);
@@ -116,36 +116,36 @@ static void test_escapes(void)
         const char* s = NULL;
         int64_t i = 0;
 
-        CHECK(parse_cstr("{\"a\":\"caf\\u00e9 \\u00E9 \\ud83d\\ude00 \\/ \\b\\f\\n\\r\\t \\\\ \\\"q\\\"\"}", &o) == OK);
-        CHECK(tld_json_get_str(o, "a", &s) == OK);
+        CHECK(parse_cstr("{\"a\":\"caf\\u00e9 \\u00E9 \\ud83d\\ude00 \\/ \\b\\f\\n\\r\\t \\\\ \\\"q\\\"\"}", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "a", &s) == TLD_OK);
         CHECK(s && strcmp(s, "caf\xC3\xA9 \xC3\xA9 \xF0\x9F\x98\x80 / \b\f\n\r\t \\ \"q\"") == 0);
         tld_json_obj_free(o);
         o = NULL;
 
         /* "x\\" followed by another key: the old lexer took \" as escaped */
-        CHECK(parse_cstr("{\"a\":\"x\\\\\",\"b\":1}", &o) == OK);
-        CHECK(tld_json_get_str(o, "a", &s) == OK);
+        CHECK(parse_cstr("{\"a\":\"x\\\\\",\"b\":1}", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "a", &s) == TLD_OK);
         CHECK(s && strcmp(s, "x\\") == 0);
-        CHECK(tld_json_get_int(o, "b", &i) == OK && i == 1);
+        CHECK(tld_json_get_int(o, "b", &i) == TLD_OK && i == 1);
         tld_json_obj_free(o);
         o = NULL;
 
         /* lone surrogates become U+FFFD */
-        CHECK(parse_cstr("{\"a\":\"\\ud83d x \\ude00\"}", &o) == OK);
-        CHECK(tld_json_get_str(o, "a", &s) == OK);
+        CHECK(parse_cstr("{\"a\":\"\\ud83d x \\ude00\"}", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "a", &s) == TLD_OK);
         CHECK(s && strcmp(s, "\xEF\xBF\xBD x \xEF\xBF\xBD") == 0);
         tld_json_obj_free(o);
         o = NULL;
 
         /* escaped key */
-        CHECK(parse_cstr("{\"k\\u00e9y\":\"v\"}", &o) == OK);
-        CHECK(tld_json_get_str(o, "k\xC3\xA9y", &s) == OK);
+        CHECK(parse_cstr("{\"k\\u00e9y\":\"v\"}", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "k\xC3\xA9y", &s) == TLD_OK);
         tld_json_obj_free(o);
         o = NULL;
 
         /* raw UTF-8 passes through */
-        CHECK(parse_cstr("{\"a\":\"\xF0\x9F\x98\x80\"}", &o) == OK);
-        CHECK(tld_json_get_str(o, "a", &s) == OK && strcmp(s, "\xF0\x9F\x98\x80") == 0);
+        CHECK(parse_cstr("{\"a\":\"\xF0\x9F\x98\x80\"}", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "a", &s) == TLD_OK && strcmp(s, "\xF0\x9F\x98\x80") == 0);
         tld_json_obj_free(o);
 }
 
@@ -155,10 +155,10 @@ static void test_whitespace(void)
         const char* s = NULL;
         int64_t i = 0;
         int b = 0;
-        CHECK(parse_cstr("\r\n{\r\n\t\"a\" :\r\n \"x y\" ,\r\n\"b\"\r\n:\r\n12\r\n,\"c\":true\r\n}\r\n", &o) == OK);
-        CHECK(tld_json_get_str(o, "a", &s) == OK && strcmp(s, "x y") == 0);
-        CHECK(tld_json_get_int(o, "b", &i) == OK && i == 12);
-        CHECK(tld_json_get_bool(o, "c", &b) == OK && b == 1);
+        CHECK(parse_cstr("\r\n{\r\n\t\"a\" :\r\n \"x y\" ,\r\n\"b\"\r\n:\r\n12\r\n,\"c\":true\r\n}\r\n", &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "a", &s) == TLD_OK && strcmp(s, "x y") == 0);
+        CHECK(tld_json_get_int(o, "b", &i) == TLD_OK && i == 12);
+        CHECK(tld_json_get_bool(o, "c", &b) == TLD_OK && b == 1);
         tld_json_obj_free(o);
 }
 
@@ -173,15 +173,15 @@ static void test_quoted_typing(void)
         int b = 0;
 
         CHECK(parse_cstr("{\"a\":\"123\",\"b\":\"true\",\"c\":\"truex\",\"d\":\"{\",\"e\":\",\","
-                         "\"f\":\"null\",\"g\":\"1.5\",\"h\":\"False\",\"i\":\"]\"}", &o) == OK);
+                         "\"f\":\"null\",\"g\":\"1.5\",\"h\":\"False\",\"i\":\"]\"}", &o) == TLD_OK);
         CHECK(o && o->n == 9);
         for(int k = 0; k < 9 && o; k++){
-                CHECK(tld_json_get_str(o, keys[k], &s) == OK && strcmp(s, vals[k]) == 0);
+                CHECK(tld_json_get_str(o, keys[k], &s) == TLD_OK && strcmp(s, vals[k]) == 0);
                 CHECK(get_val(o, keys[k])->type == TLD_JSON_STR);
         }
-        CHECK(tld_json_get_int(o, "a", &i) == FAIL);
-        CHECK(tld_json_get_num(o, "g", &d) == FAIL);
-        CHECK(tld_json_get_bool(o, "b", &b) == FAIL);
+        CHECK(tld_json_get_int(o, "a", &i) == TLD_FAIL);
+        CHECK(tld_json_get_num(o, "g", &d) == TLD_FAIL);
+        CHECK(tld_json_get_bool(o, "b", &b) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -195,28 +195,28 @@ static void test_numbers(void)
         CHECK(parse_cstr("{\"big\":5123456789,\"min\":-2147483648,\"max\":2147483647,"
                          "\"over\":2147483648,\"neg\":-5123456789,\"e\":1.4e-06,\"f\":0.99,"
                          "\"z\":-0,\"huge\":99999999999999999999,\"ie\":1E3,\"frac\":2.5,"
-                         "\"n\":null}", &o) == OK);
+                         "\"n\":null}", &o) == TLD_OK);
         CHECK(get_val(o, "big")->type == TLD_JSON_DBL);
-        CHECK(tld_json_get_int(o, "big", &i) == OK && i == 5123456789LL);
-        CHECK(tld_json_get_num(o, "big", &d) == OK && d == 5123456789.0);
+        CHECK(tld_json_get_int(o, "big", &i) == TLD_OK && i == 5123456789LL);
+        CHECK(tld_json_get_num(o, "big", &d) == TLD_OK && d == 5123456789.0);
         CHECK(get_val(o, "min")->type == TLD_JSON_INT);
-        CHECK(tld_json_get_int(o, "min", &i) == OK && i == -2147483648LL);
+        CHECK(tld_json_get_int(o, "min", &i) == TLD_OK && i == -2147483648LL);
         CHECK(get_val(o, "max")->type == TLD_JSON_INT);
-        CHECK(tld_json_get_int(o, "max", &i) == OK && i == 2147483647LL);
+        CHECK(tld_json_get_int(o, "max", &i) == TLD_OK && i == 2147483647LL);
         CHECK(get_val(o, "over")->type == TLD_JSON_DBL);
-        CHECK(tld_json_get_int(o, "over", &i) == OK && i == 2147483648LL);
-        CHECK(tld_json_get_int(o, "neg", &i) == OK && i == -5123456789LL);
-        CHECK(tld_json_get_num(o, "e", &d) == OK && d == 1.4e-06);
-        CHECK(tld_json_get_num(o, "f", &d) == OK && d == 0.99);
-        CHECK(tld_json_get_int(o, "z", &i) == OK && i == 0);
-        CHECK(tld_json_get_num(o, "huge", &d) == OK && d == 1e20);
-        CHECK(tld_json_get_int(o, "huge", &i) == FAIL);
-        CHECK(tld_json_get_int(o, "ie", &i) == OK && i == 1000);
-        CHECK(tld_json_get_int(o, "frac", &i) == FAIL);
-        CHECK(tld_json_get_num(o, "frac", &d) == OK && d == 2.5);
+        CHECK(tld_json_get_int(o, "over", &i) == TLD_OK && i == 2147483648LL);
+        CHECK(tld_json_get_int(o, "neg", &i) == TLD_OK && i == -5123456789LL);
+        CHECK(tld_json_get_num(o, "e", &d) == TLD_OK && d == 1.4e-06);
+        CHECK(tld_json_get_num(o, "f", &d) == TLD_OK && d == 0.99);
+        CHECK(tld_json_get_int(o, "z", &i) == TLD_OK && i == 0);
+        CHECK(tld_json_get_num(o, "huge", &d) == TLD_OK && d == 1e20);
+        CHECK(tld_json_get_int(o, "huge", &i) == TLD_FAIL);
+        CHECK(tld_json_get_int(o, "ie", &i) == TLD_OK && i == 1000);
+        CHECK(tld_json_get_int(o, "frac", &i) == TLD_FAIL);
+        CHECK(tld_json_get_num(o, "frac", &d) == TLD_OK && d == 2.5);
         CHECK(get_val(o, "n")->type == TLD_JSON_NULL);
-        CHECK(tld_json_get_str(o, "n", &s) == FAIL);
-        CHECK(tld_json_get_num(o, "n", &d) == FAIL);
+        CHECK(tld_json_get_str(o, "n", &s) == TLD_FAIL);
+        CHECK(tld_json_get_num(o, "n", &d) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -253,7 +253,7 @@ static void test_writer_numbers(void)
                 TLD_JAUTO("empty", ""),
                 TLD_JSTR("str42", "42")
                 );
-        CHECK(tld_json_dump(o, b, 0) == OK);
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK);
         CHECK(strstr(TLD_STR(b), "\"temperature\": 0.1,") != NULL);
         CHECK(strstr(TLD_STR(b), "\"inf\": null,") != NULL);
         CHECK(strstr(TLD_STR(b), "\"nan\": null,") != NULL);
@@ -271,15 +271,15 @@ static void test_writer_numbers(void)
         CHECK(strstr(TLD_STR(b), "\"empty\": \"\",") != NULL);
         CHECK(strstr(TLD_STR(b), "\"str42\": \"42\"") != NULL);
 
-        CHECK(parse_cstr(TLD_STR(b), &p) == OK);
-        CHECK(tld_json_get_num(p, "temperature", &d) == OK && d == 0.1);
-        CHECK(tld_json_get_num(p, "third", &d) == OK && d == third);
-        CHECK(tld_json_get_num(p, "tiny", &d) == OK && d == 1.4e-300);
-        CHECK(tld_json_get_num(p, "big", &d) == OK && d == 1.7976931348623157e308);
-        CHECK(tld_json_get_int(p, "ns", &i) == OK && i == 5123456789LL);
-        CHECK(tld_json_get_int(p, "neg", &i) == OK && i == -7);
-        CHECK(tld_json_get_bool(p, "stream", &bo) == OK && bo == 0);
-        CHECK(tld_json_get_bool(p, "think", &bo) == OK && bo == 1);
+        CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
+        CHECK(tld_json_get_num(p, "temperature", &d) == TLD_OK && d == 0.1);
+        CHECK(tld_json_get_num(p, "third", &d) == TLD_OK && d == third);
+        CHECK(tld_json_get_num(p, "tiny", &d) == TLD_OK && d == 1.4e-300);
+        CHECK(tld_json_get_num(p, "big", &d) == TLD_OK && d == 1.7976931348623157e308);
+        CHECK(tld_json_get_int(p, "ns", &i) == TLD_OK && i == 5123456789LL);
+        CHECK(tld_json_get_int(p, "neg", &i) == TLD_OK && i == -7);
+        CHECK(tld_json_get_bool(p, "stream", &bo) == TLD_OK && bo == 0);
+        CHECK(tld_json_get_bool(p, "think", &bo) == TLD_OK && bo == 1);
         tld_json_obj_free(o);
         tld_json_obj_free(p);
         tld_strbuf_free(b);
@@ -294,19 +294,19 @@ static void test_ollama_chat(void)
         const char* s = NULL;
         int64_t i = 0;
         int b = 0;
-        CHECK(parse_cstr(in, &o) == OK);
-        CHECK(tld_json_get_str(o, "model", &s) == OK && strcmp(s, "x") == 0);
-        CHECK(tld_json_get_str(o, "message.role", &s) == OK && strcmp(s, "assistant") == 0);
-        CHECK(tld_json_get_str(o, "message.content", &s) == OK && strcmp(s, "Line1\nLine2 \"q\"") == 0);
-        CHECK(tld_json_get_bool(o, "done", &b) == OK && b == 1);
-        CHECK(tld_json_get_int(o, "total_duration", &i) == OK && i == 5123456789LL);
-        CHECK(tld_json_get_int(o, "eval_count", &i) == OK && i == 12);
-        CHECK(tld_json_get_obj(o, "message", &m) == OK && m != NULL && m->n == 2);
-        CHECK(tld_json_get_str(m, "content", &s) == OK);
-        CHECK(tld_json_get_obj(o, "", &m) == OK && m == o);
-        CHECK(tld_json_get_str(o, "message.missing", &s) == FAIL);
-        CHECK(tld_json_get_str(o, "message", &s) == FAIL);
-        CHECK(tld_json_get_str(o, "model.x", &s) == FAIL);
+        CHECK(parse_cstr(in, &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "model", &s) == TLD_OK && strcmp(s, "x") == 0);
+        CHECK(tld_json_get_str(o, "message.role", &s) == TLD_OK && strcmp(s, "assistant") == 0);
+        CHECK(tld_json_get_str(o, "message.content", &s) == TLD_OK && strcmp(s, "Line1\nLine2 \"q\"") == 0);
+        CHECK(tld_json_get_bool(o, "done", &b) == TLD_OK && b == 1);
+        CHECK(tld_json_get_int(o, "total_duration", &i) == TLD_OK && i == 5123456789LL);
+        CHECK(tld_json_get_int(o, "eval_count", &i) == TLD_OK && i == 12);
+        CHECK(tld_json_get_obj(o, "message", &m) == TLD_OK && m != NULL && m->n == 2);
+        CHECK(tld_json_get_str(m, "content", &s) == TLD_OK);
+        CHECK(tld_json_get_obj(o, "", &m) == TLD_OK && m == o);
+        CHECK(tld_json_get_str(o, "message.missing", &s) == TLD_FAIL);
+        CHECK(tld_json_get_str(o, "message", &s) == TLD_FAIL);
+        CHECK(tld_json_get_str(o, "model.x", &s) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -320,16 +320,16 @@ static void test_ollama_decision(void)
         const char* s = NULL;
         double d = 0;
         int64_t i = -1;
-        CHECK(parse_cstr(in, &o) == OK);
-        CHECK(tld_json_get_str(o, "answers.team.type", &s) == OK && strcmp(s, "choice") == 0);
-        CHECK(tld_json_get_str(o, "answers.team.choice", &s) == OK && strcmp(s, "billing") == 0);
-        CHECK(tld_json_get_num(o, "answers.team.probabilities.bug", &d) == OK && d == 1.4e-06);
-        CHECK(tld_json_get_num(o, "answers.team.probabilities.billing", &d) == OK && d == 0.99);
-        CHECK(tld_json_get_num(o, "answers.team.confidence", &d) == OK && d == 0.99);
-        CHECK(tld_json_get_int(o, "usage.input_tokens", &i) == OK && i == 197);
-        CHECK(tld_json_get_int(o, "usage.output_tokens", &i) == OK && i == 0);
-        CHECK(tld_json_get_obj(o, "answers.team.probabilities", &pr) == OK && pr->n == 2);
-        CHECK(tld_json_get_num(o, "answers.team.probabilities.other", &d) == FAIL);
+        CHECK(parse_cstr(in, &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "answers.team.type", &s) == TLD_OK && strcmp(s, "choice") == 0);
+        CHECK(tld_json_get_str(o, "answers.team.choice", &s) == TLD_OK && strcmp(s, "billing") == 0);
+        CHECK(tld_json_get_num(o, "answers.team.probabilities.bug", &d) == TLD_OK && d == 1.4e-06);
+        CHECK(tld_json_get_num(o, "answers.team.probabilities.billing", &d) == TLD_OK && d == 0.99);
+        CHECK(tld_json_get_num(o, "answers.team.confidence", &d) == TLD_OK && d == 0.99);
+        CHECK(tld_json_get_int(o, "usage.input_tokens", &i) == TLD_OK && i == 197);
+        CHECK(tld_json_get_int(o, "usage.output_tokens", &i) == TLD_OK && i == 0);
+        CHECK(tld_json_get_obj(o, "answers.team.probabilities", &pr) == TLD_OK && pr->n == 2);
+        CHECK(tld_json_get_num(o, "answers.team.probabilities.other", &d) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -371,39 +371,39 @@ static void test_ollama_embed(void)
         }
         tld_strbuf_append(b, "],\"total_duration\":14143917,\"load_duration\":1019500,\"prompt_eval_count\":8}");
 
-        CHECK(tld_json_parse(TLD_STR(b), &o) == OK);
-        CHECK(tld_json_get_arr(o, "embeddings", &a) == OK && a->n == 4);
+        CHECK(tld_json_parse(TLD_STR(b), &o) == TLD_OK);
+        CHECK(tld_json_get_arr(o, "embeddings", &a) == TLD_OK && a->n == 4);
         for(int r = 0; r < 4 && o; r++){
                 tld_json_arr* row = NULL;
                 char path[64];
                 snprintf(path, sizeof(path), "embeddings[%d]", r);
-                CHECK(tld_json_get_arr(o, path, &row) == OK && row->n == 768);
+                CHECK(tld_json_get_arr(o, path, &row) == TLD_OK && row->n == 768);
                 for(int c = 0; c < 768; c++){
                         double d = 0;
                         snprintf(path, sizeof(path), "embeddings[%d][%d]", r, c);
-                        if(tld_json_get_num(o, path, &d) != OK || d != embed_value(r, c)){
+                        if(tld_json_get_num(o, path, &d) != TLD_OK || d != embed_value(r, c)){
                                 ok = 0;
                         }
                 }
         }
         CHECK(ok);
-        CHECK(tld_json_get_num(o, "embeddings[4][0]", NULL) == FAIL);
-        CHECK(tld_json_get_num(o, "embeddings[0][768]", NULL) == FAIL);
-        CHECK(tld_json_get_int(o, "prompt_eval_count", &i) == OK && i == 8);
+        CHECK(tld_json_get_num(o, "embeddings[4][0]", NULL) == TLD_FAIL);
+        CHECK(tld_json_get_num(o, "embeddings[0][768]", NULL) == TLD_FAIL);
+        CHECK(tld_json_get_int(o, "prompt_eval_count", &i) == TLD_OK && i == 8);
 
         /* dump and re-parse keeps every float exactly */
         tld_strbuf_clear(b);
-        CHECK(tld_json_dump(o, b, 0) == OK);
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK);
         tld_json_obj_free(o);
         o = NULL;
-        CHECK(tld_json_parse(TLD_STR(b), &o) == OK);
+        CHECK(tld_json_parse(TLD_STR(b), &o) == TLD_OK);
         ok = 1;
         for(int r = 0; r < 4 && o; r++){
                 for(int c = 0; c < 768; c++){
                         double d = 0;
                         char path[64];
                         snprintf(path, sizeof(path), "embeddings[%d][%d]", r, c);
-                        if(tld_json_get_num(o, path, &d) != OK || d != embed_value(r, c)){
+                        if(tld_json_get_num(o, path, &d) != TLD_OK || d != embed_value(r, c)){
                                 ok = 0;
                         }
                 }
@@ -439,31 +439,31 @@ static void test_ollama_lists(void)
         const char* s = NULL;
         int64_t i = 0;
 
-        CHECK(parse_cstr(tags, &o) == OK);
-        CHECK(tld_json_get_arr(o, "models", &a) == OK && a->n == 3);
-        CHECK(tld_json_get_str(o, "models[0].name", &s) == OK && strcmp(s, "llama3.2:latest") == 0);
-        CHECK(tld_json_get_str(o, "models[2].name", &s) == OK && strcmp(s, "gemma3:27b") == 0);
-        CHECK(tld_json_get_str(o, "models[1].details.family", &s) == OK && strcmp(s, "nomic-bert") == 0);
-        CHECK(tld_json_get_str(o, "models[0].details.families[0]", &s) == OK && strcmp(s, "llama") == 0);
-        CHECK(tld_json_get_str(o, "models[0].details.parent_model", &s) == OK && strcmp(s, "") == 0);
-        CHECK(tld_json_get_arr(o, "models[2].details.families", &a) == FAIL);
-        CHECK(tld_json_get_int(o, "models[0].size", &i) == OK && i == 2019393189LL);
-        CHECK(tld_json_get_int(o, "models[2].size", &i) == OK && i == 17396936887LL);
-        CHECK(tld_json_get_str(o, "models[3].name", &s) == FAIL);
+        CHECK(parse_cstr(tags, &o) == TLD_OK);
+        CHECK(tld_json_get_arr(o, "models", &a) == TLD_OK && a->n == 3);
+        CHECK(tld_json_get_str(o, "models[0].name", &s) == TLD_OK && strcmp(s, "llama3.2:latest") == 0);
+        CHECK(tld_json_get_str(o, "models[2].name", &s) == TLD_OK && strcmp(s, "gemma3:27b") == 0);
+        CHECK(tld_json_get_str(o, "models[1].details.family", &s) == TLD_OK && strcmp(s, "nomic-bert") == 0);
+        CHECK(tld_json_get_str(o, "models[0].details.families[0]", &s) == TLD_OK && strcmp(s, "llama") == 0);
+        CHECK(tld_json_get_str(o, "models[0].details.parent_model", &s) == TLD_OK && strcmp(s, "") == 0);
+        CHECK(tld_json_get_arr(o, "models[2].details.families", &a) == TLD_FAIL);
+        CHECK(tld_json_get_int(o, "models[0].size", &i) == TLD_OK && i == 2019393189LL);
+        CHECK(tld_json_get_int(o, "models[2].size", &i) == TLD_OK && i == 17396936887LL);
+        CHECK(tld_json_get_str(o, "models[3].name", &s) == TLD_FAIL);
         tld_json_obj_free(o);
         o = NULL;
 
-        CHECK(parse_cstr(ps, &o) == OK);
-        CHECK(tld_json_get_str(o, "models[0].name", &s) == OK && strcmp(s, "mistral:latest") == 0);
-        CHECK(tld_json_get_int(o, "models[0].size_vram", &i) == OK && i == 5137025024LL);
-        CHECK(tld_json_get_int(o, "models[0].context_length", &i) == OK && i == 4096);
-        CHECK(tld_json_get_str(o, "models[0].expires_at", &s) == OK && strcmp(s, "2024-06-04T14:38:31.83753-07:00") == 0);
+        CHECK(parse_cstr(ps, &o) == TLD_OK);
+        CHECK(tld_json_get_str(o, "models[0].name", &s) == TLD_OK && strcmp(s, "mistral:latest") == 0);
+        CHECK(tld_json_get_int(o, "models[0].size_vram", &i) == TLD_OK && i == 5137025024LL);
+        CHECK(tld_json_get_int(o, "models[0].context_length", &i) == TLD_OK && i == 4096);
+        CHECK(tld_json_get_str(o, "models[0].expires_at", &s) == TLD_OK && strcmp(s, "2024-06-04T14:38:31.83753-07:00") == 0);
         tld_json_obj_free(o);
         o = NULL;
 
-        CHECK(parse_cstr("{\"models\":[]}", &o) == OK);
-        CHECK(tld_json_get_arr(o, "models", &a) == OK && a->n == 0);
-        CHECK(tld_json_get_str(o, "models[0].name", &s) == FAIL);
+        CHECK(parse_cstr("{\"models\":[]}", &o) == TLD_OK);
+        CHECK(tld_json_get_arr(o, "models", &a) == TLD_OK && a->n == 0);
+        CHECK(tld_json_get_str(o, "models[0].name", &s) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -473,20 +473,20 @@ static void test_top_level_array(void)
         tld_json_arr* a = NULL;
         const char* s = NULL;
         int64_t i = 0;
-        CHECK(parse_cstr(" [ {\"name\":\"a\"}, {\"name\":\"b\"}, 3 ] ", &o) == OK);
-        CHECK(tld_json_get_arr(o, "Top Level Arr", &a) == OK && a->n == 3);
-        CHECK(tld_json_get_str(o, "Top Level Arr[0].name", &s) == OK && strcmp(s, "a") == 0);
-        CHECK(tld_json_get_str(o, "[1].name", &s) == OK && strcmp(s, "b") == 0);
-        CHECK(tld_json_get_int(o, "[2]", &i) == OK && i == 3);
-        CHECK(tld_json_get_int(o, "[3]", &i) == FAIL);
+        CHECK(parse_cstr(" [ {\"name\":\"a\"}, {\"name\":\"b\"}, 3 ] ", &o) == TLD_OK);
+        CHECK(tld_json_get_arr(o, "Top Level Arr", &a) == TLD_OK && a->n == 3);
+        CHECK(tld_json_get_str(o, "Top Level Arr[0].name", &s) == TLD_OK && strcmp(s, "a") == 0);
+        CHECK(tld_json_get_str(o, "[1].name", &s) == TLD_OK && strcmp(s, "b") == 0);
+        CHECK(tld_json_get_int(o, "[2]", &i) == TLD_OK && i == 3);
+        CHECK(tld_json_get_int(o, "[3]", &i) == TLD_FAIL);
         tld_json_obj_free(o);
         o = NULL;
-        CHECK(parse_cstr("[]", &o) == OK);
-        CHECK(tld_json_get_arr(o, "Top Level Arr", &a) == OK && a->n == 0);
+        CHECK(parse_cstr("[]", &o) == TLD_OK);
+        CHECK(tld_json_get_arr(o, "Top Level Arr", &a) == TLD_OK && a->n == 0);
         tld_json_obj_free(o);
         o = NULL;
-        CHECK(parse_cstr("{\"a\":1}", &o) == OK);
-        CHECK(tld_json_get_int(o, "[0]", &i) == FAIL);
+        CHECK(parse_cstr("{\"a\":1}", &o) == TLD_OK);
+        CHECK(tld_json_get_int(o, "[0]", &i) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -497,21 +497,21 @@ static void test_bad_paths(void)
         int64_t i = 0;
         const char* bad[] = {"", ".a", "a.", "a..b", "a[", "a[x]", "a[]", "a[0", "a[-1]", "a[0]b",
                              "a[0]]", "b[0]", "a[99]", "a[0].c", "a[1].c[0]", "a[1][0]", "a[9999999999]", "zz"};
-        CHECK(parse_cstr("{\"a\":[1,{\"c\":\"x\"}],\"b\":{\"c\":2}}", &o) == OK);
+        CHECK(parse_cstr("{\"a\":[1,{\"c\":\"x\"}],\"b\":{\"c\":2}}", &o) == TLD_OK);
         for(int k = 0; k < (int)(sizeof(bad) / sizeof(bad[0])); k++){
                 int r1 = tld_json_get_str(o, bad[k], &s);
                 int r2 = tld_json_get_int(o, bad[k], &i);
-                CHECK(r1 == FAIL);
-                CHECK(r2 == FAIL);
-                if(r1 != FAIL || r2 != FAIL){
+                CHECK(r1 == TLD_FAIL);
+                CHECK(r2 == TLD_FAIL);
+                if(r1 != TLD_FAIL || r2 != TLD_FAIL){
                         fprintf(stderr, "  path [%s]\n", bad[k]);
                 }
         }
-        CHECK(tld_json_get_int(o, "a[0]", &i) == OK && i == 1);
-        CHECK(tld_json_get_str(o, "a[1].c", &s) == OK && strcmp(s, "x") == 0);
-        CHECK(tld_json_get_int(o, "b.c", &i) == OK && i == 2);
-        CHECK(tld_json_get_str(NULL, "a", &s) == FAIL);
-        CHECK(tld_json_get_str(o, NULL, &s) == FAIL);
+        CHECK(tld_json_get_int(o, "a[0]", &i) == TLD_OK && i == 1);
+        CHECK(tld_json_get_str(o, "a[1].c", &s) == TLD_OK && strcmp(s, "x") == 0);
+        CHECK(tld_json_get_int(o, "b.c", &i) == TLD_OK && i == 2);
+        CHECK(tld_json_get_str(NULL, "a", &s) == TLD_FAIL);
+        CHECK(tld_json_get_str(o, NULL, &s) == TLD_FAIL);
         tld_json_obj_free(o);
 }
 
@@ -531,8 +531,8 @@ static void test_malformed(void)
         for(int i = 0; i < n; i++){
                 tld_json_obj* o = NULL;
                 int r = parse_cstr(bad[i], &o);
-                CHECK(r == FAIL);
-                if(r != FAIL){
+                CHECK(r == TLD_FAIL);
+                if(r != TLD_FAIL){
                         fprintf(stderr, "  input [%s] parsed\n", bad[i]);
                         tld_json_obj_free(o);
                 }
@@ -542,7 +542,7 @@ static void test_malformed(void)
         {
                 tld_json_obj* o = NULL;
                 const char s[] = "{\"a\":\"x\0y\"}";
-                CHECK(parse_bytes(s, (int)sizeof(s) - 1, &o) == FAIL);
+                CHECK(parse_bytes(s, (int)sizeof(s) - 1, &o) == TLD_FAIL);
         }
 
         /* every proper prefix of a realistic response must fail */
@@ -555,7 +555,7 @@ static void test_malformed(void)
                 tld_json_obj* o = NULL;
                 for(int l = 0; l < len; l++){
                         o = NULL;
-                        if(parse_bytes(full, l, &o) != FAIL){
+                        if(parse_bytes(full, l, &o) != TLD_FAIL){
                                 fprintf(stderr, "  prefix of length %d parsed\n", l);
                                 all_fail = 0;
                                 tld_json_obj_free(o);
@@ -563,13 +563,13 @@ static void test_malformed(void)
                 }
                 CHECK(all_fail);
                 o = NULL;
-                CHECK(parse_bytes(full, len, &o) == OK);
+                CHECK(parse_bytes(full, len, &o) == TLD_OK);
                 tld_json_obj_free(o);
         }
         /* NULL input */
         {
                 tld_json_obj* o = NULL;
-                CHECK(tld_json_parse(NULL, &o) == FAIL);
+                CHECK(tld_json_parse(NULL, &o) == TLD_FAIL);
         }
 }
 
@@ -588,7 +588,7 @@ static void test_deep_nesting(void)
                 s[p++] = ']';
         }
         s[p] = 0;
-        CHECK(parse_cstr(s, &o) == FAIL);
+        CHECK(parse_cstr(s, &o) == TLD_FAIL);
 
         /* deep objects */
         p = 0;
@@ -601,7 +601,7 @@ static void test_deep_nesting(void)
                 s[p++] = '}';
         }
         s[p] = 0;
-        CHECK(parse_cstr(s, &o) == FAIL);
+        CHECK(parse_cstr(s, &o) == TLD_FAIL);
 
         /* 512 levels are fine, 513 are not */
         p = 0;
@@ -613,7 +613,7 @@ static void test_deep_nesting(void)
         }
         s[p] = 0;
         o = NULL;
-        CHECK(parse_cstr(s, &o) == OK);
+        CHECK(parse_cstr(s, &o) == TLD_OK);
         tld_json_obj_free(o);
         o = NULL;
 
@@ -625,7 +625,7 @@ static void test_deep_nesting(void)
                 s[p++] = ']';
         }
         s[p] = 0;
-        CHECK(parse_cstr(s, &o) == FAIL);
+        CHECK(parse_cstr(s, &o) == TLD_FAIL);
         free(s);
 }
 
@@ -647,10 +647,10 @@ static void test_long_strings(void)
                 s[n] = 0;
                 tld_strbuf_alloc(&b, 64);
                 o = TLD_JSON_OBJECT(TLD_JSTR("s", s), TLD_JSTR("t", "after"));
-                CHECK(tld_json_dump(o, b, 0) == OK);
-                CHECK(parse_cstr(TLD_STR(b), &p) == OK);
-                CHECK(tld_json_get_str(p, "s", &got) == OK && strcmp(got, s) == 0);
-                CHECK(tld_json_get_str(p, "t", &got) == OK && strcmp(got, "after") == 0);
+                CHECK(tld_json_dump(o, b, 0) == TLD_OK);
+                CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
+                CHECK(tld_json_get_str(p, "s", &got) == TLD_OK && strcmp(got, s) == 0);
+                CHECK(tld_json_get_str(p, "t", &got) == TLD_OK && strcmp(got, "after") == 0);
                 tld_json_obj_free(o);
                 tld_json_obj_free(p);
                 tld_strbuf_free(b);
@@ -678,8 +678,8 @@ static void test_long_strings(void)
                         free(raw);
                 }
                 p = NULL;
-                CHECK(tld_json_parse(TLD_STR(b), &p) == OK);
-                CHECK(tld_json_get_str(p, "s", &got) == OK && (int)strlen(got) == n);
+                CHECK(tld_json_parse(TLD_STR(b), &p) == TLD_OK);
+                CHECK(tld_json_get_str(p, "s", &got) == TLD_OK && (int)strlen(got) == n);
                 tld_json_obj_free(p);
                 tld_strbuf_free(b);
                 free(s);
@@ -699,8 +699,8 @@ static void test_search_many(void)
                 tld_strbuf_append(b, tmp);
         }
         tld_strbuf_append(b, "]}");
-        CHECK(tld_json_parse(TLD_STR(b), &o) == OK);
-        CHECK(tld_json_search(o, "k", &r) == OK);
+        CHECK(tld_json_parse(TLD_STR(b), &o) == TLD_OK);
+        CHECK(tld_json_search(o, "k", &r) == TLD_OK);
         CHECK(r != NULL && r->n == 80);
         tld_json_obj_free(r);
         tld_json_obj_free(o);
@@ -716,15 +716,15 @@ static void test_set_val(void)
         tld_strbuf* b = NULL;
         tld_json_obj* p = NULL;
 
-        CHECK(parse_cstr("{\"a\":\"string\",\"b\":{\"c\":[1,2,3]},\"d\":5,\"e\":[\"x\"]}", &o) == OK);
+        CHECK(parse_cstr("{\"a\":\"string\",\"b\":{\"c\":[1,2,3]},\"d\":5,\"e\":[\"x\"]}", &o) == TLD_OK);
 
         tld_json_val_alloc(&v);
         v->type = TLD_JSON_INT;
         v->value.i_num = 7;
-        CHECK(tld_json_set_val(o, "a", v) == OK);        /* STR -> INT */
-        CHECK(tld_json_get_int(o, "a", &i) == OK && i == 7);
-        CHECK(tld_json_set_val(o, "b", v) == OK);        /* OBJ -> INT */
-        CHECK(tld_json_get_int(o, "b", &i) == OK && i == 7);
+        CHECK(tld_json_set_val(o, "a", v) == TLD_OK);        /* STR -> INT */
+        CHECK(tld_json_get_int(o, "a", &i) == TLD_OK && i == 7);
+        CHECK(tld_json_set_val(o, "b", v) == TLD_OK);        /* OBJ -> INT */
+        CHECK(tld_json_get_int(o, "b", &i) == TLD_OK && i == 7);
         tld_json_val_free(v);
         v = NULL;
 
@@ -732,24 +732,24 @@ static void test_set_val(void)
         v->type = TLD_JSON_STR;
         tld_strbuf_alloc(&v->value.str, 16);
         tld_strbuf_append(v->value.str, "now a string");
-        CHECK(tld_json_set_val(o, "d", v) == OK);        /* INT -> STR */
-        CHECK(tld_json_get_str(o, "d", &s) == OK && strcmp(s, "now a string") == 0);
-        CHECK(tld_json_set_val(o, "e", v) == OK);        /* ARR -> STR */
-        CHECK(tld_json_get_str(o, "e", &s) == OK && strcmp(s, "now a string") == 0);
+        CHECK(tld_json_set_val(o, "d", v) == TLD_OK);        /* INT -> STR */
+        CHECK(tld_json_get_str(o, "d", &s) == TLD_OK && strcmp(s, "now a string") == 0);
+        CHECK(tld_json_set_val(o, "e", v) == TLD_OK);        /* ARR -> STR */
+        CHECK(tld_json_get_str(o, "e", &s) == TLD_OK && strcmp(s, "now a string") == 0);
         tld_json_val_free(v);
         v = NULL;
 
         /* set an object value from a subtree of the same document */
-        CHECK(parse_cstr("{\"x\":{\"y\":{\"z\":1}},\"w\":2}", &p) == OK);
-        CHECK(tld_json_set_val(p, "x", get_val(get_val(p, "x")->value.obj, "y")) == OK);
-        CHECK(tld_json_get_int(p, "x.z", &i) == OK && i == 1);
+        CHECK(parse_cstr("{\"x\":{\"y\":{\"z\":1}},\"w\":2}", &p) == TLD_OK);
+        CHECK(tld_json_set_val(p, "x", get_val(get_val(p, "x")->value.obj, "y")) == TLD_OK);
+        CHECK(tld_json_get_int(p, "x.z", &i) == TLD_OK && i == 1);
         tld_json_obj_free(p);
         p = NULL;
 
         tld_strbuf_alloc(&b, 64);
-        CHECK(tld_json_dump(o, b, 0) == OK);
-        CHECK(parse_cstr(TLD_STR(b), &p) == OK);
-        CHECK(tld_json_get_str(p, "e", &s) == OK && strcmp(s, "now a string") == 0);
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK);
+        CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
+        CHECK(tld_json_get_str(p, "e", &s) == TLD_OK && strcmp(s, "now a string") == 0);
         tld_json_obj_free(p);
         tld_json_obj_free(o);
         tld_strbuf_free(b);
@@ -757,7 +757,7 @@ static void test_set_val(void)
 
 static void test_build_request(void)
 {
-        /* the shape tld_ai.h sends to /api/chat */
+        /* the shape the ai module sends to /api/chat */
         tld_strbuf* b = NULL;
         tld_json_obj* p = NULL;
         const char* s = NULL;
@@ -776,18 +776,18 @@ static void test_build_request(void)
                 TLD_JARR("stop", TLD_JSON_ARRAY(TLD_JSTR(NULL, "\n\n"), TLD_JSTR(NULL, "</s>"), TLD_JNUM(NULL, 1.5), TLD_JINT(NULL, 3), TLD_JBOOL(NULL, 1), TLD_JNULL(NULL)))
                 );
         tld_strbuf_alloc(&b, 64);
-        CHECK(tld_json_dump(o, b, 0) == OK);
-        CHECK(parse_cstr(TLD_STR(b), &p) == OK);
-        CHECK(tld_json_get_str(p, "messages[1].content", &s) == OK && strcmp(s, user) == 0);
-        CHECK(tld_json_get_str(p, "messages[0].content", &s) == OK && strcmp(s, "Answer \"yes\" or \"no\".") == 0);
-        CHECK(tld_json_get_bool(p, "stream", &bo) == OK && bo == 0);
-        CHECK(tld_json_get_num(p, "options.temperature", &d) == OK && d == 0.2);
-        CHECK(tld_json_get_int(p, "options.num_ctx", &i) == OK && i == 8192);
-        CHECK(tld_json_get_str(p, "stop[0]", &s) == OK && strcmp(s, "\n\n") == 0);
-        CHECK(tld_json_get_num(p, "stop[2]", &d) == OK && d == 1.5);
-        CHECK(tld_json_get_int(p, "stop[3]", &i) == OK && i == 3);
-        CHECK(tld_json_get_bool(p, "stop[4]", &bo) == OK && bo == 1);
-        CHECK(tld_json_get_str(p, "stop[5]", &s) == FAIL);
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK);
+        CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
+        CHECK(tld_json_get_str(p, "messages[1].content", &s) == TLD_OK && strcmp(s, user) == 0);
+        CHECK(tld_json_get_str(p, "messages[0].content", &s) == TLD_OK && strcmp(s, "Answer \"yes\" or \"no\".") == 0);
+        CHECK(tld_json_get_bool(p, "stream", &bo) == TLD_OK && bo == 0);
+        CHECK(tld_json_get_num(p, "options.temperature", &d) == TLD_OK && d == 0.2);
+        CHECK(tld_json_get_int(p, "options.num_ctx", &i) == TLD_OK && i == 8192);
+        CHECK(tld_json_get_str(p, "stop[0]", &s) == TLD_OK && strcmp(s, "\n\n") == 0);
+        CHECK(tld_json_get_num(p, "stop[2]", &d) == TLD_OK && d == 1.5);
+        CHECK(tld_json_get_int(p, "stop[3]", &i) == TLD_OK && i == 3);
+        CHECK(tld_json_get_bool(p, "stop[4]", &bo) == TLD_OK && bo == 1);
+        CHECK(tld_json_get_str(p, "stop[5]", &s) == TLD_FAIL);
         CHECK(strstr(TLD_STR(b), "\"num_ctx\": 8192") != NULL);
         tld_json_obj_free(p);
         tld_json_obj_free(o);
@@ -814,15 +814,15 @@ static void test_long_key(void)
         tld_strbuf_append(b, "\":\"short\",\"");
         tld_strbuf_append(b, k300);
         tld_strbuf_append(b, "\":\"long\"}");
-        CHECK(tld_json_parse(TLD_STR(b), &o) == OK);
-        CHECK(tld_json_search(o, k300, &r) == OK);
+        CHECK(tld_json_parse(TLD_STR(b), &o) == TLD_OK);
+        CHECK(tld_json_search(o, k300, &r) == TLD_OK);
         CHECK(r != NULL && r->n == 1);
         if(r && r->n == 1){
-                CHECK(tld_json_get_str(r, k300, &v) == OK && strcmp(v, "long") == 0);
+                CHECK(tld_json_get_str(r, k300, &v) == TLD_OK && strcmp(v, "long") == 0);
         }
         tld_json_obj_free(r);
         r = NULL;
-        CHECK(tld_json_search(o, k256, &r) == OK);
+        CHECK(tld_json_search(o, k256, &r) == TLD_OK);
         CHECK(r != NULL && r->n == 1);
         tld_json_obj_free(r);
         tld_json_obj_free(o);
@@ -835,9 +835,9 @@ static void test_deep_indent(void)
         tld_json_obj* o = NULL;
         tld_strbuf* b = NULL;
         char want[64];
-        CHECK(parse_cstr("{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}", &o) == OK);
+        CHECK(parse_cstr("{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}", &o) == TLD_OK);
         tld_strbuf_alloc(&b, 256);
-        CHECK(tld_json_dump(o, b, 0) == OK);
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK);
         /* the innermost key is at level 10: 40 spaces */
         want[0] = '\n';
         memset(want + 1, ' ', 40);
@@ -910,46 +910,46 @@ static void test_set_path(void)
         const char* s = NULL;
         tld_json_arr* a = NULL;
 
-        CHECK(parse_cstr("{\"id\":1,\"a\":{\"id\":2,\"b\":[{\"id\":3},{\"id\":4}]},\"c\":{\"id\":5}}", &o) == OK);
+        CHECK(parse_cstr("{\"id\":1,\"a\":{\"id\":2,\"b\":[{\"id\":3},{\"id\":4}]},\"c\":{\"id\":5}}", &o) == TLD_OK);
         tld_json_val_alloc(&v);
         v->type = TLD_JSON_INT;
         v->value.i_num = 99;
 
-        CHECK(tld_json_set_val(o, "a.b[1].id", v) == OK);       /* one nested value */
-        CHECK(tld_json_get_int(o, "a.b[1].id", &i) == OK && i == 99);
-        CHECK(tld_json_get_int(o, "a.b[0].id", &i) == OK && i == 3);
-        CHECK(tld_json_get_int(o, "a.id", &i) == OK && i == 2);
-        CHECK(tld_json_get_int(o, "c.id", &i) == OK && i == 5);
-        CHECK(tld_json_get_int(o, "id", &i) == OK && i == 1);
+        CHECK(tld_json_set_val(o, "a.b[1].id", v) == TLD_OK);       /* one nested value */
+        CHECK(tld_json_get_int(o, "a.b[1].id", &i) == TLD_OK && i == 99);
+        CHECK(tld_json_get_int(o, "a.b[0].id", &i) == TLD_OK && i == 3);
+        CHECK(tld_json_get_int(o, "a.id", &i) == TLD_OK && i == 2);
+        CHECK(tld_json_get_int(o, "c.id", &i) == TLD_OK && i == 5);
+        CHECK(tld_json_get_int(o, "id", &i) == TLD_OK && i == 1);
 
-        CHECK(tld_json_set_val(o, "id", v) == OK);              /* top level only */
-        CHECK(tld_json_get_int(o, "id", &i) == OK && i == 99);
-        CHECK(tld_json_get_int(o, "a.id", &i) == OK && i == 2);
-        CHECK(tld_json_get_int(o, "c.id", &i) == OK && i == 5);
+        CHECK(tld_json_set_val(o, "id", v) == TLD_OK);              /* top level only */
+        CHECK(tld_json_get_int(o, "id", &i) == TLD_OK && i == 99);
+        CHECK(tld_json_get_int(o, "a.id", &i) == TLD_OK && i == 2);
+        CHECK(tld_json_get_int(o, "c.id", &i) == TLD_OK && i == 5);
 
-        CHECK(tld_json_set_val(o, "c.new", v) == OK);           /* missing key is added */
-        CHECK(tld_json_get_int(o, "c.new", &i) == OK && i == 99);
-        CHECK(tld_json_set_val(o, "a.b[2]", v) == OK);          /* one past the end: append */
-        CHECK(tld_json_get_arr(o, "a.b", &a) == OK && a->n == 3);
-        CHECK(tld_json_get_int(o, "a.b[2]", &i) == OK && i == 99);
+        CHECK(tld_json_set_val(o, "c.new", v) == TLD_OK);           /* missing key is added */
+        CHECK(tld_json_get_int(o, "c.new", &i) == TLD_OK && i == 99);
+        CHECK(tld_json_set_val(o, "a.b[2]", v) == TLD_OK);          /* one past the end: append */
+        CHECK(tld_json_get_arr(o, "a.b", &a) == TLD_OK && a->n == 3);
+        CHECK(tld_json_get_int(o, "a.b[2]", &i) == TLD_OK && i == 99);
 
-        CHECK(tld_json_set_val(o, "a.b[9]", v) == FAIL);        /* further past the end */
-        CHECK(tld_json_set_val(o, "nope.x", v) == FAIL);        /* missing parent */
-        CHECK(tld_json_set_val(o, "id.x", v) == FAIL);          /* parent is not an object */
-        CHECK(tld_json_set_val(o, "a[0]", v) == FAIL);          /* parent is not an array */
-        CHECK(tld_json_set_val(o, "a.", v) == FAIL);            /* empty key */
+        CHECK(tld_json_set_val(o, "a.b[9]", v) == TLD_FAIL);        /* further past the end */
+        CHECK(tld_json_set_val(o, "nope.x", v) == TLD_FAIL);        /* missing parent */
+        CHECK(tld_json_set_val(o, "id.x", v) == TLD_FAIL);          /* parent is not an object */
+        CHECK(tld_json_set_val(o, "a[0]", v) == TLD_FAIL);          /* parent is not an array */
+        CHECK(tld_json_set_val(o, "a.", v) == TLD_FAIL);            /* empty key */
         tld_json_val_free(v);
         v = NULL;
 
         /* a parsed top-level array */
-        CHECK(parse_cstr("[\"x\",\"y\"]", &t) == OK);
+        CHECK(parse_cstr("[\"x\",\"y\"]", &t) == TLD_OK);
         tld_json_val_alloc(&v);
         v->type = TLD_JSON_STR;
         tld_strbuf_alloc(&v->value.str, 8);
         tld_strbuf_append(v->value.str, "z");
-        CHECK(tld_json_set_val(t, "[1]", v) == OK);
-        CHECK(tld_json_get_str(t, "[1]", &s) == OK && strcmp(s, "z") == 0);
-        CHECK(tld_json_get_str(t, "[0]", &s) == OK && strcmp(s, "x") == 0);
+        CHECK(tld_json_set_val(t, "[1]", v) == TLD_OK);
+        CHECK(tld_json_get_str(t, "[1]", &s) == TLD_OK && strcmp(s, "z") == 0);
+        CHECK(tld_json_get_str(t, "[0]", &s) == TLD_OK && strcmp(s, "x") == 0);
         tld_json_val_free(v);
         tld_json_obj_free(t);
         tld_json_obj_free(o);
@@ -961,17 +961,17 @@ static void test_parse_text(void)
         tld_json_obj *o = NULL;
         const char *s = NULL;
         const char doc[] = "{\"a\":\"x\"}{\"b\":1}";
-        CHECK(tld_json_parse("{\"a\": \"x\"}", &o) == OK);
-        CHECK(o && tld_json_get_str(o, "a", &s) == OK && strcmp(s, "x") == 0);
+        CHECK(tld_json_parse("{\"a\": \"x\"}", &o) == TLD_OK);
+        CHECK(o && tld_json_get_str(o, "a", &s) == TLD_OK && strcmp(s, "x") == 0);
         tld_json_obj_free(o);
         o = NULL;
-        CHECK(tld_json_parse_n(doc, 9, &o) == OK);              /* the first object only */
-        CHECK(o && tld_json_get_str(o, "a", &s) == OK && strcmp(s, "x") == 0);
+        CHECK(tld_json_parse_n(doc, 9, &o) == TLD_OK);              /* the first object only */
+        CHECK(o && tld_json_get_str(o, "a", &s) == TLD_OK && strcmp(s, "x") == 0);
         tld_json_obj_free(o);
         o = NULL;
-        CHECK(tld_json_parse_n(doc, sizeof doc - 1, &o) == FAIL);    /* two objects */
-        CHECK(tld_json_parse_n("{\"a\":1}\0", 8, &o) == FAIL);      /* NUL after it */
-        CHECK(tld_json_parse_n("{}", 0, &o) == FAIL);                /* empty */
+        CHECK(tld_json_parse_n(doc, sizeof doc - 1, &o) == TLD_FAIL);    /* two objects */
+        CHECK(tld_json_parse_n("{\"a\":1}\0", 8, &o) == TLD_FAIL);      /* NUL after it */
+        CHECK(tld_json_parse_n("{}", 0, &o) == TLD_FAIL);                /* empty */
         CHECK(o == NULL);
 }
 
@@ -982,18 +982,18 @@ static void test_compact(void)
         tld_json_obj *p = NULL;
         tld_strbuf *a = NULL;
         tld_strbuf *b = NULL;
-        CHECK(parse_cstr("{ \"k\" : [1, {\"s\": \"a b\\n\"}, [], {}], \"e\": {} }", &o) == OK);
+        CHECK(parse_cstr("{ \"k\" : [1, {\"s\": \"a b\\n\"}, [], {}], \"e\": {} }", &o) == TLD_OK);
         tld_strbuf_alloc(&a, 16);
         tld_strbuf_alloc(&b, 16);
-        CHECK(tld_json_dump(o, a, TLD_JSON_COMPACT) == OK);
+        CHECK(tld_json_dump(o, a, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(a), "{\"k\":[1,{\"s\":\"a b\\n\"},[],{}],\"e\":{}}") == 0);
-        CHECK(parse_cstr(TLD_STR(a), &p) == OK);
-        CHECK(tld_json_dump(p, b, TLD_JSON_COMPACT) == OK);
+        CHECK(parse_cstr(TLD_STR(a), &p) == TLD_OK);
+        CHECK(tld_json_dump(p, b, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(a), TLD_STR(b)) == 0);
         tld_strbuf_clear(a);
         tld_strbuf_clear(b);
-        CHECK(tld_json_dump(o, a, 0) == OK);                    /* indented still the same tree */
-        CHECK(tld_json_dump(p, b, 0) == OK);
+        CHECK(tld_json_dump(o, a, 0) == TLD_OK);                    /* indented still the same tree */
+        CHECK(tld_json_dump(p, b, 0) == TLD_OK);
         CHECK(strcmp(TLD_STR(a), TLD_STR(b)) == 0);
         tld_strbuf_free(a);
         tld_strbuf_free(b);
@@ -1009,23 +1009,23 @@ static void test_add(void)
         tld_strbuf *t = NULL;
         int64_t i = 0;
 
-        CHECK(tld_json_obj_add(&o, TLD_JSTR("skip", NULL)) == OK);  /* skipped: nothing made */
+        CHECK(tld_json_obj_add(&o, TLD_JSTR("skip", NULL)) == TLD_OK);  /* skipped: nothing made */
         CHECK(o == NULL);
-        CHECK(tld_json_arr_add(&a, TLD_JINT(NULL, 1)) == OK);
-        CHECK(tld_json_arr_add(&a, TLD_JSTR(NULL, "two")) == OK);
-        CHECK(tld_json_obj_add(&o, TLD_JSTR("name", "x")) == OK);
-        CHECK(tld_json_obj_add(&o, TLD_JARR("list", a)) == OK);     /* o owns a now */
+        CHECK(tld_json_arr_add(&a, TLD_JINT(NULL, 1)) == TLD_OK);
+        CHECK(tld_json_arr_add(&a, TLD_JSTR(NULL, "two")) == TLD_OK);
+        CHECK(tld_json_obj_add(&o, TLD_JSTR("name", "x")) == TLD_OK);
+        CHECK(tld_json_obj_add(&o, TLD_JARR("list", a)) == TLD_OK);     /* o owns a now */
         a = NULL;
-        CHECK(tld_json_obj_add(&o, TLD_JBOOL("on", 1)) == OK);
+        CHECK(tld_json_obj_add(&o, TLD_JBOOL("on", 1)) == TLD_OK);
         tld_strbuf_alloc(&t, 16);
-        CHECK(tld_json_dump(o, t, TLD_JSON_COMPACT) == OK);
+        CHECK(tld_json_dump(o, t, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(t), "{\"name\":\"x\",\"list\":[1,\"two\"],\"on\":true}") == 0);
-        CHECK(tld_json_get_int(o, "list[0]", &i) == OK && i == 1);
+        CHECK(tld_json_get_int(o, "list[0]", &i) == TLD_OK && i == 1);
 
         /* a NULL child fails; the caller's object keeps what it had */
-        CHECK(tld_json_obj_add(&o, TLD_JOBJ("bad", NULL)) == FAIL);
+        CHECK(tld_json_obj_add(&o, TLD_JOBJ("bad", NULL)) == TLD_FAIL);
         CHECK(o != NULL && o->n == 3);
-        CHECK(tld_json_arr_add(&a, TLD_JOBJ(NULL, NULL)) == FAIL);  /* new one freed */
+        CHECK(tld_json_arr_add(&a, TLD_JOBJ(NULL, NULL)) == TLD_FAIL);  /* new one freed */
         CHECK(a == NULL);
         tld_strbuf_free(t);
         tld_json_obj_free(o);
@@ -1060,20 +1060,20 @@ static void test_strict(void)
         double d = 1.0;
         for(size_t i = 0; i < sizeof in / sizeof in[0]; i++){
                 int rc = tld_json_parse(in[i].text, &o);
-                if((rc == OK) != in[i].ok){
+                if((rc == TLD_OK) != in[i].ok){
                         fprintf(stderr, "CHECK failed: input %zu %s\n", i, in[i].ok ? "rejected" : "accepted");
                 }
-                CHECK((rc == OK) == in[i].ok);
+                CHECK((rc == TLD_OK) == in[i].ok);
                 tld_json_obj_free(o);
                 o = NULL;
         }
-        CHECK(parse_cstr("{\"a\":1e-999}", &o) == OK && tld_json_get_num(o, "a", &d) == OK && d == 0.0);
+        CHECK(parse_cstr("{\"a\":1e-999}", &o) == TLD_OK && tld_json_get_num(o, "a", &d) == TLD_OK && d == 0.0);
         tld_json_obj_free(o);
         o = NULL;
 
         /* a lone surrogate escape becomes U+FFFD */
-        CHECK(parse_cstr("{\"a\":\"\\ud800x\"}", &o) == OK);
-        CHECK(o && tld_json_get_str(o, "a", &str) == OK && strcmp(str, "\xef\xbf\xbdx") == 0);
+        CHECK(parse_cstr("{\"a\":\"\\ud800x\"}", &o) == TLD_OK);
+        CHECK(o && tld_json_get_str(o, "a", &str) == TLD_OK && strcmp(str, "\xef\xbf\xbdx") == 0);
         tld_json_obj_free(o);
         o = NULL;
 
@@ -1081,10 +1081,10 @@ static void test_strict(void)
         o = TLD_JSON_OBJECT(TLD_JSTR("latin1", "caf\xe9"), TLD_JSTR("ok", "\xe2\x82\xac"));
         CHECK(o != NULL);
         tld_strbuf_alloc(&b, 32);
-        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == OK);
+        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(b), "{\"latin1\":\"caf\\ufffd\",\"ok\":\"\xe2\x82\xac\"}") == 0);
-        CHECK(parse_cstr(TLD_STR(b), &p) == OK);
-        CHECK(p && tld_json_get_str(p, "latin1", &str) == OK && strcmp(str, "caf\xef\xbf\xbd") == 0);
+        CHECK(parse_cstr(TLD_STR(b), &p) == TLD_OK);
+        CHECK(p && tld_json_get_str(p, "latin1", &str) == TLD_OK && strcmp(str, "caf\xef\xbf\xbd") == 0);
         tld_strbuf_free(b);
         tld_json_obj_free(o);
         tld_json_obj_free(p);
@@ -1099,24 +1099,24 @@ static void test_top_level_roundtrip(void)
         tld_json_obj *c = NULL;
         tld_strbuf *b = NULL;
         tld_strbuf_alloc(&b, 32);
-        CHECK(parse_cstr("[1, \"x\", null, {\"k\": []}]", &o) == OK);
-        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == OK);
+        CHECK(parse_cstr("[1, \"x\", null, {\"k\": []}]", &o) == TLD_OK);
+        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(b), "[1,\"x\",null,{\"k\":[]}]") == 0);
         tld_strbuf_clear(b);
-        CHECK(tld_json_dump(o, b, 0) == OK && TLD_STR(b)[0] == '[');
+        CHECK(tld_json_dump(o, b, 0) == TLD_OK && TLD_STR(b)[0] == '[');
         tld_strbuf_clear(b);
-        CHECK(tld_json_obj_copy(&c, o) == OK);
-        CHECK(tld_json_dump(c, b, TLD_JSON_COMPACT) == OK && strcmp(TLD_STR(b), "[1,\"x\",null,{\"k\":[]}]") == 0);
+        CHECK(tld_json_obj_copy(&c, o) == TLD_OK);
+        CHECK(tld_json_dump(c, b, TLD_JSON_COMPACT) == TLD_OK && strcmp(TLD_STR(b), "[1,\"x\",null,{\"k\":[]}]") == 0);
         tld_strbuf_clear(b);
-        CHECK(tld_json_obj_add(&c, TLD_JINT("n", 2)) == OK);
-        CHECK(tld_json_dump(c, b, TLD_JSON_COMPACT) == OK);
+        CHECK(tld_json_obj_add(&c, TLD_JINT("n", 2)) == TLD_OK);
+        CHECK(tld_json_dump(c, b, TLD_JSON_COMPACT) == TLD_OK);
         CHECK(strcmp(TLD_STR(b), "{\"Top Level Arr\":[1,\"x\",null,{\"k\":[]}],\"n\":2}") == 0);
         tld_json_obj_free(c);
         tld_json_obj_free(o);
         o = NULL;
         tld_strbuf_clear(b);
-        CHECK(parse_cstr("{\"Top Level Arr\": [1]}", &o) == OK);
-        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == OK && strcmp(TLD_STR(b), "{\"Top Level Arr\":[1]}") == 0);
+        CHECK(parse_cstr("{\"Top Level Arr\": [1]}", &o) == TLD_OK);
+        CHECK(tld_json_dump(o, b, TLD_JSON_COMPACT) == TLD_OK && strcmp(TLD_STR(b), "{\"Top Level Arr\":[1]}") == 0);
         tld_json_obj_free(o);
         tld_strbuf_free(b);
 }
@@ -1213,18 +1213,18 @@ int main(int argc, char *argv[])
                 if(!want){
                         continue;
                 }
-                SECTION_MSG("%s: %s", checks[k].name, checks[k].about);
+                tld_section("%s: %s", checks[k].name, checks[k].about);
                 test_expect_errors();
                 checks[k].fn();
                 test_expect_errors_end();
                 if(n_fail == f0){
-                        OK_MSG("%s: %d checks passed", checks[k].name, n_check - c0);
+                        tld_success("%s: %d checks passed", checks[k].name, n_check - c0);
                 }
         }
         if(n_fail){
                 fprintf(stderr, "regress-json: %d checks, %d failed\n", n_check, n_fail);
                 return EXIT_FAILURE;
         }
-        KV_MSG("total", "%d checks, 0 failed", n_check);
+        tld_kv("total", "%d checks, 0 failed", n_check);
         return EXIT_SUCCESS;
 }

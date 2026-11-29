@@ -1,4 +1,4 @@
-# tld_ai.h tests. Programs are built from ./tld_ai.h and ./tld.h only, with the
+# Tests of the ai module. Programs are built from ./tld.h only, with the
 # same compile flags as everything else in this build; tests/ai/run.sh drives them
 # against tests/ai/mock_ollama.py. No test ever talks to a real Ollama server.
 find_package(Threads REQUIRED)
@@ -21,6 +21,8 @@ ai_program(ai-dyn ai/dyn.c)
 ai_program(ai-defaults ai/defaults.c)
 ai_program(ai-arena ai/arena.c)
 add_test(NAME ai-arena COMMAND ai-arena)
+ai_program(ai-nearest ai/nearest.c)
+add_test(NAME ai-nearest COMMAND ai-nearest)
 ai_program(oom-ai ${CMAKE_CURRENT_SOURCE_DIR}/oom/oom_ai.c)
 
 set(AI_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/ai/run.sh)

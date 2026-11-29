@@ -1,14 +1,15 @@
 #!/bin/sh
 # tests/docs/unchanged.sh TLDDOC SRC_DIR WORK_DIR
 # A docs run that changes nothing writes nothing, and one that changes a file replaces it
-# whole. tlddoc reads ROOT/tld.h, ROOT/tld_ai.h and ROOT/tld_doc.h and writes
-# ROOT/docs/tld.md, ROOT/docs/tld_ai.md, ROOT/docs/tld_doc.md and the corpus block in
-# ROOT/tld_doc.h. This test copies the three headers to WORK_DIR/root and runs tlddoc
+# whole. tlddoc reads ROOT/tld.h and ROOT/tld_doc.h and writes ROOT/docs/tld.md,
+# ROOT/docs/tld_card.md, ROOT/docs/tld_doc.md and the corpus block in
+# ROOT/tld_doc.h. This test copies the two headers to WORK_DIR/root and runs tlddoc
 # there only (never on SRC_DIR):
 #   1. a second run reports each of the four outputs as unchanged and touches no file or
 #      directory (cmp against a copy, and find -newer a marker file);
 #   2. after a doc comment in the copy's tld.h and one in its tld_doc.h are edited, the
-#      run rewrites tld.md, tld_doc.md and tld_doc.h (keeping its mode, set to 0640 for
+#      run rewrites tld.md, tld_doc.md and tld_doc.h (tld_card.md stays: the edit is
+#      not in a section of the card) (keeping its mode, set to 0640 for
 #      the test), the edits show in them, --check passes and no temporary file is left;
 #   3. when the manuals' directory cannot be written (skipped for root, who can write
 #      anything), the run fails with an ERROR line, leaves the manual as it was and
@@ -18,17 +19,17 @@ TLDDOC=$1
 SRC=$2
 W=$3
 R=$W/root
-OUTS="tld_doc.h docs/tld.md docs/tld_ai.md docs/tld_doc.md"
+OUTS="tld_doc.h docs/tld.md docs/tld_card.md docs/tld_doc.md"
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail + 1)); }
 
-# The files under the copy, which must be the three headers and the three manuals only.
+# The files under the copy, which must be the two headers, the two manuals and the card only.
 files() { (cd "$R" && find . -type f | LC_ALL=C sort | tr '\n' ' '); }
-EXPECT="./docs/tld.md ./docs/tld_ai.md ./docs/tld_doc.md ./tld.h ./tld_ai.h ./tld_doc.h "
+EXPECT="./docs/tld.md ./docs/tld_card.md ./docs/tld_doc.md ./tld.h ./tld_doc.h "
 
 rm -rf "$W"
 mkdir -p "$R" "$W/snap/docs" || exit 1
-for f in tld.h tld_ai.h tld_doc.h; do
+for f in tld.h tld_doc.h; do
         cp "$SRC/$f" "$R/$f" || exit 1
 done
 
@@ -65,8 +66,8 @@ chmod 640 "$R/tld_doc.h" || exit 1
 for f in tld_doc.h docs/tld.md docs/tld_doc.md; do
         grep -q "^tlddoc: wrote $R/$f (" "$W/run3.out" || bad "run after the edit: no 'wrote' line for $f"
 done
-grep -q "^tlddoc: unchanged $R/docs/tld_ai.md (" "$W/run3.out" || bad "run after the edit: tld_ai.md not unchanged"
-cmp -s "$R/docs/tld_ai.md" "$W/snap/docs/tld_ai.md" || bad "run after the edit: tld_ai.md changed"
+grep -q "^tlddoc: unchanged $R/docs/tld_card.md (" "$W/run3.out" || bad "run after the edit: tld_card.md not unchanged"
+cmp -s "$R/docs/tld_card.md" "$W/snap/docs/tld_card.md" || bad "run after the edit: tld_card.md changed"
 grep -q 'TLD_STR(b): the edited contents of' "$R/docs/tld.md" || bad "the edit is not in docs/tld.md"
 n=$(grep -c 'TLD_STR(b): the edited contents of' "$R/tld_doc.h")
 [ "$n" = 1 ] || bad "tld_doc.h holds the edit of tld.h $n times, not once (in the record of TLD_STR)"

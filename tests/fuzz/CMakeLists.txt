@@ -1,5 +1,5 @@
 # libFuzzer targets for everything that reads outside input: JSON, templates, and the
-# replies tld_ai.h reads from a server (decoding and the full HTTP exchange against a
+# replies the ai module reads from a server (decoding and the full HTTP exchange against a
 # fake server). Needs clang; configure with -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang and
 # run with tests/fuzz/run.sh SECONDS BUILD_DIR. ASan and UBSan are always on.
 find_package(Threads REQUIRED)

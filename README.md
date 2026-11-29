@@ -3,22 +3,23 @@
 
 # tld
 
-Two single-header C libraries by Timo Lassmann, and a third that answers questions about
-them.
+A single-header C library by Timo Lassmann, and a second header that answers questions
+about it.
 
-- **`tld.h`**: allocation and error-handling macros, terminal messages, strings, a hash
-  map, strict JSON, random numbers, statistics, sorting, a k-d tree, approximate string
-  search (bit-parallel, AVX2/NEON), a thread pool, text templates and file helpers.
-- **`tld_ai.h`**: local LLMs, decision models and embeddings through the Ollama server
-  on the same machine, called as ordinary C functions. Its implementation builds on
-  `tld.h`; its interface is plain C.
+- **`tld.h`**: one file with two halves that are written the same way.
+  A toolbox: typed arrays and matrices, terminal messages, strings, a hash map, strict
+  JSON, random numbers, statistics, sorting, a k-d tree, approximate string search
+  (bit-parallel, AVX2/NEON), a thread pool, text templates and file helpers.
+  And local AI models: LLMs, decision models and embeddings through the Ollama server on
+  the same machine, called as ordinary C functions (`ai_text`, `ai_choose`, `ai_fill`,
+  `ai_embed`, ...).
 - **`tld_doc.h`**: live documentation. A program asks a question in plain language and
-  gets back the manual entries of `tld.h` and `tld_ai.h` whose words match it, ranked and
-  copied word for word, with the question's words that the manuals do not contain. A
+  gets back the manual entries of `tld.h` whose words match it, ranked and
+  copied word for word, with the question's words that the manual does not contain. A
   deterministic lookup with no model. Its implementation builds on `tld.h`; its
   interface is plain C.
 
-All three need only C11, POSIX, libm and pthreads, and run on macOS and Linux. Ideas come from
+Both need only C11, POSIX, libm and pthreads, and run on macOS and Linux. Ideas come from
 [easel](https://github.com/EddyRivasLab/easel) (Eddy/Rivas laboratory),
 [klib](https://github.com/attractivechaos/klib) and
 [rayfork](https://github.com/SasLuca/rayfork).
@@ -35,10 +36,11 @@ Copy `tld.h` into your project. In exactly one `.c` file, before any other `#inc
 Every other file uses a plain `#include "tld.h"`. Build with
 `cc -std=c11 prog.c -lm -lpthread`.
 
-A function that can fail returns `OK` or `FAIL` and passes its results through pointer
-arguments. `RUN`, `ASSERT`, `ERROR_MSG` and the allocation macros print an ERROR line
-(time, message, file and line) and jump to a label named `ERROR`, where the function
-frees what it holds. Initialise every pointer to NULL; every free function accepts NULL.
+A function that can fail returns `TLD_OK` or `TLD_FAIL` and passes its results through
+pointer arguments; it prints an ERROR line (time, message, file and line) when it fails.
+Error handling is plain C: check each call and write what happens next. No macro of
+`tld.h` returns, jumps or exits. Initialise every pointer to NULL; every free function
+accepts NULL, so one cleanup path serves every failure.
 
 ```c
 #define TLD_IMPLEMENTATION
@@ -50,75 +52,74 @@ static int report(const char *path)
         tld_strbuf *text = NULL;
         tld_strbuf *out = NULL;
         tld_json_obj *j = NULL;
+        int rc = TLD_FAIL;
         int lines = 0;
 
-        ASSERT(path != NULL, "No path");
-        RUN(tld_path_read(path, &text));
+        if(tld_path_read(path, &text) != TLD_OK) goto done;
         for(int i = 0; i < TLD_STRLEN(text); i++){
                 lines += TLD_STR(text)[i] == '\n';
         }
         j = TLD_JSON_OBJECT(TLD_JSTR("file", path), TLD_JINT("lines", lines));
-        ASSERT(j != NULL, "Could not build the report");
-        RUN(tld_strbuf_alloc(&out, 64));
-        RUN(tld_json_dump(j, out, 0));
+        if(j == NULL) goto done;
+        if(tld_strbuf_alloc(&out, 64) != TLD_OK) goto done;
+        if(tld_json_dump(j, out, 0) != TLD_OK) goto done;
         printf("%s\n", TLD_STR(out));
+        rc = TLD_OK;
+done:
         tld_json_obj_free(j);
         tld_strbuf_free(out);
         tld_strbuf_free(text);
-        return OK;
-ERROR:
-        tld_json_obj_free(j);
-        tld_strbuf_free(out);
-        tld_strbuf_free(text);
-        return FAIL;
+        return rc;
 }
 
 int main(int argc, char *argv[])
 {
-        RUN(report(argc > 1 ? argv[1] : NULL));
-        return EXIT_SUCCESS;
-ERROR:
-        return EXIT_FAILURE;
+        if(argc != 2){
+                tld_error("usage: %s FILE", argv[0]);
+                return EXIT_FAILURE;
+        }
+        return report(argv[1]) == TLD_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 ```
 
-`galloc` allocates a zeroed array or matrix of any arithmetic type, and `gfree` frees
-it:
+`tld_galloc` allocates a zeroed array or matrix of any element type, and `tld_gfree`
+frees it:
 
 ```c
 double *v = NULL;
 uint32_t **m = NULL;
-galloc(&v, 100);        /* 100 doubles */
-galloc(&m, 10, 20);     /* a 10 x 20 matrix: m[i][j] */
+if(tld_galloc(&v, 100) != TLD_OK) goto done;        /* 100 doubles */
+if(tld_galloc(&m, 10, 20) != TLD_OK) goto done;     /* a 10 x 20 matrix: m[i][j] */
 ...
-gfree(v);
-gfree(m);
+tld_gfree(v);
+tld_gfree(m);
 ```
 
-Like the other allocation macros, `galloc` jumps to `ERROR` on failure. It is meant
-for a pointer that is still NULL.
+`tld_galloc` returns `TLD_OK` or `TLD_FAIL` like a function, and the compiler warns
+when the result is not checked. It is meant for a pointer that is still NULL. For any
+other memory use `malloc`, `calloc`, `realloc` and `free`.
 
 ### Terminal output
 
 Messages go to stderr, so stdout holds only a program's results. Colour and symbols
 appear only when stderr is a terminal and `NO_COLOR` is unset. `TLD_VERBOSE` sets how
-much is shown: `0` errors only, `1` normal (the default), `2` also `DEBUG_MSG`.
+much is shown: `0` errors only, `1` normal (the default), `2` also `tld_debug`.
 
 ```c
-SECTION_MSG("Aligning %d sequences", n);   /* ── Aligning 40 sequences ────── */
-KV_MSG("model", "%s", name);               /*    model     inkling-2-mini     */
-OK_MSG("done in %.1f s", t);               /*  ✓ done in 1.9 s                */
-DEBUG_MSG("seed %u", seed);                /*  · seed 42   (TLD_VERBOSE=2)    */
+tld_section("Aligning %d sequences", n);   /* ── Aligning 40 sequences ────── */
+tld_kv("model", "%s", name);               /*    model     inkling-2-mini     */
+tld_success("done in %.1f s", t);          /*  ✓ done in 1.9 s                */
+tld_debug("seed %u", seed);                /*  · seed 42   (TLD_VERBOSE=2)    */
 for (long i = 0; i < n; i++) { work(i); tld_progress(i + 1, n, "aligning"); }
-LOG_MSG(...); WARNING_MSG(...); ERROR_MSG(...);   /* timestamped lines         */
+tld_log(...); tld_warn(...); tld_error(...);   /* timestamped lines            */
 ```
 
-The formats are printf formats checked by the compiler; print text from users or files
-with `"%s"`: `LOG_MSG("%s", line)`, not `LOG_MSG(line)`.
+All of them only print. The formats are printf formats checked by the compiler; print
+text from users or files with `"%s"`: `tld_log("%s", line)`, not `tld_log(line)`.
 
-## Using tld_ai.h
+## Using the AI calls
 
-`tld_ai.h` talks to an [Ollama](https://ollama.com) server: install Ollama and start it
+The `ai_` functions of `tld.h` talk to an [Ollama](https://ollama.com) server: install Ollama and start it
 (`ollama serve`). Out of the box it uses three models from the Ollama model library,
 pulled once:
 
@@ -136,19 +137,16 @@ such as `autotrust-jev`.
 
 ```c
 #define TLD_IMPLEMENTATION          /* in one .c file, before any other #include */
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 
 #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
-#define NAME(label, description) #label,
-static const char *team_name[] = {TEAM(NAME)};      /* "bug", "billing" */
 
 int main(void) {
     struct team_answer t = ai_choose(team, "The app crashes on start");
     const char *reply = ai_text("Write a one-line apology for: %s", "a crash");
     if (!t.ok || !reply) { fprintf(stderr, "ai: %s\n", ai_error()); return 1; }
-    printf("team %s (%.2f): %s\n", team_name[t.value], t.confidence, reply);
+    printf("team %s (%.2f): %s\n", team_name(t.value), t.confidence, reply);
     return 0;
 }
 ```
@@ -165,7 +163,7 @@ an `ai_type` or `ai_labels` itself and calls `ai_fill_dyn` (the answer comes bac
 typed JSON text), `ai_choose_dyn` or `ai_rate_dyn`; they send the same requests as the
 macro forms.
 
-Failures return NULL, -1 or `.ok = 0`; `ai_status()` gives the code (`AI_ENOSERVER`,
+Failures return NULL, `TLD_FAIL` or `.ok = 0`; `ai_status()` gives the code (`AI_ENOSERVER`,
 `AI_ENOMODEL`, ...) and `ai_error()` the message. With no server running, every call
 fails at once with `AI_ENOSERVER`. Returned strings and vectors belong to the library
 and stay valid until `ai_reset()`.
@@ -208,10 +206,10 @@ reported as `AI_EHTTP`.
 
 ## Using tld_doc.h
 
-`tld_doc.h` holds a copy of every entry of the `tld.h` and `tld_ai.h` manuals (the corpus).
+`tld_doc.h` holds a copy of every entry of the `tld.h` manual (the corpus).
 `tld_doc_ask` finds the entries whose words match a question and returns them as text
 written for a coding agent. It does not write code or advice of its own, and it does not
-need `tld_ai.h` or a server.
+need a server.
 
 ```c
 #define TLD_IMPLEMENTATION          /* in one .c file, before any other #include */
@@ -237,9 +235,9 @@ the question occur in the manuals and which do not (`Not found: weather, paris`)
 the reader can judge whether the entries are relevant. It stays within a byte budget
 (`.max_bytes`, 4096 by default), and declarations are never cut.
 
-`tld_doc_manual("tld.h")` returns the whole manual of one header (`NULL`: both) as one
-string instead, in the same layout, for a prompt that should hold all of it (about 70 KB
-for `tld.h` and 30 KB for `tld_ai.h`). Release it with `free()`.
+`tld_doc_manual(NULL)` returns the whole manual as one string instead, in the same
+layout, for a prompt that should hold all of it (about 100 KB). Release it with
+`free()`.
 
 The interface is plain C: functions return 0 or non-zero (or `NULL`), and a file that
 only includes `tld_doc.h` gets the `tld_doc_` names and nothing of `tld.h`. Only the one
@@ -256,9 +254,10 @@ the retrieval figures on the questions of `tests/doc/questions.tsv`.
 
 The manuals are generated from the header comments by `tools/tlddoc.c`:
 
+- [docs/tld_card.md](docs/tld_card.md): the rules of `tld.h` on one page (150 lines): the
+  text to put in a coding agent's context, or to read first.
 - [docs/tld.md](docs/tld.md): every public function, macro and type of `tld.h`, module by
   module, with an index.
-- [docs/tld_ai.md](docs/tld_ai.md): the same for `tld_ai.h`.
 - [docs/tld_doc.md](docs/tld_doc.md): the same for `tld_doc.h`.
 
 `CHANGELOG.md` lists what changed from the old tld, including every renamed function. To move a program from the old tld, run
@@ -267,11 +266,11 @@ migrator and the compiler report.
 
 ## Building and testing
 
-`tld.h` is generated from the modules in `src/`; edit `src/`, never `tld.h`. After a
-change, regenerate the header and the manuals:
+`tld.h` is the library and the file to edit: the declarations of every module, then the
+implementation in the same order, each module under a `---- name ----` banner. After a
+change, build, regenerate the manuals and run the tests:
 
 ```sh
-uv run python tools/amalgamate.py          # src/ -> tld.h
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 cmake --build build --target docs          # headers -> docs/*.md, corpus in tld_doc.h
@@ -280,7 +279,7 @@ ctest --test-dir build -j 8
 
 The test `docs-current` fails while a manual or the corpus in `tld_doc.h` is out of date
 or a public symbol has no doc comment; the comment convention is in
-[docs/README.md](docs/README.md). The `tld_ai.h` tests run against
+[docs/README.md](docs/README.md). The tests of the `ai_` calls run against
 `tests/ai/mock_ollama.py` and never contact a real server.
 `tests/README.md` describes every test.
 

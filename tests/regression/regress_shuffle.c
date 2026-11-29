@@ -28,12 +28,12 @@ static int test_uniform(void)
         int count[6] = {0};
         double chi2 = 0.0;
 
-        RUN(tld_rng_alloc(&rng, 42));
+        TEST_RUN(tld_rng_alloc(&rng, 42));
         for (int t = 0; t < n_trials; t++) {
                 int a[3] = {0, 1, 2};
-                RUN(tld_shuffle_int32_t(a, 3, rng));
+                TEST_RUN(tld_shuffle_int32_t(a, 3, rng));
                 int k = perm_index(a);
-                ASSERT(k >= 0, "shuffle lost an element");
+                TEST_ASSERT(k >= 0, "shuffle lost an element");
                 count[k]++;
                 if((t + 1) % 1000 == 0){
                         tld_progress(t + 1, n_trials, "shuffles");
@@ -42,42 +42,42 @@ static int test_uniform(void)
         for (int k = 0; k < 6; k++) {
                 double d = count[k] - expect;
                 chi2 += d * d / expect;
-                DEBUG_MSG("permutation %d: %d (expected %.0f)", k, count[k], expect);
+                tld_debug("permutation %d: %d (expected %.0f)", k, count[k], expect);
         }
-        KV_MSG("chi2", "%.2f (limit 30, 5 df)", chi2);
+        tld_kv("chi2", "%.2f (limit 30, 5 df)", chi2);
         /* 5 degrees of freedom: P(chi2 > 30) is about 1.5e-5. The biased
            shuffle gives chi2 in the thousands here. */
-        ASSERT(chi2 < 30.0, "permutations not uniform: chi2 = %f", chi2);
+        TEST_ASSERT(chi2 < 30.0, "permutations not uniform: chi2 = %f", chi2);
         tld_rng_free(rng);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_rng_free(rng);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 static int test_lengths(void)
 {
         struct tld_rng *rng = NULL;
-        RUN(tld_rng_alloc(&rng, 42));
+        TEST_RUN(tld_rng_alloc(&rng, 42));
         /* other lengths still permute */
         int b[10];
         for (int i = 0; i < 10; i++) {
                 b[i] = i;
         }
-        RUN(TLD_SHUFFLE(b, 10, rng));
+        TEST_RUN(TLD_SHUFFLE(b, 10, rng));
         int seen = 0;
         for (int i = 0; i < 10; i++) {
                 seen |= 1 << b[i];
         }
-        ASSERT(seen == 0x3FF, "shuffle lost an element");
-        RUN(TLD_SHUFFLE(b, 1, rng));
-        RUN(TLD_SHUFFLE(b, 0, rng));
+        TEST_ASSERT(seen == 0x3FF, "shuffle lost an element");
+        TEST_RUN(TLD_SHUFFLE(b, 1, rng));
+        TEST_RUN(TLD_SHUFFLE(b, 0, rng));
 
         tld_rng_free(rng);
-        return OK;
+        return TLD_OK;
 ERROR:
         tld_rng_free(rng);
-        return FAIL;
+        return TLD_FAIL;
 }
 
 /* The checks, in the order a plain run does them; arguments select by name. */
@@ -120,9 +120,9 @@ int main(int argc, char *argv[])
                 if(!want){
                         continue;
                 }
-                SECTION_MSG("%s: %s", checks[k].name, checks[k].about);
-                RUN(checks[k].fn());
-                OK_MSG("%s passed", checks[k].name);
+                tld_section("%s: %s", checks[k].name, checks[k].about);
+                TEST_RUN(checks[k].fn());
+                tld_success("%s passed", checks[k].name);
         }
         return EXIT_SUCCESS;
 ERROR:

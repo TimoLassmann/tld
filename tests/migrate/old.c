@@ -51,3 +51,29 @@ int run(tld_strbuf *b, double *Y, double *Yh, int n, double *w, char *path, char
 ERROR:
         return FAIL;
 }
+
+struct item { char *name; double *v; };
+int idioms(struct item *it, int n, char **buf)
+{
+        double **m = NULL;
+        MMALLOC(it->name, sizeof(char) * 64);
+        MREALLOC(*buf, n * 2);
+        galloc(&m, n, 4);
+        if(n > 3) RUN(own_helper(NULL)); else LOG_MSG("small");
+        for(int i = 0; i < n; i++) RUN(tld_strbuf_append_char(NULL, 'x'));
+        RUN(n > 1 ? OK : FAIL);
+        if(n == 7){
+                ERROR_MSG("seven: %d", n);
+        }
+        if(!it) ERROR_MSG("no item");
+        MMALLOC_ALIGNED(it->v, 64, 32);
+        int rc = RUN(own_helper(NULL));
+        SECTION_MSG("done"); KV_MSG("n", "%d", n); OK_MSG("ok"); DEBUG_MSG("dbg");
+        MFREE(it->name);
+        gfree(m);
+        return OK;
+ERROR:
+        MFREE(it->name);
+        gfree(m);
+        return FAIL;
+}

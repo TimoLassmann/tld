@@ -1,8 +1,7 @@
 /* tests/ai/text.c - one ai_text call with TLD_AI_LLM; prints the reply, or the status name
  * and message on stderr. Exit 0 on success, 1 on failure. */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "status_name.h"
 #include "show.h"
@@ -15,8 +14,8 @@ int main(int argc, char **argv) {
                    "at the mock or a closed port; without it this asks the local Ollama server.\n"
                    "Example: TLD_AI_HOST=http://127.0.0.1:9 ai-text hi");
     const char *prompt = argc > 1 ? argv[1] : "Say hello";
-    SECTION_MSG("ai_text");
-    KV_MSG("prompt", "%s", prompt);
+    tld_section("ai_text");
+    tld_kv("prompt", "%s", prompt);
     const char *s = ai_text("%s", prompt);
     show_call("ai_text", s != NULL);
     if (!s) {

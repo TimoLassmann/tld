@@ -1,7 +1,6 @@
 /* tests/ai/opts.c - every option reaches the request body (run.sh checks the cache). */
 #define TLD_IMPLEMENTATION
-#define AI_IMPLEMENTATION
-#include "tld_ai.h"
+#include "tld.h"
 #include "test.h"
 #include "show.h"
 #include <stdio.h>
@@ -14,8 +13,8 @@ int main(int argc, char **argv) {
                    "Example: TLD_AI_HOST=http://127.0.0.1:PORT ai-opts tests/ai/img.png");
     const char *img = argc > 1 ? argv[1] : "tests/ai/img.png";
     const char *stops[] = {"END", NULL}, *imgs[] = {img, NULL};
-    SECTION_MSG("ai_text_with, every option set");
-    KV_MSG("image", "%s", img);
+    tld_section("ai_text_with, every option set");
+    tld_kv("image", "%s", img);
     const char *s = ai_text_with(AI_OPTS(.model = "inkling-2-mini", .system = "Be brief.",
                                    .temperature = AI_F(0), .seed = AI_I(7), .stop = stops,
                                    .think = "high", .keep_alive = "10m", .images = imgs,

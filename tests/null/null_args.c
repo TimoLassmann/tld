@@ -1,7 +1,7 @@
 /* null-args: every public function called with NULL in each pointer argument, one call
  * per case, each in its own child process (so a crash is a finding, not the end).
  *
- *   NUL  the pointer is required: the call returns its failure value (FAIL, NULL, 0 for
+ *   NUL  the pointer is required: the call returns its failure value (TLD_FAIL, NULL, 0 for
  *        a 1/0 predicate, NaN for a double result, -1 for an index) and prints an
  *        ERROR line on stderr.
  *   OPT  the pointer is documented as optional: the call returns normally.
@@ -48,7 +48,7 @@ static tld_bpm_hit HIT, *HITS;
 static struct tld_rng *R, *OUTR;
 static struct tld_rng_dist *D_, *OUTD;
 static tld_thread_pool *TP;
-static double *G;                       /* galloc'd */
+static double *G;                       /* tld_galloc'd */
 static double **OUTM;
 static double V[4] = {1, 2, 3, 4};
 static double C[4] = {1, 1, 2, 1};
@@ -74,30 +74,30 @@ static void job(tld_thread_pool *p, void *data, int64_t s, int64_t e, int tid)
 
 static int setup(int with_pool)
 {
-        RUN(tld_strbuf_alloc(&SB, 16));
-        RUN(tld_strbuf_append(SB, "{{a}} x"));
-        RUN(tld_strbuf_alloc(&SB2, 16));
-        RUN(tld_hash_add(&H, "a", "b"));
-        RUN(tld_hash_iter_init(H));
-        RUN(tld_json_parse("{\"a\": 1, \"l\": [1]}", &JO));
-        RUN(tld_json_get_arr(JO, "l", &JA));
-        RUN(tld_json_val_alloc(&JV));
-        RUN(tld_json_val_alloc(&JV2));
-        RUN(tld_bitfield_alloc(&BF, 64));
-        RUN(tld_bitfield_alloc(&BF2, 64));
-        RUN(tld_bitfield_alloc(&BF3, 64));
-        RUN(tld_kdtree_alloc(&KD, 2));
-        RUN(tld_kdtree_insert(KD, P2, 1));
-        RUN(tld_bpm_alloc(&BP, "ab", 2, 0));
-        RUN(tld_rng_alloc(&R, 1));
-        RUN(tld_rng_dist_alloc(&D_, V, 4));
-        galloc(&G, 4);
+        TEST_RUN(tld_strbuf_alloc(&SB, 16));
+        TEST_RUN(tld_strbuf_append(SB, "{{a}} x"));
+        TEST_RUN(tld_strbuf_alloc(&SB2, 16));
+        TEST_RUN(tld_hash_add(&H, "a", "b"));
+        TEST_RUN(tld_hash_iter_init(H));
+        TEST_RUN(tld_json_parse("{\"a\": 1, \"l\": [1]}", &JO));
+        TEST_RUN(tld_json_get_arr(JO, "l", &JA));
+        TEST_RUN(tld_json_val_alloc(&JV));
+        TEST_RUN(tld_json_val_alloc(&JV2));
+        TEST_RUN(tld_bitfield_alloc(&BF, 64));
+        TEST_RUN(tld_bitfield_alloc(&BF2, 64));
+        TEST_RUN(tld_bitfield_alloc(&BF3, 64));
+        TEST_RUN(tld_kdtree_alloc(&KD, 2));
+        TEST_RUN(tld_kdtree_insert(KD, P2, 1));
+        TEST_RUN(tld_bpm_alloc(&BP, "ab", 2, 0));
+        TEST_RUN(tld_rng_alloc(&R, 1));
+        TEST_RUN(tld_rng_dist_alloc(&D_, V, 4));
+        TEST_RUN(tld_galloc(&G, 4));
         if(with_pool){
-                RUN(tld_thread_pool_alloc(&TP, 0, 1));
+                TEST_RUN(tld_thread_pool_alloc(&TP, 0, 1));
         }
-        return OK;
+        return TLD_OK;
 ERROR:
-        return FAIL;
+        return TLD_FAIL;
 }
 #else
 /* tld_doc.h fixtures: the answer and the options */
@@ -107,11 +107,11 @@ static tld_doc_opts DOPT = {.max_bytes = 1024};
 static int setup(int with_pool)
 {
         (void) with_pool;
-        return OK;
+        return TLD_OK;
 }
 #endif
 
-#define FAILS(call) ((call) == FAIL)
+#define FAILS(call) ((call) == TLD_FAIL)
 #define NONE(call) ((call), 1)
 
 /* X(kind, uses a pool, expression: 1 when the call returned its failure value) */
@@ -365,7 +365,7 @@ static int run_case(int i)
 
 /* The module of the call in text for the -v sections: what follows the first "tld_" or
  * "ai_" up to the next '_' or '(' ("tld_bitfield_set(...)": bitfield), else "other".
- * The statistics functions share no prefix and are listed here; galloc and gfree are
+ * The statistics functions share no prefix and are listed here; tld_galloc and tld_gfree are
  * "alloc". */
 static void module_of(const char *text, char *out, size_t size)
 {
@@ -428,7 +428,7 @@ static int check(int i, int verbose)
         }
         if(pid == 0){
                 int failed = 0;
-                if(setup(cases[i].pool) != OK){
+                if(setup(cases[i].pool) != TLD_OK){
                         _exit(3);
                 }
                 fflush(stderr);
@@ -467,10 +467,10 @@ static int check(int i, int verbose)
                 char module[32];
                 module_of(cases[i].text, module, sizeof module);
                 if(strcmp(module, last) != 0){
-                        SECTION_MSG("%s", module);
+                        tld_section("%s", module);
                         snprintf(last, sizeof last, "%s", module);
                 }
-                KV_MSG(shown[cases[i].kind], "%s", cases[i].text);
+                tld_kv(shown[cases[i].kind], "%s", cases[i].text);
         }
         return 0;
 }
@@ -499,6 +499,6 @@ int main(int argc, char *argv[])
                 fprintf(stderr, "null-args: %d of %d cases misbehaved\n", bad, n);
                 return EXIT_FAILURE;
         }
-        OK_MSG("%d calls behaved", n_run);
+        tld_success("%d calls behaved", n_run);
         return EXIT_SUCCESS;
 }

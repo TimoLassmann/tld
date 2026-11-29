@@ -1,14 +1,14 @@
 #!/bin/sh
-# tests/docs/examples.sh TLDDOC CC SRC_DIR WORK_DIR tld|ai|doc [CFLAGS]
-# Every code example in the doc comments of tld.h (tld), tld_ai.h (ai) or tld_doc.h
-# (doc) compiles, links and runs without failing or crashing. tlddoc --examples writes
-# each example as its own program (WORK_DIR/tld-NN.c, WORK_DIR/tld_ai-NN.c,
-# WORK_DIR/tld_doc-NN.c). CFLAGS are the build's own (a sanitizer build passes its
-# -fsanitize flags).
+# tests/docs/examples.sh TLDDOC CC SRC_DIR WORK_DIR tld|doc [CFLAGS]
+# Every code example in the doc comments of tld.h (tld) or tld_doc.h (doc) compiles,
+# links and runs without failing or crashing. tlddoc --examples writes each example as
+# its own program (WORK_DIR/tld-NN.c, WORK_DIR/tld_doc-NN.c). CFLAGS are the build's own
+# (a sanitizer build passes its -fsanitize flags).
 #
-# The tld_ai.h examples run against tests/ai/mock_ollama.py, a MOCK server that returns
-# canned answers: this checks that the examples work as C programs, not what a real
-# model answers. They never contact a real Ollama. tld_doc.h needs no server.
+# The tld.h examples run with tests/ai/mock_ollama.py as their server, a MOCK that
+# returns canned answers to the ai_ calls: this checks that the examples work as C
+# programs, not what a real model answers. They never contact a real Ollama. tld_doc.h
+# needs no server.
 set -u
 TLDDOC=$1
 CC=$2
@@ -18,9 +18,8 @@ WHICH=$5
 CFLAGS=${6:-}
 case $WHICH in
 tld) stem=tld; header=tld.h ;;
-ai) stem=tld_ai; header=tld_ai.h ;;
 doc) stem=tld_doc; header=tld_doc.h ;;
-*) echo "usage: examples.sh TLDDOC CC SRC_DIR WORK_DIR tld|ai|doc"; exit 2 ;;
+*) echo "usage: examples.sh TLDDOC CC SRC_DIR WORK_DIR tld|doc"; exit 2 ;;
 esac
 MOCK_PID=""
 cleanup() { [ -n "$MOCK_PID" ] && kill "$MOCK_PID" 2>/dev/null; wait 2>/dev/null; }
@@ -34,15 +33,13 @@ F="$CFLAGS -std=c11 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-but-s
    -Wno-unused-label -Wno-unused-function -I$SRC"
 if [ "$WHICH" = tld ]; then
         printf '#define TLD_IMPLEMENTATION\n#include "tld.h"\n' >"$W/impl.c"
-elif [ "$WHICH" = ai ]; then
-        printf '#define TLD_IMPLEMENTATION\n#define AI_IMPLEMENTATION\n#include "tld_ai.h"\n' >"$W/impl.c"
 else
         printf '#define TLD_IMPLEMENTATION\n#define TLD_DOC_IMPLEMENTATION\n#include "tld_doc.h"\n' >"$W/impl.c"
 fi
 # shellcheck disable=SC2086
 $CC $CFLAGS -std=c11 -I"$SRC" -c "$W/impl.c" -o "$W/impl.o" || exit 1
 
-if [ "$WHICH" = ai ]; then
+if [ "$WHICH" = tld ]; then
         # The mock's interpreter: uv's python when uv is installed, else python3 (as in
         # tests/ai/run.sh).
         PY=""
@@ -66,7 +63,7 @@ sys.exit(1)
 EOF
         export TLD_AI_HOST=http://127.0.0.1:$PORT TLD_AI_DB=off TLD_AI_REVIEWS=$W/reviews
         unset TLD_AI_LLM TLD_AI_DECIDER TLD_AI_EMBEDDER TLD_AI_NUM_CTX TLD_AI_TIMEOUT TLD_AI_FRESH
-        echo "NOTE  the tld_ai.h examples run against a MOCK server (tests/ai/mock_ollama.py,"
+        echo "NOTE  the ai_ examples of tld.h run against a MOCK server (tests/ai/mock_ollama.py,"
         echo "      canned answers at $TLD_AI_HOST), not a real Ollama or model"
 fi
 
@@ -88,7 +85,7 @@ for f in "$W/$stem"-*.c; do
         fi
 done
 [ "$n" -gt 0 ] || { echo "FAIL  no examples found in $header"; exit 1; }
-if [ "$WHICH" = ai ]; then
+if [ "$WHICH" = tld ]; then
         calls=$(grep -c '^mock: ' "$W/mock.log")
         suffix=" against the MOCK server ($calls model calls answered with canned replies)"
         # the examples ignore a failed call, so a mock nobody reached must fail the test

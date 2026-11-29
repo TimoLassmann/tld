@@ -2,7 +2,7 @@
 
 # tld_doc.h
 
-Live documentation for tld.h and tld_ai.h: a C program asks in plain language ("how do I read a JSON string?") and gets the manual entries whose words match the question, ranked, copied word for word. A deterministic lookup, nothing more: the same question always gives the same answer, no model is involved, and the answer says which of the question's words occur in the manuals and which do not, so the reader can judge. Single header. Its interface is plain C: a program that uses it needs no name of tld.h, which only the implementation builds on.
+Live documentation for tld.h: a C program asks in plain language ("how do I read a JSON string?") and gets the manual entries whose words match the question, ranked, copied word for word. A deterministic lookup, nothing more: the same question always gives the same answer, no model is involved, and the answer says which of the question's words occur in the manuals and which do not, so the reader can judge. Single header. Its interface is plain C: a program that uses it needs no name of tld.h, which only the implementation builds on.
 
 ```c
 tld_doc_answer *a = NULL;
@@ -45,8 +45,8 @@ and plain #include "tld_doc.h" everywhere else. A plain include declares the
 tld_doc_ and TLD_DOC_ names below and nothing else: it includes no other header,
 neither tld.h nor a system header, so a file that also wants tld.h, <stdio.h> or
 <stdlib.h> includes them itself. Build: cc -std=c11 prog.c -lpthread -lm. tld_doc.h
-does not need tld_ai.h or an Ollama server; its corpus covers the manuals of both
-tld.h and tld_ai.h.
+does not need an Ollama server; its corpus covers the manual of tld.h, the ai
+module included.
 
 <a id="sec-how-a-question-is-answered"></a>
 
@@ -57,17 +57,14 @@ question's words (common English words dropped, plurals and endings such as -ing
 taken off) are matched where words of the manual start. Records are ranked by BM25
 (the standard ranking formula, with its usual parameters), a match in a name counting
 three times; an identifier ("tld_json_get_str", or with a typo "tld_jsn_get_str")
-puts its entry first. A word written exactly as a name of the manuals, case included
-("OK", "RUN", "MMALLOC"), is an identifier too: it is searched even when shorter than
-3 letters and puts its entry first, so "OK parse json" ranks OK, FAIL first and "ok
-parse json" does not. A word of 6 or more letters found nowhere is searched again
+puts its entry first. A word of 6 or more letters found nowhere is searched again
 allowing an edit or two. The full rules are in the implementation.
 
 <a id="sec-the-corpus"></a>
 
 ## The corpus
 
-One record per entry (### heading) of docs/tld.md and docs/tld_ai.md, holding the
+One record per entry (### heading) of docs/tld.md, holding the
 text the manual shows: the names, the header, the module and its one-line
 description, the declaration, the doc text and the code examples. It is generated
 into this file by tools/tlddoc.c, by the same command that writes the manuals
@@ -125,7 +122,7 @@ general sections.
 ```c
 typedef struct {
         const char *names;      /* "tld_json_parse, tld_json_parse_n" */
-        const char *header;     /* "tld.h" or "tld_ai.h" */
+        const char *header;     /* "tld.h" */
         const char *module;     /* "json" */
         const char *module_desc;
         const char *decl;
@@ -136,8 +133,8 @@ typedef struct {
 ```
 
 One corpus record: one entry of the tld manuals, in static storage. names lists every
-name under the entry's heading, in order, separated by ", "; header is "tld.h" or
-"tld_ai.h"; module is the module (tld.h) or section (tld_ai.h) name and module_desc
+name under the entry's heading, in order, separated by ", "; header is "tld.h";
+module is the module name and module_desc
 its one-line description ("" when it has none); decl is the declaration block as the
 manual shows it; doc is the doc text without its code examples, and example the code
 examples (blocks separated by a blank line), NULL when the entry has none.
@@ -166,7 +163,7 @@ const tld_doc_entry *tld_doc_entry_at(int i);
 ```
 
 Record i of the corpus, 0 <= i < tld_doc_n_entries(): the entries in manual order
-(tld.h, then tld_ai.h), then the general sections in the same order; NULL with an
+(that of tld.h), then the general sections in the same order; NULL with an
 ERROR line when i is outside that range.
 
 <a id="tld_doc_corpus_id"></a>
@@ -178,7 +175,7 @@ const char *tld_doc_corpus_id(void);
 ```
 
 The corpus identifier, "HHHHHHHHHHHHHHHH-V": 16 lower-case hex digits of the 64-bit
-FNV-1a hash of the records, then the AI_VERSION of the tld_ai.h it was generated from.
+FNV-1a hash of the records, then the TLD_VERSION of the tld.h it was generated from.
 The hash runs over the records in order and, in each, over names, header, module,
 module_desc, decl, doc and example: each field's bytes followed by a 0 byte, a NULL
 field as the byte 1 followed by a 0 byte. Static storage.
@@ -299,8 +296,8 @@ Free an answer from tld_doc_ask; NULL is ignored.
 char *tld_doc_manual(const char *header);
 ```
 
-The whole manual of header ("tld.h" or "tld_ai.h"; NULL: both, tld.h first) as one
-string, text for a prompt or a file: about 70 KB for tld.h and 30 KB for tld_ai.h.
+The whole manual of header ("tld.h", or NULL for every manual of the corpus, which is
+the same) as one string, text for a prompt or a file: about 100 KB.
 The string is allocated with malloc: release it with free(). Returns NULL when header
 names no manual of the corpus, or out of memory.
 
