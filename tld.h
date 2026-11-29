@@ -10184,11 +10184,18 @@ static int tld__bpm_scan(const tld_bpm *b, int rev, const uint8_t *t, int64_t n,
 /* ------------------------------------------------------------------------ */
 
 /* Working memory of one call: a scan forward, a scan backward from a match's end, and
- * the reversed text before that end. */
+ * the reversed text before that end. A pattern of one 64-bit word (m <= 64, so nwp is 4)
+ * uses the arrays inside the struct, so a call with a short pattern allocates nothing
+ * for its scans (tld_doc.h makes thousands of such calls per question). */
+#define TLD__BPM_WORK_SMALL_WORDS 16                    /* 4 * nwp for nwp = 4 */
+#define TLD__BPM_WORK_SMALL_M 64
 struct tld__bpm_work {
         uint64_t *ws_fwd;
         uint64_t *ws_rev;
         uint8_t *rbuf;          /* 2 * m bytes: a match is at most m + d <= 2m long */
+        int small;              /* ws_fwd and rbuf point into the arrays below */
+        uint64_t ws_small[2 * TLD__BPM_WORK_SMALL_WORDS];
+        uint8_t rbuf_small[2 * TLD__BPM_WORK_SMALL_M];
 };
 
 static int tld__bpm_work_alloc(const tld_bpm *b, struct tld__bpm_work *w)
@@ -10197,6 +10204,15 @@ static int tld__bpm_work_alloc(const tld_bpm *b, struct tld__bpm_work *w)
         w->ws_fwd = NULL;
         w->ws_rev = NULL;
         w->rbuf = NULL;
+        w->small = words <= TLD__BPM_WORK_SMALL_WORDS && b->m <= TLD__BPM_WORK_SMALL_M;
+        if(w->small){
+                memset(w->ws_small, 0, sizeof w->ws_small);
+                memset(w->rbuf_small, 0, sizeof w->rbuf_small);
+                w->ws_fwd = w->ws_small;
+                w->ws_rev = w->ws_fwd + words;
+                w->rbuf = w->rbuf_small;
+                return TLD_OK;
+        }
         TLD__MMALLOC(w->ws_fwd, 2 * words * sizeof(uint64_t));
         w->ws_rev = w->ws_fwd + words;
         TLD__MMALLOC(w->rbuf, 2 * (size_t)b->m);
@@ -10208,6 +10224,12 @@ ERROR:
 
 static void tld__bpm_work_free(struct tld__bpm_work *w)
 {
+        if(w->small){
+                w->ws_fwd = NULL;
+                w->rbuf = NULL;
+                w->small = 0;
+                return;
+        }
         TLD__MFREE(w->ws_fwd);
         TLD__MFREE(w->rbuf);
 }
@@ -10540,7 +10562,7 @@ ERROR:
 
 int tld_bpm_find(const tld_bpm *b, const char *text, int64_t len, int k, tld_bpm_hit **hits, int64_t *n_hits)
 {
-        struct tld__bpm_work w = { NULL, NULL, NULL };
+        struct tld__bpm_work w = { 0 };
         struct tld__bpm_find_ctx c;
         c.hits = NULL;
         TLD__ASSERT(b != NULL, "No pattern");
@@ -10660,7 +10682,7 @@ ERROR:
 
 int tld_bpm_best(const tld_bpm *b, const char *text, int64_t len, tld_bpm_hit *hit)
 {
-        struct tld__bpm_work w = { NULL, NULL, NULL };
+        struct tld__bpm_work w = { 0 };
         struct tld__bpm_find_ctx c;
         struct tld__bpm_min_ctx mc;
         const uint8_t *t = (const uint8_t *)text;
@@ -10736,6 +10758,8 @@ ERROR:
 #undef TLD__BPM_CHUNK
 #undef TLD__BPM_IL_QMAX
 #undef TLD__BPM_IL_QMIN
+#undef TLD__BPM_WORK_SMALL_WORDS
+#undef TLD__BPM_WORK_SMALL_M
 #undef TLD__BPM_BAND_RATIO
 #undef TLD__U4_FN
 

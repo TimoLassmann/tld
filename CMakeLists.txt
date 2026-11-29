@@ -9,7 +9,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_compile_options("$<$<CONFIG:RELEASE>:-W;-Wall;-O3;-pedantic;-ffunction-sections;-fdata-sections>")
-add_compile_options("$<$<CONFIG:DEBUG>:-W;-Wall;-Wextra;-O0;-g;-DDEBUG;-pedantic>")
+# Debug has no -O of its own (unoptimised is the compiler default): an -O in
+# CMAKE_C_FLAGS, such as the -O1 of the MemorySanitizer and ThreadSanitizer jobs, would
+# otherwise be overridden, and MSan without optimisation runs about 15 times slower.
+add_compile_options("$<$<CONFIG:DEBUG>:-W;-Wall;-Wextra;-g;-DDEBUG;-pedantic>")
 add_compile_options("$<$<CONFIG:ASAN>:-W;-Wall;-Wextra;-O0;-g;-DDEBUG;-pedantic;-ffunction-sections;-fdata-sections;-fstack-protector-strong;-fsanitize=address>")
 
 # if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
