@@ -3542,27 +3542,61 @@ ERROR:
  * doc text or as many of its first sentences as fit, then the example when the doc text
  * is whole. *shown is 0 (and b unchanged) when the mandatory part does not fit. With a
  * query q the block is one of an answer: numbered rank, with the Matched line. With q
- * NULL it is one of tld_doc_manual: "ENTRY: names", no Matched line. */
-static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_query *q, int rank, int desc,
-                          long limit, int *shown)
+ * NULL it is one of tld_doc_manual: "ENTRY: names", no Matched line. w holds the work
+ * buffers (see tld__doc_work_alloc), shared by all the blocks of one answer or manual. */
+typedef struct {
+        tld_strbuf *top;
+        tld_strbuf *see;
+        tld_strbuf *doc;
+        tld_strbuf *ex;
+        tld_strbuf *cut;
+} tld__doc_work;
+
+static void tld__doc_work_free(tld__doc_work *w)
+{
+        tld_strbuf_free(w->top);
+        tld_strbuf_free(w->see);
+        tld_strbuf_free(w->doc);
+        tld_strbuf_free(w->ex);
+        tld_strbuf_free(w->cut);
+        *w = (tld__doc_work){0};
+}
+
+/* The work buffers of tld__doc_entry, allocated once for all the blocks of an answer or
+ * a manual (allocating them per block made the manual of tld.h ~1400 allocations).
+ * *w must be zeroed beforehand; free with tld__doc_work_free, also after a failure. */
+static int tld__doc_work_alloc(tld__doc_work *w)
+{
+        TLD__RUN(tld_strbuf_alloc(&w->top, 1024));
+        TLD__RUN(tld_strbuf_alloc(&w->see, 256));
+        TLD__RUN(tld_strbuf_alloc(&w->doc, 1024));
+        TLD__RUN(tld_strbuf_alloc(&w->ex, 1024));
+        TLD__RUN(tld_strbuf_alloc(&w->cut, 1024));
+        return TLD_OK;
+ERROR:
+        return TLD_FAIL;
+}
+
+static int tld__doc_entry(tld_strbuf *b, tld__doc_work *w, const tld_doc_entry *e, const tld__doc_query *q,
+                          int rank, int desc, long limit, int *shown)
 {
         static const char doc_min[] = "Documentation: not shown (byte budget).\n";
         static const char ex_none[] = "Example: none in the manual.\n";
         static const char ex_min[] = "Example: not shown (byte budget).\n";
         int r = (int)(e - tld__doc_corpus);
         char num[16] = "";
-        tld_strbuf *top = NULL;
-        tld_strbuf *see = NULL;
-        tld_strbuf *doc = NULL;
-        tld_strbuf *ex = NULL;
+        tld_strbuf *top = w->top;
+        tld_strbuf *see = w->see;
+        tld_strbuf *doc = w->doc;
+        tld_strbuf *ex = w->ex;
         long need;
         long rem;
         int doc_full = 0;
         *shown = 0;
-        TLD__RUN(tld_strbuf_alloc(&top, 1024));
-        TLD__RUN(tld_strbuf_alloc(&see, 256));
-        TLD__RUN(tld_strbuf_alloc(&doc, 1024));
-        TLD__RUN(tld_strbuf_alloc(&ex, 1024));
+        TLD__RUN(tld_strbuf_clear(top));
+        TLD__RUN(tld_strbuf_clear(see));
+        TLD__RUN(tld_strbuf_clear(doc));
+        TLD__RUN(tld_strbuf_clear(ex));
         if(q){
                 snprintf(num, sizeof num, " %d", rank);
         }
@@ -3612,15 +3646,13 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
                 }
                 TLD__RUN(tld_strbuf_clear(doc));
                 if(cut){
-                        tld_strbuf *t = NULL;
-                        TLD__RUN(tld_strbuf_alloc(&t, (int)cut + 8));
-                        if(tld_strbuf_append_n(t, e->doc, cut) != TLD_OK || tld_strbuf_append(t, " ...") != TLD_OK ||
+                        tld_strbuf *t = w->cut;
+                        if(tld_strbuf_clear(t) != TLD_OK || tld_strbuf_append_n(t, e->doc, cut) != TLD_OK ||
+                           tld_strbuf_append(t, " ...") != TLD_OK ||
                            tld_strbuf_append(doc, "Documentation:\n") != TLD_OK ||
                            tld__doc_indent(doc, TLD_STR(t), (size_t)TLD_STRLEN(t)) != TLD_OK){
-                                tld_strbuf_free(t);
                                 TLD__ERROR_MSG("Could not cut the doc text");
                         }
-                        tld_strbuf_free(t);
                 }else{
                         TLD__RUN(tld_strbuf_append(doc, doc_min));
                 }
@@ -3643,16 +3675,8 @@ static int tld__doc_entry(tld_strbuf *b, const tld_doc_entry *e, const tld__doc_
         TLD__RUN(tld_strbuf_append(b, TLD_STR(see)));
         *shown = 1;
 DONE:
-        tld_strbuf_free(top);
-        tld_strbuf_free(see);
-        tld_strbuf_free(doc);
-        tld_strbuf_free(ex);
         return TLD_OK;
 ERROR:
-        tld_strbuf_free(top);
-        tld_strbuf_free(see);
-        tld_strbuf_free(doc);
-        tld_strbuf_free(ex);
         return TLD_FAIL;
 }
 
@@ -3706,9 +3730,11 @@ static int tld__doc_render(tld_doc_answer *a, const tld__doc_query *q, int max_b
 {
         tld_strbuf *b = NULL;
         tld_strbuf *f = NULL;
+        tld__doc_work w = {0};
         int from = 0;
         TLD__RUN(tld_strbuf_alloc(&b, (max_bytes < 8192 ? max_bytes : 8192) + 64));
         TLD__RUN(tld_strbuf_alloc(&f, 1024));
+        TLD__RUN(tld__doc_work_alloc(&w));
         TLD__RUN(tld__doc_head(b, a, q));
         for(; from < a->n_hits; from++){
                 const tld_doc_entry *e = a->hits[from].entry;
@@ -3720,8 +3746,8 @@ static int tld__doc_render(tld_doc_answer *a, const tld__doc_query *q, int max_b
                 }
                 TLD__RUN(tld_strbuf_clear(f));
                 TLD__RUN(tld__doc_footer(f, a, from + 1, (long)INT32_MAX));
-                TLD__RUN(tld__doc_entry(b, e, q, from + 1, desc, (long)max_bytes - TLD_STRLEN(b) - TLD_STRLEN(f),
-                                   &shown));
+                TLD__RUN(tld__doc_entry(b, &w, e, q, from + 1, desc,
+                                        (long)max_bytes - TLD_STRLEN(b) - TLD_STRLEN(f), &shown));
                 if(!shown){
                         break;
                 }
@@ -3731,10 +3757,12 @@ static int tld__doc_render(tld_doc_answer *a, const tld__doc_query *q, int max_b
         TLD__RUN(tld_strbuf_append(b, TLD_STR(f)));
         TLD__MMALLOC(a->text, (size_t)TLD_STRLEN(b) + 1);
         memcpy(a->text, TLD_STR(b), (size_t)TLD_STRLEN(b) + 1);
+        tld__doc_work_free(&w);
         tld_strbuf_free(f);
         tld_strbuf_free(b);
         return TLD_OK;
 ERROR:
+        tld__doc_work_free(&w);
         tld_strbuf_free(f);
         tld_strbuf_free(b);
         return TLD_FAIL;
@@ -3780,9 +3808,11 @@ void tld_doc_answer_free(tld_doc_answer *a)
 char *tld_doc_manual(const char *header)
 {
         tld_strbuf *out = NULL;
+        tld__doc_work w = {0};
         char *text = NULL;
         int n_done = 0;
         TLD__RUN(tld_strbuf_alloc(&out, 8192));
+        TLD__RUN(tld__doc_work_alloc(&w));
         for(int i = 0; i < TLD__DOC_N_ENTRIES; i++){
                 const char *h = tld__doc_corpus[i].header;
                 const char *module = NULL;
@@ -3808,16 +3838,18 @@ char *tld_doc_manual(const char *header)
                                         desc = !module || strcmp(module, e->module) != 0;
                                         module = e->module;
                                 }
-                                TLD__RUN(tld__doc_entry(out, e, NULL, 0, desc, (long)INT32_MAX, &shown));
+                                TLD__RUN(tld__doc_entry(out, &w, e, NULL, 0, desc, (long)INT32_MAX, &shown));
                         }
                 }
         }
         TLD__ASSERT(n_done > 0, "No manual of '%s' in the corpus (tld.h, or NULL)", header);
         TLD__MMALLOC(text, (size_t)TLD_STRLEN(out) + 1);
         memcpy(text, TLD_STR(out), (size_t)TLD_STRLEN(out) + 1);
+        tld__doc_work_free(&w);
         tld_strbuf_free(out);
         return text;
 ERROR:
+        tld__doc_work_free(&w);
         tld_strbuf_free(out);
         return NULL;
 }
