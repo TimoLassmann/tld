@@ -1,5 +1,21 @@
 # Changelog
 
+## CI passes on gcc and under MemorySanitizer again (unreleased)
+
+### Changed
+
+- `tld_doc_manual` and `tld_doc_ask` allocate the work buffers of an entry once per
+  call instead of once per entry: the manual of `tld.h` takes 26 allocations (was
+  1439). The text is unchanged.
+
+### Tests
+
+- `misuse-rejected` compiles each case (`-c`) instead of only parsing it
+  (`-fsyntax-only`): gcc reports an unused `warn_unused_result` value only when it
+  generates code, so `warn_galloc_unchecked.c` passed on every gcc job.
+- `oom-tld` under MemorySanitizer: the `doc_manual` scenario takes 0.7 s (was 54 s, and
+  the test timed out at 300 s in CI).
+
 ## ai_nearest is the search for embeddings (unreleased)
 
 Measured on 20,000 random unit vectors (clang -O2, one core): the k-d tree answers a
