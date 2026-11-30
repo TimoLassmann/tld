@@ -11,6 +11,10 @@
  *              printed the scenario's `allowed` text (a best-effort step that warns
  *              and carries on, such as the ai module's cache write);
  * and a crash shows as a failing test, with the sanitizer's report in oom-NAME.err.
+ * The number of allocations can change from run to run (a thread pool makes a queue item
+ * only when its queue is longer than ever before, and how long it gets depends on timing):
+ * a run that ends before its failing allocation has had nothing fail, so it is judged for
+ * leaks only. The summary counts such runs.
  *
  * Arguments: scenario names (default all), or NAME:INDEX to run one failing index
  * (with OOM_TRACE=1 in the environment an ASan build prints the stack of the failing
@@ -44,6 +48,7 @@
 static atomic_long oom_n;               /* allocation calls in the current run */
 static atomic_long oom_live;            /* blocks allocated and not yet freed */
 static long oom_fail_at = -1;           /* the call that fails, -1 for none */
+static atomic_int oom_failed;           /* the current run reached oom_fail_at */
 static int oom_trace = 0;
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -61,6 +66,7 @@ static int oom_fail(void)
 {
         long i = atomic_fetch_add(&oom_n, 1);
         if(oom_fail_at >= 0 && i == oom_fail_at){
+                atomic_store(&oom_failed, 1);
 #ifdef OOM__ASAN
                 if(oom_trace){
                         __sanitizer_print_stack_trace();
@@ -194,6 +200,7 @@ static int oom_sweep(const struct oom_scenario *s, long from, long to)
         char path[256];
         long total = 0;
         long live0 = 0;
+        long n_short = 0;               /* runs that ended before their failing allocation */
         int n_found = 0;
         int rc = 0;
         int fd = -1;
@@ -242,16 +249,20 @@ static int oom_sweep(const struct oom_scenario *s, long from, long to)
                 dprintf(fd, "== %s: allocation %ld of %ld fails\n", s->name, i, total);
                 live0 = atomic_load(&oom_live);
                 atomic_store(&oom_n, 0);
+                atomic_store(&oom_failed, 0);
                 oom_fail_at = i;
                 rc = s->fn();
                 oom_fail_at = -1;
                 fflush(stderr);
+                if(!atomic_load(&oom_failed)){
+                        n_short++;
+                }
                 if(atomic_load(&oom_live) != live0){
                         dprintf(err, "LEAK %s:%ld: %ld block(s) not freed (returned %d)\n", s->name, i,
                                 atomic_load(&oom_live) - live0, rc);
                         n_found++;
                 }
-                if(rc == 0 && !(s->allowed && oom_file_has(fd, s->allowed))){
+                if(rc == 0 && atomic_load(&oom_failed) && !(s->allowed && oom_file_has(fd, s->allowed))){
                         dprintf(err, "SWALLOWED %s:%ld: returned 0 although an allocation failed\n", s->name, i);
                         n_found++;
                 }
@@ -263,17 +274,22 @@ DONE:
         close(fd);
         if(n_found == 0 && to - from == 1 && from < total){
                 /* one index asked for: keep its output (and OOM_TRACE stack) */
-                fprintf(stderr, " OK %s:%ld: no finding; its stderr is in %s\n", s->name, from, path);
+                fprintf(stderr, " OK %s:%ld: no finding%s; its stderr is in %s\n", s->name, from,
+                        n_short ? " (the run ended before that allocation: nothing failed)" : "", path);
         }else if(n_found == 0){
                 const char *v = getenv("TLD_VERBOSE");
                 unlink(path);
                 if(!v || strcmp(v, "0") != 0){  /* tld.h comes after this file: no tld_success */
                         if(s->stride > 1){
                                 fprintf(stderr, " OK %s: %ld allocations, the first and last %d and every "
-                                        "%ld-th failed\n", s->name, total, OOM_DENSE, s->stride);
+                                        "%ld-th failed", s->name, total, OOM_DENSE, s->stride);
                         }else{
-                                fprintf(stderr, " OK %s: %ld allocations, each failed in turn\n", s->name, total);
+                                fprintf(stderr, " OK %s: %ld allocations, each failed in turn", s->name, total);
                         }
+                        if(n_short){
+                                fprintf(stderr, "; %ld run(s) ended before their failing allocation", n_short);
+                        }
+                        fputc('\n', stderr);
                 }
         }
         return n_found;

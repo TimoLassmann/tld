@@ -344,12 +344,15 @@ static int sc_tpool(void)
         tld_thread_group *g = NULL;
         int refused = 0;
         atomic_store(&jobs_failed, 0);
+        /* the group first: the pool makes a queue item when its queue is longer than ever
+           before, which depends on timing, so the allocations that are not queue items
+           come before any of them and always have the same index */
         TEST_RUN(tld_thread_pool_alloc(&p, 0, 3));
+        TEST_RUN(tld_thread_group_alloc(&g, p));
         for(int i = 0; i < 40; i++){
                 if(tld_thread_pool_add(p, job, NULL, i, i + 1) != TLD_OK) refused++;
         }
         (void)tld_thread_pool_wait(p);
-        TEST_RUN(tld_thread_group_alloc(&g, p));
         for(int i = 0; i < 40; i++){
                 if(tld_thread_group_add(g, job, NULL, i, i + 1) != TLD_OK) refused++;
         }

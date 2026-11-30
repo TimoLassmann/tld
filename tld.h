@@ -10857,7 +10857,6 @@ ERROR:
 #define TLD__POOL_STACK ((size_t) 8 * 1024 * 1024) /* the least stack of a worker */
 #define TLD__POOL_NEST_MAX 8    /* jobs of other groups nested in the waits of one thread */
 #define TLD__POOL_CHUNKS 4      /* chunks of tld_thread_pool_for per worker */
-#define TLD__POOL_STORE 1024    /* queue items allocated at a time */
 
 /* A doubly linked ring through a sentinel. A link in no list points to itself, so it can
    be cut from whichever list holds it, or none, in O(1). */
@@ -11153,20 +11152,6 @@ static void *tld__pool_worker(void *data)
         return NULL;
 }
 
-/* Put n unused items in p's store. */
-static int tld__pool_add_storage(tld_thread_pool *p, int n)
-{
-        for(int i = 0; i < n; i++){
-                struct tld__work_item *w = NULL;
-                TLD__MMALLOC(w, sizeof(struct tld__work_item));
-                tld__link_init(&w->gl);
-                tld__link_append(&p->store, &w->q);
-        }
-        return TLD_OK;
-ERROR:
-        return TLD_FAIL;
-}
-
 /* Free the items of the list head (the queue or the store). */
 static void tld__pool_free_items(struct tld__link *head)
 {
@@ -11225,7 +11210,6 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
         p->maxtime = max_time;
         time(&p->internal_time);
         TLD__MMALLOC(p->threads, sizeof(pthread_t) * (size_t) p->n_threads);
-        TLD__RUN(tld__pool_add_storage(p, TLD__POOL_STORE));
 
         pthread_attr_setdetachstate(&p->attr, PTHREAD_CREATE_JOINABLE);
         /* 8 MB stacks, or the system default when that is larger (macOS gives threads
@@ -11268,11 +11252,15 @@ static int tld__pool_push_locked(tld_thread_pool *p, tld_thread_group *g, tld_th
                 }
                 return TLD_FAIL;
         }
-        if(tld__link_empty(&p->store) && tld__pool_add_storage(p, TLD__POOL_STORE) != TLD_OK){
-                TLD__ERROR_MSG("No memory to queue a job");
+        /* an unused item, or a new one: items are reused, so the store ends up with as many
+           as the queue was ever long */
+        if(tld__link_empty(&p->store)){
+                TLD__MMALLOC(w, sizeof(struct tld__work_item));
+                tld__link_init(&w->gl);
+        }else{
+                w = TLD__POOL_OWNER(p->store.next, struct tld__work_item, q);
+                tld__link_cut(&w->q);
         }
-        w = TLD__POOL_OWNER(p->store.next, struct tld__work_item, q);
-        tld__link_cut(&w->q);
         w->func_ptr = func_ptr;
         w->data = data;
         w->start = start;
@@ -11551,7 +11539,6 @@ ERROR:
 #undef TLD__POOL_STACK
 #undef TLD__POOL_NEST_MAX
 #undef TLD__POOL_CHUNKS
-#undef TLD__POOL_STORE
 #undef TLD__POOL_OWNER
 #endif /* TLD__IMPLEMENTED */
 #endif /* TLD_IMPLEMENTATION */

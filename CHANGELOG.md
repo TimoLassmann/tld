@@ -52,6 +52,9 @@ times, and `tld_thread_pool_for` over uneven work 11.3 to 11.9 times.
   does nothing (it deadlocked).
 - `tld_thread_pool_free` with groups of the pool still allocated prints an ERROR line
   and frees the pool anyway; those groups can then no longer be used or freed.
+- A pool allocates a queue item only when its queue is longer than ever before, and
+  reuses it after the job is taken. It used to allocate 1024 items when it was made, and
+  1024 more whenever they ran out.
 - The THREADS section of the top comment names the group calls as thread-safe and the
   rule that a group is freed before its pool.
 
@@ -70,6 +73,11 @@ times, and `tld_thread_pool_for` over uneven work 11.3 to 11.9 times.
   the benchmark tiny so that it keeps working.
 - `null-args` covers the new calls with NULL arguments, and the `tpool` scenario of
   `oom-tld` adds a group with a parallel for inside one of its jobs and a parallel for.
+  It makes its group before any job, so its fixed allocations come before the queue
+  items, whose number depends on timing.
+- The allocation-failure sweep (`tests/oom/oom.h`) judges a run for a swallowed failure
+  only when its failing allocation was reached. A run that ended before it (the pool's
+  allocations depend on timing) is checked for leaks only and counted in the summary.
 - `tools/tlddoc.c` reads a function-type typedef (`typedef RET NAME(PARAMS);`).
 
 ## CI passes on gcc and under MemorySanitizer again (unreleased)
