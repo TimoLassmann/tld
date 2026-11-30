@@ -327,23 +327,41 @@ ERROR:
 }
 
 static atomic_int jobs_done;
+static atomic_int jobs_failed;          /* a call that failed inside a job */
 static void job(tld_thread_pool *p, void *data, int64_t s, int64_t e, int tid)
 {
         (void)p; (void)data; (void)s; (void)e; (void)tid;
         atomic_fetch_add(&jobs_done, 1);
 }
+static void for_in_job(tld_thread_pool *p, void *data, int64_t s, int64_t e, int tid)
+{
+        (void)data; (void)tid;
+        if(tld_thread_pool_for(p, s, e, job, NULL) != TLD_OK) atomic_store(&jobs_failed, 1);
+}
 static int sc_tpool(void)
 {
         tld_thread_pool *p = NULL;
+        tld_thread_group *g = NULL;
         int refused = 0;
+        atomic_store(&jobs_failed, 0);
         TEST_RUN(tld_thread_pool_alloc(&p, 0, 3));
         for(int i = 0; i < 40; i++){
                 if(tld_thread_pool_add(p, job, NULL, i, i + 1) != TLD_OK) refused++;
         }
         (void)tld_thread_pool_wait(p);
+        TEST_RUN(tld_thread_group_alloc(&g, p));
+        for(int i = 0; i < 40; i++){
+                if(tld_thread_group_add(g, job, NULL, i, i + 1) != TLD_OK) refused++;
+        }
+        if(tld_thread_group_add(g, for_in_job, NULL, 0, 100) != TLD_OK) refused++;
+        if(tld_thread_group_wait(g) != TLD_OK) refused++;
+        tld_thread_group_free(g);
+        g = NULL;
+        if(tld_thread_pool_for(p, 0, 1000, job, NULL) != TLD_OK) refused++;
         tld_thread_pool_free(p);
-        return refused ? TLD_FAIL : TLD_OK;
+        return refused || atomic_load(&jobs_failed) ? TLD_FAIL : TLD_OK;
 ERROR:
+        tld_thread_group_free(g);
         tld_thread_pool_free(p);
         return TLD_FAIL;
 }
@@ -422,7 +440,7 @@ static const struct oom_scenario scenarios[] = {
         {"rng", sc_rng, "generators and a sampling distribution", NULL, 0},
         {"stats", sc_stats, "kde, quantile normalisation, auc", NULL, 0},
         {"misc", sc_misc, "file names, command line, reading a file, bitfields", NULL, 0},
-        {"tpool", sc_tpool, "thread pool with 40 jobs", NULL, 0},
+        {"tpool", sc_tpool, "thread pool: 40 jobs, a group of 40 jobs and one running a parallel for, a parallel for", NULL, 0},
         {"doc", sc_doc, "tld_doc_ask: a typo searched again, entries cut by the byte budget", NULL, 31},
         {"doc_manual", sc_doc_manual, "tld_doc_manual: the manual of tld.h as a string", NULL, 0},
 };

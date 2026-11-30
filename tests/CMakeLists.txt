@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.18)
 project(tld-tests LANGUAGES C)
 
 # Layout (see tests/README.md):
-#   unit/         unit-<module>      one program per module; unit-doc for tld_doc.h
+#   unit/         unit-<module>      one program per module; unit-doc for tld_doc.h;
+#                                    tpool-bench-smoke runs unit-tpool's benchmark tiny
 #   regression/   regress-<name>     tests written when a bug was fixed
 #   integration/  int-*, single-header*   whole-library and packaging tests
 #   ai/           ai-*               the ai module against a mock Ollama (ai.cmake)
@@ -48,11 +49,14 @@ foreach(m align alloc auc bitfield bpm core hash json kdtree logsum misc pearson
           qnorm rng shuffle sigmoid sort stats str template timing)
   tld_test(unit-${m} unit/unit_${m}.c)
 endforeach()
-# unit-tpool uses threads and is not run under valgrind.
+# unit-tpool: the thread pool's checks (no arguments: CI size) and its benchmark
+# (unit-tpool -h); it uses threads and is not run under valgrind. tpool-bench-smoke runs
+# the benchmark tiny, so that it keeps working.
 add_executable(unit-tpool unit/unit_tpool.c)
 target_include_directories(unit-tpool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(unit-tpool PRIVATE tld-dev Threads::Threads)
 add_test(NAME unit-tpool COMMAND unit-tpool)
+add_test(NAME tpool-bench-smoke COMMAND unit-tpool bench 1,2 0.05)
 
 # unit-bpm-wave and unit-bpm-band: unit-bpm built from ./tld.h with the internal
 # thresholds changed (the SIMD wavefront from 2 words on; the cut-off always; short

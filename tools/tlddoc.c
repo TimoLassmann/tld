@@ -681,6 +681,12 @@ static int classify(item *it, const char *s)
                         it->dkind = D_TYPE;
                         return item_name(it, name, "type");
                 }
+                if(strchr(s, '(')){
+                        /* a function type, typedef RET NAME(PARAMS); */
+                        TLD__RUN(ident_before(s, (int)(strchr(s, '(') - s), name, sizeof name));
+                        it->dkind = D_TYPE;
+                        return item_name(it, name, "type");
+                }
                 TLD__RUN(ident_before(s, pos, name, sizeof name));
                 it->dkind = (starts(s, "typedef struct") || starts(s, "typedef union") ||
                              starts(s, "typedef enum")) ? D_FWD : D_TYPE;

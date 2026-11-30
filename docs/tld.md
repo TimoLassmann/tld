@@ -57,7 +57,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [logsum](#mod-logsum): 5 symbols
 - [kdtree](#mod-kdtree): 9 symbols
 - [bpm](#mod-bpm): 10 symbols
-- [tpool](#mod-tpool): 6 symbols
+- [tpool](#mod-tpool): 13 symbols
 - [Index](#index)
 
 <a id="sec-modules"></a>
@@ -84,7 +84,7 @@ numerics  rng       random numbers and sampling from a distribution
           logsum    probabilities stored as logarithms
 search    kdtree    nearest neighbours among points of few dimensions
           bpm       approximate string search
-threads   tpool     a thread pool
+threads   tpool     a thread pool, groups of jobs and a parallel for
 ```
 
 <a id="sec-usage"></a>
@@ -186,8 +186,9 @@ library prints a warning to stderr.
 ## Threads
 
 Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*
-calls and tld_logsum_init are thread-safe; tld_progress and the TLD_START_TIMER
-timer keep global state.
+and tld_thread_group_* calls and tld_logsum_init are thread-safe, except that a pool
+or a group is freed when no other thread uses it any more; free every group of a pool
+before the pool. tld_progress and the TLD_START_TIMER timer keep global state.
 Every ai_* function may be called from any thread. Call ai_reset() only when no
 thread still uses returned values. Error text, status and ai_last() are per thread.
 
@@ -2682,7 +2683,7 @@ TLD_BPM_PLAIN was not given). The string is static; NULL b gives NULL.
 
 ## tpool
 
-A pthread pool. Jobs func(pool, data, start, end, thread_id) are queued with tld_thread_pool_add and run in FIFO order by a fixed set of worker threads; optional time limit and a program-wide stop (tld_thread_pool_stop_all).
+A pthread pool. Jobs func(pool, data, start, end, thread_id) are queued with tld_thread_pool_add and run in FIFO order by a fixed set of worker threads; optional time limit and a program-wide stop (tld_thread_pool_stop_all). A group (tld_thread_group_*) is a set of jobs of one pool that can be waited for on its own, also from inside a job (fork-join); tld_thread_pool_for splits an index range into jobs and waits for them.
 
 <a id="tld_thread_pool"></a>
 
@@ -2694,6 +2695,33 @@ typedef struct tld_thread_pool tld_thread_pool;
 
 Opaque pool; create with tld_thread_pool_alloc, free with tld_thread_pool_free.
 
+<a id="tld_thread_job"></a>
+
+### `tld_thread_job`
+
+```c
+typedef void tld_thread_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id);
+```
+
+A job: a worker of pool p calls func(p, data, start, end, thread_id), thread_id in
+[0, n_threads). start and end are passed through (e.g. a slice of an index range).
+While a job waits for a group (tld_thread_group_wait, tld_thread_pool_for), its worker
+may run other queued jobs, with the same thread_id, before the wait returns.
+tld_thread_pool_add takes this same type, spelled out.
+
+<a id="tld_thread_group"></a>
+
+### `tld_thread_group`
+
+```c
+typedef struct tld_thread_group tld_thread_group;
+```
+
+Opaque group of jobs of one pool; create with tld_thread_group_alloc, free with
+tld_thread_group_free. Free every group before its pool: tld_thread_pool_free with
+groups still allocated prints an ERROR line and frees the pool anyway, and those groups
+can then no longer be used or freed.
+
 <a id="tld_thread_pool_stop_all"></a>
 
 ### `tld_thread_pool_stop_all`
@@ -2703,9 +2731,9 @@ void tld_thread_pool_stop_all(void);
 ```
 
 Stop every pool, running and future, for the rest of the program: workers stop
-between jobs and drop queued jobs, and tld_thread_pool_add refuses new ones. The
-library installs no signal handlers; this only sets an atomic flag, so a program may
-call it from its own handler (e.g. on SIGINT).
+between jobs and drop queued jobs, and tld_thread_pool_add and tld_thread_group_add
+refuse new ones. The library installs no signal handlers; this only sets an atomic
+flag, so a program may call it from its own handler (e.g. on SIGINT).
 
 <a id="tld_thread_pool_alloc"></a>
 
@@ -2717,7 +2745,8 @@ int  tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_thread
 
 Start a pool of n_threads workers (at least 2) in *pool. max_time is a limit in
 minutes since creation, checked after each job: once passed, the pool stops and
-queued jobs are dropped. 0 means no limit.
+queued jobs are dropped. 0 means no limit. Workers have 8 MB stacks, or the system's
+default when that is larger, so a job has the same stack on macOS as on Linux.
 
 <a id="tld_thread_pool_add"></a>
 
@@ -2729,9 +2758,9 @@ int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,vo
 
 Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in
 [0, n_threads). start and end are passed through (e.g. a slice of an index range).
-Thread-safe; may be called from inside a job. Once the pool has stopped (time limit
-or tld_thread_pool_stop_all) the job is refused: TLD_FAIL without a message, and data is still
-the caller's to free.
+The call wakes at most one worker. Thread-safe; may be called from inside a job. Once
+the pool has stopped (time limit or tld_thread_pool_stop_all) the job is refused:
+TLD_FAIL without a message, and data is still the caller's to free.
 
 <a id="tld_thread_pool_wait"></a>
 
@@ -2745,7 +2774,9 @@ Block until the queue is empty and no job is running (after a stop: until every
 worker has exited). TLD_OK when every job added to the pool has run; TLD_FAIL, without a
 message, when a stop refused or abandoned jobs (they did not run, so whatever they
 would have done or freed did not happen). A running pool can take more jobs
-afterwards. NULL is ignored (TLD_OK).
+afterwards. NULL is ignored (TLD_OK). Called from a job of p it would wait for itself,
+so it prints an ERROR line and returns TLD_FAIL at once; a job waits for the jobs it
+added with a group (tld_thread_group_wait).
 
 <a id="tld_thread_pool_free"></a>
 
@@ -2756,7 +2787,106 @@ void tld_thread_pool_free(tld_thread_pool *p);
 ```
 
 Run every job still queued, then stop and join the workers and free the pool. NULL
-is ignored.
+is ignored. Free every group of p first: with groups still allocated it prints an
+ERROR line and frees the pool anyway, and those groups can then no longer be used or
+freed. Called from a job of p it prints an ERROR line and does nothing.
+
+<a id="tld_thread_group_alloc"></a>
+
+### `tld_thread_group_alloc`
+
+```c
+int tld_thread_group_alloc(tld_thread_group **group, tld_thread_pool *p);
+```
+
+Make an empty group of pool p in *group. May be called from any thread, also inside
+a job.
+
+<a id="tld_thread_group_add"></a>
+
+### `tld_thread_group_add`
+
+```c
+int tld_thread_group_add(tld_thread_group *g, tld_thread_job *func_ptr, void *data, int64_t start, int64_t end);
+```
+
+Queue a job of group g on its pool's FIFO queue, as tld_thread_pool_add does: a
+worker calls func_ptr(p, data, start, end, thread_id). The job counts for the group and
+for the pool, so tld_thread_pool_wait waits for it too. Thread-safe; may be called from
+any thread, also from a job of g, and tld_thread_group_wait(g) waits for a job added
+that way. Once the pool has stopped (time limit or tld_thread_pool_stop_all) the job is
+refused: TLD_FAIL without a message, and data is still the caller's to free.
+
+<a id="tld_thread_group_wait"></a>
+
+### `tld_thread_group_wait`
+
+```c
+int tld_thread_group_wait(tld_thread_group *g);
+```
+
+Block until every job added to g has finished; when it returns, no job of g is running
+and none will run later. Inside a job (on a worker of g's pool) the waiting worker runs
+queued jobs of the pool meanwhile, g's own first, with its own thread_id, so a job that
+adds children to a group and waits for them never deadlocks, at any depth and with any
+number of threads. Jobs of other groups nest at most 8 deep in the waits of one
+thread; beyond that the thread runs only jobs of g and sleeps when there are none. On
+any other thread the call sleeps until g is done and runs no jobs. TLD_OK when every
+job of g ran; TLD_FAIL, without a message, when a stop dropped or refused jobs of g:
+queued jobs of g are dropped and the call returns once g's running jobs have finished.
+g may take more jobs afterwards and be waited for again.
+
+The jobs a waiting job runs share its stack and its thread_id, so across a wait a job
+should hold no lock that another job may take and keep nothing in a buffer indexed by
+thread_id. Inside a job, wait only for groups whose jobs that job added: two jobs that
+wait for each other's groups wait forever. Called inside a job of g (also from a job
+run in the wait of one) the call would wait for itself: it prints an ERROR line and
+returns TLD_FAIL at once.
+
+<a id="tld_thread_group_free"></a>
+
+### `tld_thread_group_free`
+
+```c
+void tld_thread_group_free(tld_thread_group *g);
+```
+
+Wait for g's jobs as tld_thread_group_wait does, then free g. NULL is ignored. Called
+inside a job of g (also from a job run in the wait of one) it prints an ERROR line and
+frees nothing.
+
+<a id="tld_thread_pool_for"></a>
+
+### `tld_thread_pool_for`
+
+```c
+int tld_thread_pool_for(tld_thread_pool *p, int64_t start, int64_t end, tld_thread_job *func_ptr, void *data);
+```
+
+Parallel for: call func_ptr(p, data, s, e, thread_id) on consecutive, disjoint chunks
+[s, e) that together cover [start, end) exactly, four chunks per worker or fewer when
+the range is shorter (every chunk holds at least one index), and return when all have
+run. start >= end returns TLD_OK at once and calls nothing. The chunks are waited for
+as a group's jobs are (tld_thread_group_wait), so the call may be made from any
+thread, also inside a job and inside another tld_thread_pool_for (the cautions of
+tld_thread_group_wait apply inside a job). TLD_FAIL, without a message, when a stop
+dropped chunks. Squaring the n values of x:
+
+```c
+static void square(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
+{
+        double *x = data;
+        (void) p;
+        (void) thread_id;
+        for(int64_t i = start; i < end; i++){
+                x[i] = x[i] * x[i];
+        }
+}
+int square_all(tld_thread_pool *p, double *x, int64_t n)
+{
+        return tld_thread_pool_for(p, 0, n, square, x);
+}
+```
 
 <a id="index"></a>
 
@@ -3022,9 +3152,16 @@ is ignored.
 | [`tld_template_apply`](#tld_template_apply) | function | [template](#mod-template) |
 | [`tld_template_vars`](#tld_template_vars) | function | [template](#mod-template) |
 | [`tld_term_has_color`](#tld_term_has_color) | function | [core](#mod-core) |
+| [`tld_thread_group`](#tld_thread_group) | type | [tpool](#mod-tpool) |
+| [`tld_thread_group_add`](#tld_thread_group_add) | function | [tpool](#mod-tpool) |
+| [`tld_thread_group_alloc`](#tld_thread_group_alloc) | function | [tpool](#mod-tpool) |
+| [`tld_thread_group_free`](#tld_thread_group_free) | function | [tpool](#mod-tpool) |
+| [`tld_thread_group_wait`](#tld_thread_group_wait) | function | [tpool](#mod-tpool) |
+| [`tld_thread_job`](#tld_thread_job) | type | [tpool](#mod-tpool) |
 | [`tld_thread_pool`](#tld_thread_pool) | type | [tpool](#mod-tpool) |
 | [`tld_thread_pool_add`](#tld_thread_pool_add) | function | [tpool](#mod-tpool) |
 | [`tld_thread_pool_alloc`](#tld_thread_pool_alloc) | function | [tpool](#mod-tpool) |
+| [`tld_thread_pool_for`](#tld_thread_pool_for) | function | [tpool](#mod-tpool) |
 | [`tld_thread_pool_free`](#tld_thread_pool_free) | function | [tpool](#mod-tpool) |
 | [`tld_thread_pool_stop_all`](#tld_thread_pool_stop_all) | function | [tpool](#mod-tpool) |
 | [`tld_thread_pool_wait`](#tld_thread_pool_wait) | function | [tpool](#mod-tpool) |

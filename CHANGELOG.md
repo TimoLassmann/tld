@@ -1,5 +1,77 @@
 # Changelog
 
+## Thread pool groups and a parallel for (unreleased)
+
+A job can now add jobs and wait for them (fork-join) without blocking a worker, and an
+index range can be split over the workers with one call.
+
+Measured with `unit-tpool bench sweep 1` (macOS, arm64, 16 CPUs, Apple clang 21,
+Release), two runs against one of the old pool, on 16 workers: 20,000 rounds of adding
+one job and waiting (ping) take 0.093 to 0.099 s against 0.830 s, with 2.0 context
+switches per job against 17.5 and 0.10 s of CPU against 7.1 s. 200,000 empty jobs take
+0.88 to 0.92 s against 0.92 s, with 5.3 s of CPU against 9.3 s; run alternately with
+the old pool, they took about 10% longer (15 of 16 pairs), with 2.0 context switches
+per job against 1.7. 1,000 uneven CPU jobs take 0.019 s against 0.018 s (the old pool
+also took 0.019 s when run again), and 200 jobs that sleep 2 ms finish 15.1 to 15.8
+times as fast as one after the other, against 15.7. Against the serial computation on
+16 workers, a balanced fork-join tree runs 12.4 to 12.5 times as fast, chains 200 deep
+10.7 to 10.8 times, groups waited for by threads that are not workers 12.2 to 12.5
+times, and `tld_thread_pool_for` over uneven work 11.3 to 11.9 times.
+
+### Added
+
+- Groups, `tld_thread_group_alloc`, `_add`, `_wait` and `_free`: a set of jobs of one
+  pool that is waited for on its own. Group jobs go on the pool's one FIFO queue and
+  `tld_thread_pool_wait` waits for them too. A group may be made, added to and waited for
+  on any thread, also inside a job and from its own jobs. Waiting inside a job runs
+  queued jobs of the pool meanwhile, the group's own first, with the worker's own
+  `thread_id`, so recursive fork-join never deadlocks, at any depth and on 2 workers;
+  jobs of other groups nest at most 8 deep in the waits of one thread. Waiting on any
+  other thread sleeps and runs no jobs. After a stop, queued jobs of a group are
+  dropped, new ones refused, and its wait returns `TLD_FAIL` without a message once its
+  running jobs have finished. A group can be reused after a wait; free every group
+  before its pool. `tld_thread_group_wait` or `_free` called inside a job of the
+  group, also from a job run in the wait of one, would wait for itself: it prints an
+  ERROR line and returns `TLD_FAIL` (wait) or frees nothing (free).
+- `tld_thread_pool_for(p, start, end, func, data)`: calls func on consecutive chunks
+  that cover [start, end) exactly, four per worker (fewer for a shorter range), and
+  returns when all have run. It may be called inside jobs and inside another
+  `tld_thread_pool_for`, and works on any int64 range, also beyond `INT32_MAX`, with a
+  negative start or at the extremes.
+- `tld_thread_job`, the type of a job function. `tld_thread_pool_add` takes the same
+  type, spelled out, so existing code is unchanged.
+
+### Changed
+
+- `tld_thread_pool_add` wakes at most one worker (it woke all of them).
+- Workers have 8 MB stacks, or the system's default when that is larger: a job has the
+  same stack on macOS (512 KB before) and Alpine/musl (128 KB) as on Linux with glibc.
+- `tld_thread_pool_wait` called from a job of the same pool prints an ERROR line and
+  returns `TLD_FAIL` at once (it deadlocked, waiting for itself).
+- `tld_thread_pool_free` called from a job of the same pool prints an ERROR line and
+  does nothing (it deadlocked).
+- `tld_thread_pool_free` with groups of the pool still allocated prints an ERROR line
+  and frees the pool anyway; those groups can then no longer be used or freed.
+- The THREADS section of the top comment names the group calls as thread-safe and the
+  rule that a group is freed before its pool.
+
+### Tests and tools
+
+- `unit-tpool` is rewritten as the thread pool's checks and benchmark (`unit-tpool -h`,
+  `unit-tpool list`). With no arguments (what ctest runs) it runs 38 checks at CI size:
+  15 for behaviour the pool had and must keep, 23 for the clauses of the groups
+  specification, each in a process of its own, with a hang reported as a failure.
+  `nest-cap` nests one thread 8 deep at any size and covers the cap and the wake-up a
+  waiter at the cap passes on; `group-self-wait` covers wait and free inside a job of
+  the group.
+  `unit-tpool check THREADS SCALE [NAME...]` runs them on more workers and larger
+  sizes; `unit-tpool bench THREADS SCALE [WORKLOAD...]` is the benchmark, eight
+  workloads checked against the serial computation, as TSV. `tpool-bench-smoke` runs
+  the benchmark tiny so that it keeps working.
+- `null-args` covers the new calls with NULL arguments, and the `tpool` scenario of
+  `oom-tld` adds a group with a parallel for inside one of its jobs and a parallel for.
+- `tools/tlddoc.c` reads a function-type typedef (`typedef RET NAME(PARAMS);`).
+
 ## CI passes on gcc and under MemorySanitizer again (unreleased)
 
 ### Changed

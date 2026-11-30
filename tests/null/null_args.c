@@ -48,6 +48,7 @@ static tld_bpm_hit HIT, *HITS;
 static struct tld_rng *R, *OUTR;
 static struct tld_rng_dist *D_, *OUTD;
 static tld_thread_pool *TP;
+static tld_thread_group *TG, *OUTG;
 static double *G;                       /* tld_galloc'd */
 static double **OUTM;
 static double V[4] = {1, 2, 3, 4};
@@ -95,6 +96,9 @@ static int setup(int with_pool)
         if(with_pool){
                 TEST_RUN(tld_thread_pool_alloc(&TP, 0, 1));
         }
+        if(with_pool == 2){
+                TEST_RUN(tld_thread_group_alloc(&TG, TP));
+        }
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
@@ -114,7 +118,8 @@ static int setup(int with_pool)
 #define FAILS(call) ((call) == TLD_FAIL)
 #define NONE(call) ((call), 1)
 
-/* X(kind, uses a pool, expression: 1 when the call returned its failure value) */
+/* X(kind, pool fixtures (0 none, 1 TP, 2 TP and its group TG), expression: 1 when the call
+ * returned its failure value) */
 #define CASES(X) \
         X(NUL, 0, FAILS(tld_galloc_dim1(NULL, &U32))) \
         X(NUL, 0, FAILS(tld_galloc_dim1(G, NULL))) \
@@ -323,7 +328,17 @@ static int setup(int with_pool)
         X(NUL, 1, FAILS(tld_thread_pool_add(TP, NULL, NULL, 0, 1))) \
         X(OPT, 1, NONE(tld_thread_pool_add(TP, job, NULL, 0, 1))) \
         X(OPT, 0, NONE(tld_thread_pool_wait(NULL))) \
-        X(FRE, 0, NONE(tld_thread_pool_free(NULL)))
+        X(FRE, 0, NONE(tld_thread_pool_free(NULL))) \
+        X(NUL, 1, FAILS(tld_thread_group_alloc(NULL, TP))) \
+        X(NUL, 0, FAILS(tld_thread_group_alloc(&OUTG, NULL))) \
+        X(NUL, 0, FAILS(tld_thread_group_add(NULL, job, NULL, 0, 1))) \
+        X(NUL, 2, FAILS(tld_thread_group_add(TG, NULL, NULL, 0, 1))) \
+        X(OPT, 2, NONE(tld_thread_group_add(TG, job, NULL, 0, 1))) \
+        X(NUL, 0, FAILS(tld_thread_group_wait(NULL))) \
+        X(FRE, 0, NONE(tld_thread_group_free(NULL))) \
+        X(NUL, 0, FAILS(tld_thread_pool_for(NULL, 0, 1, job, NULL))) \
+        X(NUL, 1, FAILS(tld_thread_pool_for(TP, 0, 1, NULL, NULL))) \
+        X(OPT, 1, NONE(tld_thread_pool_for(TP, 0, 1, job, NULL)))
 
 /* tld_doc.h (null-args-doc only). o NULL means every default. An index out of range is
  * tld_doc_entry_at's failure case (NULL and an ERROR line). */

@@ -28,7 +28,7 @@ numerics  rng       random numbers and sampling from a distribution
           logsum    probabilities stored as logarithms
 search    kdtree    nearest neighbours among points of few dimensions
           bpm       approximate string search
-threads   tpool     a thread pool
+threads   tpool     a thread pool, groups of jobs and a parallel for
 ```
 
 ## Usage
@@ -122,8 +122,9 @@ library prints a warning to stderr.
 ## Threads
 
 Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*
-calls and tld_logsum_init are thread-safe; tld_progress and the TLD_START_TIMER
-timer keep global state.
+and tld_thread_group_* calls and tld_logsum_init are thread-safe, except that a pool
+or a group is freed when no other thread uses it any more; free every group of a pool
+before the pool. tld_progress and the TLD_START_TIMER timer keep global state.
 Every ai_* function may be called from any thread. Call ai_reset() only when no
 thread still uses returned values. Error text, status and ai_last() are per thread.
 
