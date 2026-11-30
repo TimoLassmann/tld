@@ -11,7 +11,8 @@
  * of the groups specification: the changed calls C2 to C5, groups G1 to G8 and the
  * parallel for F1 to F4, quoted next to each check). When more than one check runs, each
  * runs in a child process of its own, so a crash or a hang fails that check and the
- * others still run. A hang is a failure: SIGALRM names the running check and exits 1.
+ * others still run. A hang is a failure: SIGALRM names the running check, and what it
+ * waited for when the check said (hang_why), and exits 1.
  *
  * The benchmark workloads also check their results against the serial computation, so a
  * benchmark run is a correctness run too: a wrong checksum prints a FAIL row. */
@@ -23,6 +24,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -142,21 +144,22 @@ static int pool_threads(int n)
         return n < 2 ? 2 : n;
 }
 
-static double root(double x)            /* square root by Newton's method (no libm) */
-{
-        double r = x > 1.0 ? x : 1.0;
-        for(int i = 0; i < 100; i++){
-                r = 0.5 * (r + x / r);
-        }
-        return r;
-}
-
 static uint64_t mix(uint64_t x)         /* splitmix64 */
 {
         x += 0x9e3779b97f4a7c15ULL;
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
         x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
         return x ^ (x >> 31);
+}
+
+/* The sum of mix(i) over [from, to): the serial checksum of a range of indices. */
+static uint64_t mix_sum(int64_t from, int64_t to)
+{
+        uint64_t s = 0;
+        for(int64_t i = from; i < to; i++){
+                s += mix((uint64_t) i);
+        }
+        return s;
 }
 
 /* CPU work: iters rounds of xorshift, a dependency chain the compiler cannot shorten. */
@@ -208,25 +211,27 @@ static void gate_destroy(struct gate *g)
         pthread_cond_destroy(&g->c);
 }
 
+/* gated_job counts its start and blocks on the gate: it holds a worker until the gate
+   opens. */
+struct gated {
+        struct gate gate;
+        atomic_int started;
+};
+
+static void gated_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
+{
+        struct gated *x = data;
+        (void) p; (void) start; (void) end; (void) thread_id;
+        atomic_fetch_add(&x->started, 1);
+        gate_wait(&x->gate);
+}
+
 /* Sleep until *n reaches want (the alarm ends a wait that never does). */
 static void await_count(atomic_int *n, int want)
 {
         while(atomic_load(n) < want){
                 sleep_ms(1);
         }
-}
-
-/* Sleep until *n reaches want or secs pass: 1 when it did, 0 when the time ran out. */
-static int await_count_for(atomic_int *n, int want, double secs)
-{
-        double t0 = now_s();
-        while(atomic_load(n) < want){
-                if(now_s() - t0 > secs){
-                        return 0;
-                }
-                sleep_ms(1);
-        }
-        return 1;
 }
 
 /* Context switches (voluntary and involuntary) of the whole process so far. */
@@ -270,7 +275,8 @@ static int threads_now(void)
 }
 
 /* 1 when the process is back to want threads within 2 s (joined threads can take a
-   moment to disappear from the count), or when the count is unknown; 0 when not. */
+   moment to disappear from the count), or when the count is unknown (want < 0); 0 when
+   not. */
 static int threads_back_to(int want)
 {
         double t0 = now_s();
@@ -289,6 +295,7 @@ static int threads_back_to(int want)
 
 static const char *volatile hang_kind = "check";
 static const char *volatile hang_name = "-";
+static const char *volatile hang_reason;        /* what the check waits for (hang_why) */
 static volatile unsigned hang_secs;
 
 static void put_err(const char *s)      /* async-signal-safe */
@@ -306,6 +313,7 @@ static void on_alarm(int sig)
         char num[24];
         int i = (int) sizeof num - 1;
         unsigned v = hang_secs;
+        const char *why = hang_reason;
         (void) sig;
         num[i] = 0;
         do {
@@ -319,7 +327,12 @@ static void on_alarm(int sig)
         put_err(hang_name);
         put_err(" hung: no result after ");
         put_err(num + i);
-        put_err(" s\n");
+        put_err(" s");
+        if(why){
+                put_err(", waiting for ");
+                put_err(why);
+        }
+        put_err("\n");
         _exit(1);
 }
 
@@ -337,8 +350,17 @@ static void hang_arm(const char *kind, const char *name, double secs)
 {
         hang_kind = kind;
         hang_name = name;
+        hang_reason = NULL;
         hang_secs = (unsigned) secs;
         alarm(hang_secs);
+}
+
+/* What the check waits for from now on, named if it hangs there; NULL: nothing named.
+   A check blocks where a pool that broke a rule would keep it waiting, and the alarm
+   turns that into a failure. */
+static void hang_why(const char *why)
+{
+        hang_reason = why;
 }
 
 /* The time a check or a benchmark point has: 30 s at CI size, growing with SCALE. */
@@ -435,13 +457,8 @@ static int count_alloc(struct count *c, int64_t n, struct tids *tids)
         memset(c, 0, sizeof *c);
         c->n = n;
         c->tids = tids;
-        c->hits = malloc(sizeof *c->hits * (size_t) n);
+        c->hits = calloc((size_t) n, sizeof *c->hits);
         TEST_ASSERT(c->hits != NULL, "out of memory");
-        for(int64_t i = 0; i < n; i++){
-                atomic_init(&c->hits[i], 0);
-        }
-        atomic_init(&c->done, 0);
-        atomic_init(&c->sum, 0);
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
@@ -454,6 +471,15 @@ static void count_reset(struct count *c)
         }
         atomic_store(&c->done, 0);
         atomic_store(&c->sum, 0);
+}
+
+/* The indices [from, n) count as run once: for a part that uses only the first ones. */
+static void count_pad(struct count *c, int64_t from)
+{
+        for(int64_t i = from; i < c->n; i++){
+                atomic_store(&c->hits[i], 1);
+        }
+        atomic_fetch_add(&c->sum, mix_sum(from, c->n));
 }
 
 static void count_free(struct count *c)
@@ -483,39 +509,108 @@ static void count_job(tld_thread_pool *p, void *data, int64_t start, int64_t end
 /* want jobs ran, every index exactly once, and the checksum is the serial one. */
 static int count_exact(struct count *c, int64_t want, const char *what)
 {
-        uint64_t sum = 0;
         long long done = (long long) atomic_load(&c->done);
         TEST_ASSERT(atomic_load(&job_errors) == 0, "%s: a job reported an error", what);
         TEST_ASSERT(done == want, "%s: %lld of %lld jobs ran", what, done, (long long) want);
         for(int64_t i = 0; i < c->n; i++){
                 int h = atomic_load(&c->hits[i]);
                 TEST_ASSERT(h == 1, "%s: index %lld ran %d times", what, (long long) i, h);
-                sum += mix((uint64_t) i);
         }
-        TEST_ASSERT(atomic_load(&c->sum) == sum, "%s: the checksum differs from the serial sum", what);
+        TEST_ASSERT(atomic_load(&c->sum) == mix_sum(0, c->n), "%s: the checksum differs from the serial sum", what);
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
 }
 
-static int add_range(tld_thread_pool *p, struct count *c, int64_t from, int64_t to)
+/* Add job fn(start, start + 1) to group g, or to p when g is NULL. */
+static int add_job(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *fn, void *data, int64_t start)
+{
+        return g ? tld_thread_group_add(g, fn, data, start, start + 1) : tld_thread_pool_add(p, fn, data, start, start + 1);
+}
+
+/* Add the jobs of c's indices [from, to), one index each, to g (or to p when g is NULL). */
+static int add_range(tld_thread_pool *p, tld_thread_group *g, struct count *c, int64_t from, int64_t to)
 {
         for(int64_t i = from; i < to; i++){
-                TEST_RUN(tld_thread_pool_add(p, count_job, c, i, i + 1));
+                TEST_RUN(add_job(p, g, count_job, c, i));
         }
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
 }
 
-static int group_add_range(tld_thread_group *g, struct count *c, int64_t from, int64_t to)
+/* Add fn to g (or to p when g is NULL) and wait for it, with the ERROR lines captured:
+   *n_err gets their number; fails with the message fail when the add or the wait did. */
+static int run_captured(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *fn, void *data, int *n_err,
+                        const char *fail)
 {
-        for(int64_t i = from; i < to; i++){
-                TEST_RUN(tld_thread_group_add(g, count_job, c, i, i + 1));
+        int rc;
+        test_expect_errors();
+        rc = add_job(p, g, fn, data, 0);
+        if(rc == TLD_OK){
+                rc = g ? tld_thread_group_wait(g) : tld_thread_pool_wait(p);
+        }
+        *n_err = test_expect_errors_end();
+        TEST_ASSERT(rc == TLD_OK, "%s", fail);
+        return TLD_OK;
+ERROR:
+        return TLD_FAIL;
+}
+
+/* p has stopped: adding fn to g (or to p when g is NULL) is refused, and
+   tld_thread_pool_wait reports it, both without an ERROR line. */
+static int refused_silently(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *fn, void *data,
+                            const char *what)
+{
+        int rc_add, rc_wait, n_err;
+        test_expect_errors();
+        rc_add = add_job(p, g, fn, data, 0);
+        rc_wait = tld_thread_pool_wait(p);
+        n_err = test_expect_errors_end();
+        TEST_ASSERT(rc_add == TLD_FAIL, "%s: a job was accepted", what);
+        TEST_ASSERT(rc_wait == TLD_FAIL, "%s: tld_thread_pool_wait hid the refused or dropped jobs", what);
+        TEST_ASSERT(n_err == 0, "%s: the refusal printed %d ERROR lines", what, n_err);
+        return TLD_OK;
+ERROR:
+        return TLD_FAIL;
+}
+
+/* The fixture of most checks: a pool of nt workers and a count of n indices; with
+   FX_TIDS the count notes thread_ids, with FX_GROUP there is a group of the pool too.
+   fx_free frees what is there and may be called after a failed fx_alloc. */
+enum { FX_TIDS = 1, FX_GROUP = 2 };
+
+struct fx {
+        tld_thread_pool *p;
+        tld_thread_group *g;
+        struct tids t;
+        struct count c;
+};
+
+static int fx_alloc(struct fx *f, int nt, int64_t n, int with)
+{
+        memset(f, 0, sizeof *f);
+        if(with & FX_TIDS){
+                TEST_RUN(tids_alloc(&f->t, pool_threads(nt)));
+        }
+        TEST_RUN(count_alloc(&f->c, n, with & FX_TIDS ? &f->t : NULL));
+        TEST_RUN(tld_thread_pool_alloc(&f->p, 0, nt));
+        if(with & FX_GROUP){
+                TEST_RUN(tld_thread_group_alloc(&f->g, f->p));
         }
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
+}
+
+static void fx_free(struct fx *f)
+{
+        tld_thread_group_free(f->g);
+        f->g = NULL;
+        tld_thread_pool_free(f->p);
+        f->p = NULL;
+        count_free(&f->c);
+        tids_free(&f->t);
 }
 
 /* ==== checks: existing behaviour ======================================================= */
@@ -528,90 +623,72 @@ static int ck_no_signal_handlers(int nt, double scale)
         enum { NS = sizeof sigs / sizeof sigs[0] };
         struct sigaction before[NS];
         struct sigaction after;
-        tld_thread_pool *p = NULL;
-        struct count c;
+        struct fx f;
         const int64_t n = scaled(64, scale);
-        memset(&c, 0, sizeof c);
+        memset(&f, 0, sizeof f);
         for(int i = 0; i < NS; i++){
                 TEST_ASSERT(sigaction(sigs[i], NULL, &before[i]) == 0, "sigaction failed");
         }
-        TEST_RUN(count_alloc(&c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(add_range(p, &c, 0, n));
-        TEST_RUN(tld_thread_pool_wait(p));
-        tld_thread_pool_free(p);
-        p = NULL;
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        tld_thread_pool_free(f.p);
+        f.p = NULL;
         for(int i = 0; i < NS; i++){
                 TEST_ASSERT(sigaction(sigs[i], NULL, &after) == 0, "sigaction failed");
                 TEST_ASSERT(after.sa_handler == before[i].sa_handler,
                             "the pool changed the handler of signal %d", sigs[i]);
         }
-        TEST_RUN(count_exact(&c, n, "jobs"));
-        count_free(&c);
+        TEST_RUN(count_exact(&f.c, n, "jobs"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
 /* Rounds of jobs (some sleep) on one pool: after each wait every job has run once. */
 static int ck_wait_rounds(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
-        struct tids t;
+        struct fx f;
         const int64_t n = scaled(1024, scale);
-        memset(&c, 0, sizeof c);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&c, n, &t));
-        c.sleep_every = 16;
-        c.sleep_ms = 1;
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        TEST_RUN(fx_alloc(&f, nt, n, FX_TIDS));
+        f.c.sleep_every = 16;
+        f.c.sleep_ms = 1;
         for(int round = 0; round < 5; round++){
-                count_reset(&c);
-                TEST_RUN(add_range(p, &c, 0, n));
-                TEST_RUN(tld_thread_pool_wait(p));
-                TEST_RUN(count_exact(&c, n, "a round of jobs, then wait"));
+                count_reset(&f.c);
+                TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+                TEST_RUN(tld_thread_pool_wait(f.p));
+                TEST_RUN(count_exact(&f.c, n, "a round of jobs, then wait"));
         }
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
 /* wait on a pool with nothing to do returns TLD_OK at once, also twice in a row. */
 static int ck_wait_idle(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
+        struct fx f;
         double t0;
         const int64_t n = scaled(16, scale);
-        memset(&c, 0, sizeof c);
-        TEST_RUN(count_alloc(&c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
         t0 = now_s();
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(tld_thread_pool_wait(p));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        TEST_RUN(tld_thread_pool_wait(f.p));
         TEST_ASSERT(now_s() - t0 < 1.0, "wait on a new pool took %.2f s", now_s() - t0);
-        TEST_RUN(add_range(p, &c, 0, n));
-        TEST_RUN(tld_thread_pool_wait(p));
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
         t0 = now_s();
-        TEST_RUN(tld_thread_pool_wait(p));
+        TEST_RUN(tld_thread_pool_wait(f.p));
         TEST_ASSERT(now_s() - t0 < 1.0, "wait on an idle pool took %.2f s", now_s() - t0);
-        TEST_RUN(count_exact(&c, n, "jobs"));
-        tld_thread_pool_free(p);
-        count_free(&c);
+        TEST_RUN(count_exact(&f.c, n, "jobs"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -628,7 +705,7 @@ static int ck_free_drains(int nt, double scale)
         for(int round = 0; round < 3; round++){
                 count_reset(&c);
                 TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-                TEST_RUN(add_range(p, &c, 0, n));
+                TEST_RUN(add_range(p, NULL, &c, 0, n));
                 tld_thread_pool_free(p);
                 p = NULL;
                 TEST_RUN(count_exact(&c, n, "free with queued jobs"));
@@ -641,10 +718,12 @@ ERROR:
         return TLD_FAIL;
 }
 
+/* A job that starts (counted), blocks on gate when there is one, and sleeps until time()
+   has moved past t0; the job with start 1 then sleeps long_ms more. */
 struct past {
         time_t t0;
         struct gate *gate;              /* NULL: no gate */
-        double long_ms;                 /* the job with start 1 sleeps this long after t0 */
+        double long_ms;
         atomic_int started;
         atomic_int ran;
         atomic_int long_done;
@@ -653,9 +732,7 @@ struct past {
 static void past_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct past *x = data;
-        (void) p;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) end; (void) thread_id;
         atomic_fetch_add(&x->started, 1);
         if(x->gate){
                 gate_wait(x->gate);
@@ -670,20 +747,24 @@ static void past_job(tld_thread_pool *p, void *data, int64_t start, int64_t end,
 
 /* A time limit of 1e-9 minutes passes during the first job that outlasts the second the
    pool was made in. A pool without a limit (max_time 0) made before that second keeps
-   working after it. */
+   working after it. The two limited pools are usually made in the same second, so the
+   check usually waits for one tick of time(). */
 static int ck_time_limit(int nt, double scale)
 {
         tld_thread_pool *p = NULL;
+        tld_thread_pool *q = NULL;
         tld_thread_pool *z = NULL;
         struct gate gate;
         struct past x;
+        struct past y;
         struct count c;
         struct count cz;
-        int rc_add, rc_wait, n_err;
+        int rc_wait, n_err;
         const int64_t n = scaled(50, scale);
         memset(&c, 0, sizeof c);
         memset(&cz, 0, sizeof cz);
         memset(&x, 0, sizeof x);
+        memset(&y, 0, sizeof y);
         gate_init(&gate);
         TEST_RUN(count_alloc(&c, n, NULL));
         TEST_RUN(count_alloc(&cz, 3, NULL));
@@ -693,16 +774,22 @@ static int ck_time_limit(int nt, double scale)
         TEST_RUN(tld_thread_pool_alloc(&p, 1e-9, nt));
         x.t0 = time(NULL);
         TEST_RUN(tld_thread_pool_add(p, past_job, &x, 0, 1));
+
+        /* q (for the last part), while p's job runs: two jobs start and block on the gate,
+           the one with start 1 will run 200 ms longer, and n jobs queue behind them */
+        TEST_RUN(tld_thread_pool_alloc(&q, 1e-9, 2));
+        y.t0 = time(NULL);
+        y.gate = &gate;
+        y.long_ms = 200;
+        TEST_RUN(tld_thread_pool_add(q, past_job, &y, 0, 1));
+        TEST_RUN(tld_thread_pool_add(q, past_job, &y, 1, 2));
+        await_count(&y.started, 2);
+        TEST_RUN(add_range(q, NULL, &c, 0, n));
+
         TEST_RUN(tld_thread_pool_wait(p));
         TEST_ASSERT(atomic_load(&x.ran) == 1, "the job did not run");
         /* a stopped pool refuses jobs without a message, and wait reports the refusal */
-        test_expect_errors();
-        rc_add = tld_thread_pool_add(p, count_job, &c, 0, 1);
-        rc_wait = tld_thread_pool_wait(p);
-        n_err = test_expect_errors_end();
-        TEST_ASSERT(rc_add == TLD_FAIL, "a stopped pool accepted a job");
-        TEST_ASSERT(rc_wait == TLD_FAIL, "wait hid a refused job");
-        TEST_ASSERT(n_err == 0, "refusing a job printed %d ERROR lines", n_err);
+        TEST_RUN(refused_silently(p, NULL, count_job, &c, "a pool stopped by its time limit"));
         TEST_ASSERT(atomic_load(&c.done) == 0, "a job ran on a stopped pool");
         tld_thread_pool_free(p);
         p = NULL;
@@ -718,29 +805,20 @@ static int ck_time_limit(int nt, double scale)
         tld_thread_pool_free(z);
         z = NULL;
 
-        /* jobs queued when the limit passes are dropped, and wait says so once the running
-           job (start 1, 200 ms longer) has finished */
-        memset(&x, 0, sizeof x);
-        x.gate = &gate;
-        x.long_ms = 200;
-        TEST_RUN(tld_thread_pool_alloc(&p, 1e-9, 2));
-        x.t0 = time(NULL);
-        TEST_RUN(tld_thread_pool_add(p, past_job, &x, 0, 1));
-        TEST_RUN(tld_thread_pool_add(p, past_job, &x, 1, 2));
-        await_count(&x.started, 2);
-        TEST_RUN(add_range(p, &c, 0, n));
+        /* q: the jobs queued when the limit passes (after the first of the gated jobs) are
+           dropped, and wait says so once the running job with start 1 has finished */
         gate_open(&gate);
         test_expect_errors();
-        rc_wait = tld_thread_pool_wait(p);
+        rc_wait = tld_thread_pool_wait(q);
         n_err = test_expect_errors_end();
-        TEST_ASSERT(atomic_load(&x.long_done) == 1,
+        TEST_ASSERT(atomic_load(&y.long_done) == 1,
                     "wait returned after the stop while a job was still running");
         TEST_ASSERT(rc_wait == TLD_FAIL, "wait hid jobs dropped by the time limit");
         TEST_ASSERT(n_err == 0, "wait printed %d ERROR lines", n_err);
-        TEST_ASSERT(atomic_load(&x.ran) == 2, "%d of the 2 running jobs finished", atomic_load(&x.ran));
+        TEST_ASSERT(atomic_load(&y.ran) == 2, "%d of the 2 running jobs finished", atomic_load(&y.ran));
         TEST_ASSERT(atomic_load(&c.done) == 0, "%lld queued jobs ran after the time limit",
                     (long long) atomic_load(&c.done));
-        tld_thread_pool_free(p);
+        tld_thread_pool_free(q);
         gate_destroy(&gate);
         count_free(&c);
         count_free(&cz);
@@ -748,6 +826,7 @@ static int ck_time_limit(int nt, double scale)
 ERROR:
         gate_open(&gate);
         tld_thread_pool_free(p);
+        tld_thread_pool_free(q);
         tld_thread_pool_free(z);
         gate_destroy(&gate);
         count_free(&c);
@@ -756,17 +835,12 @@ ERROR:
 }
 
 /* Jobs that add jobs (a binary tree of tld_thread_pool_add calls): wait covers them. */
-struct addtree {
-        tld_thread_pool *p;
-        struct count c;
-};
-
 static void addtree_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
-        struct addtree *x = data;
-        count_job(p, &x->c, start, end, thread_id);
-        for(int64_t k = 2 * start + 1; k <= 2 * start + 2 && k < x->c.n; k++){
-                if(tld_thread_pool_add(p, addtree_job, x, k, k + 1) != TLD_OK){
+        struct count *c = data;
+        count_job(p, c, start, end, thread_id);
+        for(int64_t k = 2 * start + 1; k <= 2 * start + 2 && k < c->n; k++){
+                if(tld_thread_pool_add(p, addtree_job, c, k, k + 1) != TLD_OK){
                         JOB_FAIL("tld_thread_pool_add failed in a job");
                 }
         }
@@ -774,29 +848,19 @@ static void addtree_job(tld_thread_pool *p, void *data, int64_t start, int64_t e
 
 static int ck_jobs_add_jobs(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct addtree x;
-        struct tids t;
+        struct fx f;
         const int64_t n = scaled(16383, scale);
-        memset(&x, 0, sizeof x);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&x.c, n, &t));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        TEST_RUN(fx_alloc(&f, nt, n, FX_TIDS));
         for(int round = 0; round < 3; round++){
-                count_reset(&x.c);
-                TEST_RUN(tld_thread_pool_add(p, addtree_job, &x, 0, 1));
-                TEST_RUN(tld_thread_pool_wait(p));
-                TEST_RUN(count_exact(&x.c, n, "a tree of jobs adding jobs"));
+                count_reset(&f.c);
+                TEST_RUN(tld_thread_pool_add(f.p, addtree_job, &f.c, 0, 1));
+                TEST_RUN(tld_thread_pool_wait(f.p));
+                TEST_RUN(count_exact(&f.c, n, "a tree of jobs adding jobs"));
         }
-        tld_thread_pool_free(p);
-        count_free(&x.c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&x.c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -813,11 +877,7 @@ struct adder {
 static void *adder_main(void *arg)
 {
         struct adder *a = arg;
-        a->rc = TLD_OK;
-        for(int64_t i = a->from; i < a->to && a->rc == TLD_OK; i++){
-                a->rc = a->g ? tld_thread_group_add(a->g, count_job, a->c, i, i + 1)
-                             : tld_thread_pool_add(a->p, count_job, a->c, i, i + 1);
-        }
+        a->rc = add_range(a->p, a->g, a->c, a->from, a->to);
         return NULL;
 }
 
@@ -854,83 +914,59 @@ ERROR:
 
 static int ck_external_adders(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
-        struct tids t;
+        struct fx f;
         const int n_adders = pool_threads(nt);
         const int64_t per = (scaled(8000, scale) + n_adders - 1) / n_adders;    /* 8000 x SCALE in all */
-        memset(&c, 0, sizeof c);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&c, n_adders * per, &t));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(run_adders(p, NULL, &c, n_adders, per));
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(count_exact(&c, n_adders * per, "jobs added by several threads at once"));
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        TEST_RUN(fx_alloc(&f, nt, n_adders * per, FX_TIDS));
+        TEST_RUN(run_adders(f.p, NULL, &f.c, n_adders, per));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        TEST_RUN(count_exact(&f.c, n_adders * per, "jobs added by several threads at once"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
 /* Many jobs that do almost nothing. */
 static int ck_tiny_jobs(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
+        struct fx f;
         const int64_t n = scaled(100000, scale);
-        memset(&c, 0, sizeof c);
-        TEST_RUN(count_alloc(&c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(add_range(p, &c, 0, n));
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(count_exact(&c, n, "tiny jobs"));
-        tld_thread_pool_free(p);
-        count_free(&c);
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        TEST_RUN(count_exact(&f.c, n, "tiny jobs"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
 /* thread_id is in [0, n_threads) and one OS thread keeps one thread_id. */
 static int ck_thread_ids(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
-        struct tids t;
+        struct fx f;
         const int64_t n = scaled(2000, scale);
         int used = 0;
-        memset(&c, 0, sizeof c);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&c, n, &t));
-        c.sleep_every = 1;
-        c.sleep_ms = 0.05;
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(add_range(p, &c, 0, n));
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(count_exact(&c, n, "jobs"));
-        tld_thread_pool_free(p);
-        p = NULL;
-        for(int i = 0; i < t.n; i++){
-                used += t.seen[i];
+        TEST_RUN(fx_alloc(&f, nt, n, FX_TIDS));
+        f.c.sleep_every = 1;
+        f.c.sleep_ms = 0.05;
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        TEST_RUN(count_exact(&f.c, n, "jobs"));
+        tld_thread_pool_free(f.p);
+        f.p = NULL;
+        for(int i = 0; i < f.t.n; i++){
+                used += f.t.seen[i];
         }
-        tld_log("%d of %d thread_ids ran jobs", used, t.n);
+        tld_log("%d of %d thread_ids ran jobs", used, f.t.n);
         TEST_ASSERT(used >= 1, "no thread_id was seen");
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -943,10 +979,7 @@ struct running {
 static void running_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct running *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         atomic_store(&x->started, 1);
         sleep_ms(30);
         atomic_store(&x->done, 1);
@@ -977,25 +1010,20 @@ ERROR:
    lost wake-up leaves the job queued and the wait hangs). */
 static int ck_ping(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
+        struct fx f;
         const int64_t n = scaled(2000, scale);
-        memset(&c, 0, sizeof c);
-        TEST_RUN(count_alloc(&c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
         for(int64_t i = 0; i < n; i++){
-                TEST_RUN(tld_thread_pool_add(p, count_job, &c, i, i + 1));
-                TEST_RUN(tld_thread_pool_wait(p));
-                TEST_ASSERT(atomic_load(&c.done) == i + 1, "wait returned before the job of round %lld ran",
+                TEST_RUN(tld_thread_pool_add(f.p, count_job, &f.c, i, i + 1));
+                TEST_RUN(tld_thread_pool_wait(f.p));
+                TEST_ASSERT(atomic_load(&f.c.done) == i + 1, "wait returned before the job of round %lld ran",
                             (long long) i);
         }
-        TEST_RUN(count_exact(&c, n, "one job per round"));
-        tld_thread_pool_free(p);
-        count_free(&c);
+        TEST_RUN(count_exact(&f.c, n, "one job per round"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -1004,31 +1032,18 @@ ERROR:
    jobs, which must come in the order they were added. With a group, every other job is a
    job of the group (G2: one FIFO queue for both). */
 struct fifo {
-        struct gate hold;               /* the first k - 1 workers (start 0) */
-        struct gate plug;               /* the last worker (start 1) */
-        atomic_int started;
+        struct gated hold;              /* the first k - 1 workers */
+        struct gated plug;              /* the last worker */
         atomic_int next;                /* the next run position */
         int64_t *order;                 /* order[r]: the job that ran r-th */
         int64_t n;
 };
 
-static void fifo_hold(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct fifo *x = data;
-        (void) p;
-        (void) end;
-        (void) thread_id;
-        atomic_fetch_add(&x->started, 1);
-        gate_wait(start == 0 ? &x->hold : &x->plug);
-}
-
 static void fifo_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct fifo *x = data;
         int r = atomic_fetch_add(&x->next, 1);
-        (void) p;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) end; (void) thread_id;
         if(r < x->n){
                 x->order[r] = start;
         }
@@ -1041,8 +1056,8 @@ static int fifo_run(int nt, double scale, int with_group)
         struct fifo x;
         const int k = pool_threads(nt);
         memset(&x, 0, sizeof x);
-        gate_init(&x.hold);
-        gate_init(&x.plug);
+        gate_init(&x.hold.gate);
+        gate_init(&x.plug.gate);
         x.n = scaled(200, scale);
         x.order = malloc(sizeof *x.order * (size_t) x.n);
         TEST_ASSERT(x.order != NULL, "out of memory");
@@ -1051,21 +1066,17 @@ static int fifo_run(int nt, double scale, int with_group)
                 TEST_RUN(tld_thread_group_alloc(&g, p));
         }
         for(int i = 0; i < k - 1; i++){
-                TEST_RUN(tld_thread_pool_add(p, fifo_hold, &x, 0, 1));
+                TEST_RUN(tld_thread_pool_add(p, gated_job, &x.hold, 0, 1));
         }
-        await_count(&x.started, k - 1);
-        TEST_RUN(tld_thread_pool_add(p, fifo_hold, &x, 1, 2));
-        await_count(&x.started, k);
+        await_count(&x.hold.started, k - 1);
+        TEST_RUN(tld_thread_pool_add(p, gated_job, &x.plug, 0, 1));
+        await_count(&x.plug.started, 1);
         for(int64_t i = 0; i < x.n; i++){
-                if(with_group && i % 2){
-                        TEST_RUN(tld_thread_group_add(g, fifo_job, &x, i, i + 1));
-                }else{
-                        TEST_RUN(tld_thread_pool_add(p, fifo_job, &x, i, i + 1));
-                }
+                TEST_RUN(add_job(p, i % 2 ? g : NULL, fifo_job, &x, i));
         }
-        gate_open(&x.plug);
+        gate_open(&x.plug.gate);
         await_count(&x.next, (int) x.n);
-        gate_open(&x.hold);
+        gate_open(&x.hold.gate);
         TEST_RUN(tld_thread_pool_wait(p));
         if(g){
                 TEST_RUN(tld_thread_group_wait(g));
@@ -1077,17 +1088,17 @@ static int fifo_run(int nt, double scale, int with_group)
         }
         tld_thread_group_free(g);
         tld_thread_pool_free(p);
-        gate_destroy(&x.hold);
-        gate_destroy(&x.plug);
+        gate_destroy(&x.hold.gate);
+        gate_destroy(&x.plug.gate);
         free(x.order);
         return TLD_OK;
 ERROR:
-        gate_open(&x.plug);
-        gate_open(&x.hold);
+        gate_open(&x.plug.gate);
+        gate_open(&x.hold.gate);
         tld_thread_group_free(g);
         tld_thread_pool_free(p);
-        gate_destroy(&x.hold);
-        gate_destroy(&x.plug);
+        gate_destroy(&x.hold.gate);
+        gate_destroy(&x.plug.gate);
         free(x.order);
         return TLD_FAIL;
 }
@@ -1097,57 +1108,50 @@ static int ck_fifo(int nt, double scale)
         return fifo_run(nt, scale, 0);
 }
 
-/* Jobs that run at once: each waits (5 s at most) until all want of them have started. */
+/* Jobs that run at once: each waits until all want of them have started (on a pool that
+   runs fewer at once they wait for ever: the alarm ends the check). */
 struct meet {
         pthread_mutex_t m;
         pthread_cond_t c;
         int arrived;
         int want;
-        int short_of;                   /* jobs that gave up waiting */
 };
 
 static void meet_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct meet *x = data;
-        struct timespec until;
-        int rc = 0;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        clock_gettime(CLOCK_REALTIME, &until);
-        until.tv_sec += 5;
+        (void) p; (void) start; (void) end; (void) thread_id;
         pthread_mutex_lock(&x->m);
         x->arrived++;
         pthread_cond_broadcast(&x->c);
-        while(x->arrived < x->want && rc != ETIMEDOUT){
-                rc = pthread_cond_timedwait(&x->c, &x->m, &until);
-        }
-        if(x->arrived < x->want){
-                x->short_of++;
+        while(x->arrived < x->want){
+                pthread_cond_wait(&x->c, &x->m);
         }
         pthread_mutex_unlock(&x->m);
 }
 
-/* Add want jobs that meet to a pool asked for nt workers; *arrived: how many met. */
-static int meet_round(tld_thread_pool *p, int want, int *arrived)
+/* Add want jobs that meet to p and wait for them: each arrives once. */
+static int meet_round(tld_thread_pool *p, int want)
 {
         struct meet x;
+        int rc = TLD_OK;
         pthread_mutex_init(&x.m, NULL);
         pthread_cond_init(&x.c, NULL);
         x.arrived = 0;
         x.want = want;
-        x.short_of = 0;
-        for(int i = 0; i < want; i++){
-                if(tld_thread_pool_add(p, meet_job, &x, i, i + 1) != TLD_OK){
-                        break;
-                }
+        for(int i = 0; i < want && rc == TLD_OK; i++){
+                rc = tld_thread_pool_add(p, meet_job, &x, i, i + 1);
         }
-        (void) tld_thread_pool_wait(p);
+        if(tld_thread_pool_wait(p) != TLD_OK){
+                rc = TLD_FAIL;
+        }
         pthread_mutex_destroy(&x.m);
         pthread_cond_destroy(&x.c);
-        *arrived = x.arrived;
-        return x.short_of == 0 && x.arrived == want ? TLD_OK : TLD_FAIL;
+        TEST_ASSERT(rc == TLD_OK, "adding the jobs or waiting for the pool failed");
+        TEST_ASSERT(x.arrived == want, "%d jobs arrived, not %d", x.arrived, want);
+        return TLD_OK;
+ERROR:
+        return TLD_FAIL;
 }
 
 /* A pool of k workers runs k jobs at once, round after round; pools asked for 1, 0 or -3
@@ -1158,21 +1162,21 @@ static int ck_parallel(int nt, double scale)
         tld_thread_pool *p = NULL;
         const int k = pool_threads(nt);
         const int64_t rounds = scaled(10, scale);
-        int arrived = 0;
         TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        hang_why("the jobs of a round, one per worker, to run at once");
         for(int64_t r = 0; r < rounds; r++){
-                TEST_ASSERT(meet_round(p, k, &arrived) == TLD_OK,
-                            "round %lld: only %d of %d jobs ran at once on %d workers", (long long) r, arrived, k, k);
+                TEST_RUN(meet_round(p, k));
         }
         tld_thread_pool_free(p);
         p = NULL;
+        hang_why("2 jobs to run at once on a pool asked for 1, 0 or -3 workers (n_threads < 2 means 2)");
         for(int i = 0; i < 3; i++){
                 TEST_RUN(tld_thread_pool_alloc(&p, 0, asks[i]));
-                TEST_ASSERT(meet_round(p, 2, &arrived) == TLD_OK,
-                            "a pool asked for %d workers did not run 2 jobs at once (n_threads < 2 means 2)", asks[i]);
+                TEST_RUN(meet_round(p, 2));
                 tld_thread_pool_free(p);
                 p = NULL;
         }
+        hang_why(NULL);
         return TLD_OK;
 ERROR:
         tld_thread_pool_free(p);
@@ -1182,7 +1186,7 @@ ERROR:
 /* A job of pool A makes pool B, runs jobs on it, waits for it and frees it: no error,
    the jobs ran and B's workers are gone (C3 and C4 concern the job's own pool only). */
 struct otherp {
-        struct count c;
+        struct count *c;
         int rc_wait;
         int threads_ok;
 };
@@ -1192,19 +1196,13 @@ static void otherp_job(tld_thread_pool *p, void *data, int64_t start, int64_t en
         struct otherp *x = data;
         tld_thread_pool *b = NULL;
         int before = threads_now();
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         if(tld_thread_pool_alloc(&b, 0, 2) != TLD_OK){
                 JOB_FAIL("tld_thread_pool_alloc failed in a job");
                 return;
         }
-        for(int64_t i = 0; i < x->c.n; i++){
-                if(tld_thread_pool_add(b, count_job, &x->c, i, i + 1) != TLD_OK){
-                        JOB_FAIL("tld_thread_pool_add to another pool failed in a job");
-                        break;
-                }
+        if(add_range(b, NULL, x->c, 0, x->c->n) != TLD_OK){
+                JOB_FAIL("tld_thread_pool_add to another pool failed in a job");
         }
         x->rc_wait = tld_thread_pool_wait(b);
         tld_thread_pool_free(b);
@@ -1213,61 +1211,39 @@ static void otherp_job(tld_thread_pool *p, void *data, int64_t start, int64_t en
 
 static int ck_other_pool(int nt, double scale)
 {
-        tld_thread_pool *a = NULL;
+        struct fx f;
         struct otherp x;
-        int rc, n_err;
+        int n_err;
         const int64_t n = scaled(64, scale);
-        memset(&x, 0, sizeof x);
-        x.rc_wait = -1;
-        TEST_RUN(count_alloc(&x.c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&a, 0, nt));
-        test_expect_errors();
-        rc = tld_thread_pool_add(a, otherp_job, &x, 0, 1);
-        if(rc == TLD_OK){
-                rc = tld_thread_pool_wait(a);
-        }
-        n_err = test_expect_errors_end();
-        TEST_ASSERT(rc == TLD_OK, "pool A failed");
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
+        x = (struct otherp){&f.c, -1, 0};
+        TEST_RUN(run_captured(f.p, NULL, otherp_job, &x, &n_err, "pool A failed"));
         TEST_ASSERT(n_err == 0, "waiting for and freeing pool B in a job of pool A printed %d ERROR lines", n_err);
         TEST_ASSERT(x.rc_wait == TLD_OK, "tld_thread_pool_wait on pool B in a job of pool A returned %d", x.rc_wait);
-        TEST_RUN(count_exact(&x.c, n, "jobs of pool B added in a job of pool A"));
+        TEST_RUN(count_exact(&f.c, n, "jobs of pool B added in a job of pool A"));
         TEST_ASSERT(x.threads_ok, "tld_thread_pool_free of pool B in a job of pool A left its workers running");
-        tld_thread_pool_free(a);
-        count_free(&x.c);
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(a);
-        count_free(&x.c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
 /* tld_thread_pool_stop_all: permanent for the process, so this runs last. */
 static int ck_stop_all(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        struct count c;
-        int rc_add, rc_wait, n_err;
+        struct fx f;
         (void) scale;
-        memset(&c, 0, sizeof c);
-        TEST_RUN(count_alloc(&c, 4, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(add_range(p, &c, 0, 4));
-        TEST_RUN(tld_thread_pool_wait(p));
+        TEST_RUN(fx_alloc(&f, nt, 4, 0));
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, 4));
+        TEST_RUN(tld_thread_pool_wait(f.p));
         tld_thread_pool_stop_all();
-        test_expect_errors();
-        rc_add = tld_thread_pool_add(p, count_job, &c, 0, 1);
-        rc_wait = tld_thread_pool_wait(p);
-        n_err = test_expect_errors_end();
-        TEST_ASSERT(rc_add == TLD_FAIL, "a job was accepted after tld_thread_pool_stop_all");
-        TEST_ASSERT(rc_wait == TLD_FAIL, "wait hid a refused job");
-        TEST_ASSERT(n_err == 0, "the refusal printed %d ERROR lines", n_err);
-        TEST_ASSERT(atomic_load(&c.done) == 4, "a job ran after tld_thread_pool_stop_all");
-        tld_thread_pool_free(p);
-        count_free(&c);
+        TEST_RUN(refused_silently(f.p, NULL, count_job, &f.c, "after tld_thread_pool_stop_all"));
+        TEST_ASSERT(atomic_load(&f.c.done) == 4, "a job ran after tld_thread_pool_stop_all");
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -1317,10 +1293,7 @@ struct stackx {
 static void stack_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct stackx *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         x->size = own_stack_size();
         /* a stack known to be too small would crash: the check reports it instead */
         if(x->size == 0 || x->size >= STACK_WANT - 64 * 1024){
@@ -1388,66 +1361,35 @@ ERROR:
    holds a worker on a gate that only the calling job opens, so a call that waited for the
    pool would never return (the alarm ends the check). */
 struct injob {
-        struct gate gate;
-        atomic_int started;
+        struct gated hold;
+        int free_pool;                  /* in_job calls tld_thread_pool_free, not _wait */
         int rc;
         double secs;
 };
 
-static void gated_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct injob *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        atomic_fetch_add(&x->started, 1);
-        gate_wait(&x->gate);
-}
-
-static void wait_in_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
+static void in_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct injob *x = data;
         double t0 = now_s();
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        x->rc = tld_thread_pool_wait(p);
-        x->secs = now_s() - t0;
-        gate_open(&x->gate);
-}
-
-static void free_in_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct injob *x = data;
-        double t0 = now_s();
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        tld_thread_pool_free(p);
-        x->secs = now_s() - t0;
-        gate_open(&x->gate);
-}
-
-static int run_in_job(int nt, tld_thread_job *fn, struct injob *x, tld_thread_pool **pp, int *n_err)
-{
-        int rc;
-        gate_init(&x->gate);
-        atomic_init(&x->started, 0);
-        x->rc = -1;
-        TEST_RUN(tld_thread_pool_alloc(pp, 0, nt));
-        TEST_RUN(tld_thread_pool_add(*pp, gated_job, x, 0, 1));
-        await_count(&x->started, 1);
-        test_expect_errors();
-        rc = tld_thread_pool_add(*pp, fn, x, 0, 1);
-        if(rc == TLD_OK){
-                rc = tld_thread_pool_wait(*pp);
+        (void) start; (void) end; (void) thread_id;
+        if(x->free_pool){
+                tld_thread_pool_free(p);
+        }else{
+                x->rc = tld_thread_pool_wait(p);
         }
-        *n_err = test_expect_errors_end();
-        TEST_ASSERT(rc == TLD_OK, "adding the job or waiting for the pool failed");
+        x->secs = now_s() - t0;
+        gate_open(&x->hold.gate);
+}
+
+/* Hold a worker of p on x's gate, then run in_job on p (*n_err: the ERROR lines). */
+static int run_in_job(tld_thread_pool *p, struct injob *x, int *n_err)
+{
+        TEST_RUN(tld_thread_pool_add(p, gated_job, &x->hold, 0, 1));
+        await_count(&x->hold.started, 1);
+        TEST_RUN(run_captured(p, NULL, in_job, x, n_err, "adding the job or waiting for the pool failed"));
         return TLD_OK;
 ERROR:
-        gate_open(&x->gate);
+        gate_open(&x->hold.gate);
         return TLD_FAIL;
 }
 
@@ -1458,52 +1400,53 @@ static int ck_wait_in_job(int nt, double scale)
         int n_err = 0;
         (void) scale;
         memset(&x, 0, sizeof x);
-        TEST_RUN(run_in_job(pool_threads(nt), wait_in_job, &x, &p, &n_err));
+        gate_init(&x.hold.gate);
+        x.rc = -1;
+        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
+        TEST_RUN(run_in_job(p, &x, &n_err));
         TEST_ASSERT(x.rc == TLD_FAIL, "tld_thread_pool_wait inside a job returned %d, not TLD_FAIL (C3)", x.rc);
         TEST_ASSERT(n_err >= 1, "tld_thread_pool_wait inside a job printed no ERROR line (C3)");
         TEST_ASSERT(x.secs < 1.0, "tld_thread_pool_wait inside a job took %.2f s (C3: at once)", x.secs);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.hold.gate);
         return TLD_OK;
 ERROR:
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.hold.gate);
         return TLD_FAIL;
 }
 
 static int ck_free_in_job(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
+        struct fx f;
         struct injob x;
-        struct count c;
         int n_err = 0;
         const int64_t n = scaled(64, scale);
         memset(&x, 0, sizeof x);
-        memset(&c, 0, sizeof c);
-        TEST_RUN(count_alloc(&c, n, NULL));
-        TEST_RUN(run_in_job(pool_threads(nt), free_in_job, &x, &p, &n_err));
+        gate_init(&x.hold.gate);
+        x.free_pool = 1;
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
+        TEST_RUN(run_in_job(f.p, &x, &n_err));
         TEST_ASSERT(n_err >= 1, "tld_thread_pool_free inside a job printed no ERROR line (C4)");
         /* the pool is still there and works */
-        TEST_RUN(add_range(p, &c, 0, n));
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(count_exact(&c, n, "jobs after tld_thread_pool_free was refused in a job"));
-        tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
-        count_free(&c);
+        TEST_RUN(add_range(f.p, NULL, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        TEST_RUN(count_exact(&f.c, n, "jobs after tld_thread_pool_free was refused in a job"));
+        fx_free(&f);
+        gate_destroy(&x.hold.gate);
         return TLD_OK;
 ERROR:
-        tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
-        count_free(&c);
+        fx_free(&f);
+        gate_destroy(&x.hold.gate);
         return TLD_FAIL;
 }
 
 /* C5: tld_thread_pool_free with a group still allocated prints an ERROR line and frees
-   the pool: its workers are gone (the threads of the process are counted before and
-   after; a first pool made and freed beforehand starts any helper threads the system
-   adds, and its own workers are let go first). The group is left dangling, so this runs in a child that leaves with _exit (no
-   leak report). Exit codes: 0 ok, 3 pool, 4 group alloc, 5 group use, 6 no ERROR, 7 the
-   workers still run. */
+   the pool: its workers are gone (the threads of the process, counted while the pool is
+   alive, drop by its workers; a thread the system or a sanitizer adds at the first
+   pthread_create is in both counts). The group is left dangling, so this runs in a child
+   that leaves with _exit (no leak report). Exit codes: 0 ok, 3 pool, 4 group alloc, 5
+   group use, 6 no ERROR, 7 the workers still run. */
 static int ck_free_live_groups(int nt, double scale)
 {
         pid_t pid;
@@ -1515,22 +1458,16 @@ static int ck_free_live_groups(int nt, double scale)
                 tld_thread_pool *p = NULL;
                 tld_thread_group *g = NULL;
                 struct count c;
-                int n_err, before;
-                int at_start = threads_now();
+                int n_err, alive;
                 alarm(hang_secs);
                 if(count_alloc(&c, 8, NULL) != TLD_OK || tld_thread_pool_alloc(&p, 0, nt) != TLD_OK){
                         _exit(3);
                 }
-                tld_thread_pool_free(p);
-                (void) threads_back_to(at_start);       /* joined workers can linger a moment */
-                before = threads_now();
-                if(tld_thread_pool_alloc(&p, 0, nt) != TLD_OK){
-                        _exit(3);
-                }
+                alive = threads_now();
                 if(tld_thread_group_alloc(&g, p) != TLD_OK){
                         _exit(4);
                 }
-                if(group_add_range(g, &c, 0, 8) != TLD_OK || tld_thread_group_wait(g) != TLD_OK){
+                if(add_range(p, g, &c, 0, 8) != TLD_OK || tld_thread_group_wait(g) != TLD_OK){
                         _exit(5);
                 }
                 test_expect_errors();
@@ -1539,7 +1476,8 @@ static int ck_free_live_groups(int nt, double scale)
                 if(n_err < 1){
                         _exit(6);
                 }
-                _exit(threads_back_to(before) ? 0 : 7);
+                /* an unknown count (-1) wants fewer than 0 threads: no verdict */
+                _exit(threads_back_to(alive - pool_threads(nt)) ? 0 : 7);
         }
         TEST_ASSERT(pid > 0, "fork failed");
         TEST_ASSERT(waitpid(pid, &status, 0) == pid, "waitpid failed");
@@ -1560,7 +1498,7 @@ ERROR:
 /* G1: alloc from the main thread, another thread and inside a job; NULL arguments fail. */
 struct galloc {
         tld_thread_pool *p;
-        struct count c;
+        struct count *c;
         int rc;
 };
 
@@ -1569,7 +1507,7 @@ static int group_round(tld_thread_pool *p, struct count *c)
 {
         tld_thread_group *g = NULL;
         TEST_RUN(tld_thread_group_alloc(&g, p));
-        TEST_RUN(group_add_range(g, c, 0, c->n));
+        TEST_RUN(add_range(p, g, c, 0, c->n));
         TEST_RUN(tld_thread_group_wait(g));
         tld_thread_group_free(g);
         return TLD_OK;
@@ -1581,57 +1519,51 @@ ERROR:
 static void *galloc_thread(void *arg)
 {
         struct galloc *x = arg;
-        x->rc = group_round(x->p, &x->c);
+        x->rc = group_round(x->p, x->c);
         return NULL;
 }
 
 static void galloc_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct galloc *x = data;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        x->rc = group_round(p, &x->c);
+        (void) start; (void) end; (void) thread_id;
+        x->rc = group_round(p, x->c);
 }
 
 static int ck_group_alloc(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        tld_thread_group *g = NULL;
+        struct fx f;
         tld_thread_group *g2 = NULL;
         struct galloc x;
         pthread_t th;
         int r[5];
         int n_err;
         const int64_t n = scaled(32, scale);
-        memset(&x, 0, sizeof x);
-        TEST_RUN(count_alloc(&x.c, n, NULL));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        x.p = p;
+        TEST_RUN(fx_alloc(&f, nt, n, 0));
+        x = (struct galloc){f.p, &f.c, TLD_FAIL};
         /* the main thread */
-        TEST_RUN(group_round(p, &x.c));
-        TEST_RUN(count_exact(&x.c, n, "a group made on the main thread"));
+        TEST_RUN(group_round(f.p, &f.c));
+        TEST_RUN(count_exact(&f.c, n, "a group made on the main thread"));
         /* another thread */
-        count_reset(&x.c);
-        x.rc = TLD_FAIL;
+        count_reset(&f.c);
         TEST_ASSERT(pthread_create(&th, NULL, galloc_thread, &x) == 0, "pthread_create failed");
         pthread_join(th, NULL);
         TEST_ASSERT(x.rc == TLD_OK, "a group made on another thread failed (G1)");
-        TEST_RUN(count_exact(&x.c, n, "a group made on another thread"));
+        TEST_RUN(count_exact(&f.c, n, "a group made on another thread"));
         /* inside a job */
-        count_reset(&x.c);
+        count_reset(&f.c);
         x.rc = TLD_FAIL;
-        TEST_RUN(tld_thread_pool_add(p, galloc_job, &x, 0, 1));
-        TEST_RUN(tld_thread_pool_wait(p));
+        TEST_RUN(tld_thread_pool_add(f.p, galloc_job, &x, 0, 1));
+        TEST_RUN(tld_thread_pool_wait(f.p));
         TEST_ASSERT(x.rc == TLD_OK, "a group made inside a job failed (G1)");
-        TEST_RUN(count_exact(&x.c, n, "a group made inside a job"));
+        TEST_RUN(count_exact(&f.c, n, "a group made inside a job"));
         /* NULL arguments */
-        TEST_RUN(tld_thread_group_alloc(&g, p));
+        TEST_RUN(tld_thread_group_alloc(&f.g, f.p));
         test_expect_errors();
-        r[0] = tld_thread_group_alloc(NULL, p);
+        r[0] = tld_thread_group_alloc(NULL, f.p);
         r[1] = tld_thread_group_alloc(&g2, NULL);
-        r[2] = tld_thread_group_add(NULL, count_job, &x.c, 0, 1);
-        r[3] = tld_thread_group_add(g, NULL, &x.c, 0, 1);
+        r[2] = tld_thread_group_add(NULL, count_job, &f.c, 0, 1);
+        r[3] = tld_thread_group_add(f.g, NULL, &f.c, 0, 1);
         r[4] = tld_thread_group_wait(NULL);
         tld_thread_group_free(NULL);
         n_err = test_expect_errors_end();
@@ -1640,15 +1572,11 @@ static int ck_group_alloc(int nt, double scale)
         }
         TEST_ASSERT(g2 == NULL, "tld_thread_group_alloc with no pool made a group");
         TEST_ASSERT(n_err >= 5, "the 5 NULL cases printed %d ERROR lines (G1)", n_err);
-        TEST_RUN(tld_thread_group_wait(g));
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&x.c);
+        TEST_RUN(tld_thread_group_wait(f.g));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&x.c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -1688,10 +1616,7 @@ static void g2_chain(tld_thread_pool *p, void *data, int64_t start, int64_t end,
 
 static int ck_group_add_from_jobs(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        tld_thread_group *g = NULL;
-        struct count c;
-        struct tids t;
+        struct fx f;
         struct g2 x;
         const int64_t parents = scaled(256, scale);
         const int64_t kids = 8;
@@ -1699,113 +1624,65 @@ static int ck_group_add_from_jobs(int nt, double scale)
         const int64_t n = parents + parents * kids + chain;
         const int n_adders = 4;
         const int64_t per = scaled(2000, scale);
-        memset(&c, 0, sizeof c);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&c, n > n_adders * per ? n : n_adders * per, &t));
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(tld_thread_group_alloc(&g, p));
-        x = (struct g2){g, &c, parents, kids, parents + parents * kids, n};
+        TEST_RUN(fx_alloc(&f, nt, n > n_adders * per ? n : n_adders * per, FX_TIDS | FX_GROUP));
+        x = (struct g2){f.g, &f.c, parents, kids, parents + parents * kids, n};
         /* children and a chain added by the group's own jobs */
         for(int64_t i = 0; i < parents; i++){
-                TEST_RUN(tld_thread_group_add(g, g2_parent, &x, i, i + 1));
+                TEST_RUN(tld_thread_group_add(f.g, g2_parent, &x, i, i + 1));
         }
-        TEST_RUN(tld_thread_group_add(g, g2_chain, &x, x.chain_from, x.chain_from + 1));
-        TEST_RUN(tld_thread_group_wait(g));
-        TEST_ASSERT(atomic_load(&c.done) == n, "the group's wait returned with %lld of %lld jobs done (G2)",
-                    (long long) atomic_load(&c.done), (long long) n);
-        for(int64_t i = n; i < c.n; i++){       /* the indices this part did not use */
-                atomic_store(&c.hits[i], 1);
-                atomic_fetch_add(&c.sum, mix((uint64_t) i));
-        }
-        TEST_RUN(count_exact(&c, n, "jobs added by the group's own jobs"));
+        TEST_RUN(tld_thread_group_add(f.g, g2_chain, &x, x.chain_from, x.chain_from + 1));
+        TEST_RUN(tld_thread_group_wait(f.g));
+        TEST_ASSERT(atomic_load(&f.c.done) == n, "the group's wait returned with %lld of %lld jobs done (G2)",
+                    (long long) atomic_load(&f.c.done), (long long) n);
+        count_pad(&f.c, n);
+        TEST_RUN(count_exact(&f.c, n, "jobs added by the group's own jobs"));
         /* tld_thread_pool_wait waits for a group's jobs too */
-        count_reset(&c);
-        c.sleep_every = 8;
-        c.sleep_ms = 1;
-        TEST_RUN(group_add_range(g, &c, 0, c.n));
-        TEST_RUN(tld_thread_pool_wait(p));
-        TEST_RUN(count_exact(&c, c.n, "group jobs, then tld_thread_pool_wait (G2)"));
-        TEST_RUN(tld_thread_group_wait(g));
+        count_reset(&f.c);
+        f.c.sleep_every = 8;
+        f.c.sleep_ms = 1;
+        TEST_RUN(add_range(f.p, f.g, &f.c, 0, n));
+        TEST_RUN(tld_thread_pool_wait(f.p));
+        count_pad(&f.c, n);
+        TEST_RUN(count_exact(&f.c, n, "group jobs, then tld_thread_pool_wait (G2)"));
+        TEST_RUN(tld_thread_group_wait(f.g));
         /* several threads that are not workers add to one group at once */
-        count_reset(&c);
-        c.sleep_every = 0;
-        for(int64_t i = n_adders * per; i < c.n; i++){
-                atomic_store(&c.hits[i], 1);
-                atomic_fetch_add(&c.sum, mix((uint64_t) i));
-        }
-        TEST_RUN(run_adders(p, g, &c, n_adders, per));
-        TEST_RUN(tld_thread_group_wait(g));
-        TEST_RUN(count_exact(&c, n_adders * per, "jobs added to one group by several threads"));
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        count_reset(&f.c);
+        f.c.sleep_every = 0;
+        count_pad(&f.c, n_adders * per);
+        TEST_RUN(run_adders(f.p, f.g, &f.c, n_adders, per));
+        TEST_RUN(tld_thread_group_wait(f.g));
+        TEST_RUN(count_exact(&f.c, n_adders * per, "jobs added to one group by several threads"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
-/* G3: one group's wait returns while another group's jobs are blocked on a gate. A
-   watchdog opens the gate after 10 s x SCALE (at least 10 s), so a wait that waits for
-   the other group too returns late and the check says so, instead of hanging. */
+/* G3: one group's wait returns while another group's jobs are blocked on a gate (a wait
+   that waits for the other group too never returns: the alarm ends the check). */
 struct g3 {
-        struct gate gate;
-        atomic_int a_started;
+        struct gated a;
         atomic_int a_done;
         atomic_int b_running;
         atomic_int b_done;
-        pthread_mutex_t m;
-        pthread_cond_t c;
-        int cancel;
-        int fired;
-        int secs;                       /* the watchdog's delay */
 };
 
 static void g3_a(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct g3 *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        atomic_fetch_add(&x->a_started, 1);
-        gate_wait(&x->gate);
+        gated_job(p, &x->a, start, end, thread_id);
         atomic_fetch_add(&x->a_done, 1);
 }
 
 static void g3_b(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct g3 *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         atomic_fetch_add(&x->b_running, 1);
         sleep_ms(0.2);
         atomic_fetch_add(&x->b_done, 1);
         atomic_fetch_sub(&x->b_running, 1);
-}
-
-static void *g3_watchdog(void *arg)
-{
-        struct g3 *x = arg;
-        struct timespec until;
-        int rc = 0;
-        clock_gettime(CLOCK_REALTIME, &until);
-        until.tv_sec += x->secs;
-        pthread_mutex_lock(&x->m);
-        while(!x->cancel && rc != ETIMEDOUT){
-                rc = pthread_cond_timedwait(&x->c, &x->m, &until);
-        }
-        x->fired = !x->cancel;
-        pthread_mutex_unlock(&x->m);
-        gate_open(&x->gate);
-        return NULL;
 }
 
 static int ck_group_per_wait(int nt, double scale)
@@ -1814,65 +1691,42 @@ static int ck_group_per_wait(int nt, double scale)
         tld_thread_group *a = NULL;
         tld_thread_group *b = NULL;
         struct g3 x;
-        pthread_t dog;
-        int dog_on = 0;
-        int fired;
         const int k = pool_threads(nt) - 1;     /* gated jobs: one worker stays free */
         const int64_t nb = scaled(50, scale);
         memset(&x, 0, sizeof x);
-        gate_init(&x.gate);
-        pthread_mutex_init(&x.m, NULL);
-        pthread_cond_init(&x.c, NULL);
-        x.secs = (int) (hang_limit(scale) / 3);
+        gate_init(&x.a.gate);
         TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
         TEST_RUN(tld_thread_group_alloc(&a, p));
         TEST_RUN(tld_thread_group_alloc(&b, p));
-        TEST_ASSERT(pthread_create(&dog, NULL, g3_watchdog, &x) == 0, "pthread_create failed");
-        dog_on = 1;
         for(int i = 0; i < k; i++){
                 TEST_RUN(tld_thread_group_add(a, g3_a, &x, i, i + 1));
         }
-        await_count(&x.a_started, k);
+        await_count(&x.a.started, k);
         for(int64_t i = 0; i < nb; i++){
                 TEST_RUN(tld_thread_group_add(b, g3_b, &x, i, i + 1));
         }
+        hang_why("group B's wait, which waits for group A's blocked jobs too (G3)");
         TEST_RUN(tld_thread_group_wait(b));
+        hang_why(NULL);
         TEST_ASSERT(atomic_load(&x.b_done) == nb, "group B's wait returned with %d of %lld jobs done (G3)",
                     atomic_load(&x.b_done), (long long) nb);
         TEST_ASSERT(atomic_load(&x.b_running) == 0, "a job of group B was running after its wait (G3)");
-        pthread_mutex_lock(&x.m);
-        fired = x.fired;
-        pthread_mutex_unlock(&x.m);
-        TEST_ASSERT(!fired && atomic_load(&x.a_done) == 0,
-                    "group B's wait waited for group A's blocked jobs (G3)");
-        gate_open(&x.gate);
+        gate_open(&x.a.gate);
         TEST_RUN(tld_thread_group_wait(a));
         TEST_ASSERT(atomic_load(&x.a_done) == k, "group A's wait returned with %d of %d jobs done",
                     atomic_load(&x.a_done), k);
         TEST_ASSERT(atomic_load(&x.b_done) == nb, "a job of group B ran after its wait (G3)");
-        pthread_mutex_lock(&x.m);
-        x.cancel = 1;
-        pthread_cond_signal(&x.c);
-        pthread_mutex_unlock(&x.m);
-        pthread_join(dog, NULL);
         tld_thread_group_free(a);
         tld_thread_group_free(b);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.a.gate);
         return TLD_OK;
 ERROR:
-        gate_open(&x.gate);
-        if(dog_on){
-                pthread_mutex_lock(&x.m);
-                x.cancel = 1;
-                pthread_cond_signal(&x.c);
-                pthread_mutex_unlock(&x.m);
-                pthread_join(dog, NULL);
-        }
+        gate_open(&x.a.gate);
         tld_thread_group_free(a);
         tld_thread_group_free(b);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.a.gate);
         return TLD_FAIL;
 }
 
@@ -1935,6 +1789,17 @@ static void stack_note(struct tctx *x, int thread_id)
         }
 }
 
+/* The start of every node's job: nest_enter (its result goes to nest_leave at the end),
+   the thread_id, the stack, and one more node. */
+static int node_enter(struct tnode *n, int thread_id)
+{
+        int other = nest_enter(n);
+        tid_note(n->x->tids, thread_id);
+        stack_note(n->x, thread_id);
+        atomic_fetch_add(&n->x->nodes, 1);
+        return other;
+}
+
 static int tctx_alloc(struct tctx *x, struct tids *t, int n)
 {
         memset(x, 0, sizeof *x);
@@ -1974,25 +1839,12 @@ static size_t tctx_spread(struct tctx *x)
         return s;
 }
 
-static void leaf_body(struct tnode *n, int thread_id)
-{
-        tid_note(n->x->tids, thread_id);
-        stack_note(n->x, thread_id);
-        atomic_fetch_add(&n->x->nodes, 1);
-        n->sum = 0;
-        for(int64_t i = n->lo; i < n->hi; i++){
-                n->sum += mix((uint64_t) i);
-        }
-}
-
 static void leaf_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct tnode *n = data;
-        int other = nest_enter(n);
-        (void) p;
-        (void) start;
-        (void) end;
-        leaf_body(n, thread_id);
+        int other = node_enter(n, thread_id);
+        (void) p; (void) start; (void) end;
+        n->sum = mix_sum(n->lo, n->hi);
         nest_leave(other);
 }
 
@@ -2033,20 +1885,15 @@ static void tree_job(tld_thread_pool *p, void *data, int64_t start, int64_t end,
         struct tnode kid[2];
         tld_thread_job *fn[2] = {tree_job, tree_job};
         int64_t mid = n->lo + (n->hi - n->lo) / 2;
-        int other = nest_enter(n);
-        (void) start;
-        (void) end;
+        int other = node_enter(n, thread_id);
+        (void) start; (void) end;
         if(n->hi - n->lo <= 1){
-                leaf_body(n, thread_id);
-                nest_leave(other);
-                return;
+                n->sum = mix_sum(n->lo, n->hi);
+        }else{
+                kid[0] = (struct tnode){n->x, n->lo, mid, 0, NULL};
+                kid[1] = (struct tnode){n->x, mid, n->hi, 0, NULL};
+                fork_join(p, n, fn, kid, 2);
         }
-        tid_note(n->x->tids, thread_id);
-        stack_note(n->x, thread_id);
-        atomic_fetch_add(&n->x->nodes, 1);
-        kid[0] = (struct tnode){n->x, n->lo, mid, 0, NULL};
-        kid[1] = (struct tnode){n->x, mid, n->hi, 0, NULL};
-        fork_join(p, n, fn, kid, 2);
         nest_leave(other);
 }
 
@@ -2057,20 +1904,15 @@ static void chain_job(tld_thread_pool *p, void *data, int64_t start, int64_t end
         struct tnode *n = data;
         struct tnode kid[2];
         tld_thread_job *fn[2] = {leaf_job, chain_job};
-        int other = nest_enter(n);
-        (void) start;
-        (void) end;
-        tid_note(n->x->tids, thread_id);
-        stack_note(n->x, thread_id);
-        atomic_fetch_add(&n->x->nodes, 1);
+        int other = node_enter(n, thread_id);
+        (void) start; (void) end;
         if(n->lo == n->hi){
                 n->sum = mix((uint64_t) n->lo);
-                nest_leave(other);
-                return;
+        }else{
+                kid[0] = (struct tnode){n->x, n->lo, n->lo + 1, 0, NULL};
+                kid[1] = (struct tnode){n->x, n->lo + 1, n->hi, 0, NULL};
+                fork_join(p, n, fn, kid, 2);
         }
-        kid[0] = (struct tnode){n->x, n->lo, n->lo + 1, 0, NULL};
-        kid[1] = (struct tnode){n->x, n->lo + 1, n->hi, 0, NULL};
-        fork_join(p, n, fn, kid, 2);
         nest_leave(other);
 }
 
@@ -2080,12 +1922,8 @@ static void wide_child(tld_thread_pool *p, void *data, int64_t start, int64_t en
         struct tnode *n = data;
         struct tnode kid[2];
         tld_thread_job *fn[2] = {leaf_job, leaf_job};
-        int other = nest_enter(n);
-        (void) start;
-        (void) end;
-        tid_note(n->x->tids, thread_id);
-        stack_note(n->x, thread_id);
-        atomic_fetch_add(&n->x->nodes, 1);
+        int other = node_enter(n, thread_id);
+        (void) start; (void) end;
         kid[0] = (struct tnode){n->x, 2 * n->lo, 2 * n->lo + 1, 0, NULL};
         kid[1] = (struct tnode){n->x, 2 * n->lo + 1, 2 * n->lo + 2, 0, NULL};
         fork_join(p, n, fn, kid, 2);
@@ -2097,12 +1935,8 @@ static void wide_root(tld_thread_pool *p, void *data, int64_t start, int64_t end
         struct tnode *n = data;
         struct tnode *kid = NULL;
         tld_thread_job **fn = NULL;
-        int other = nest_enter(n);
-        (void) start;
-        (void) end;
-        tid_note(n->x->tids, thread_id);
-        stack_note(n->x, thread_id);
-        atomic_fetch_add(&n->x->nodes, 1);
+        int other = node_enter(n, thread_id);
+        (void) start; (void) end;
         kid = malloc(sizeof *kid * (size_t) n->hi);
         fn = malloc(sizeof *fn * (size_t) n->hi);
         if(kid == NULL || fn == NULL){
@@ -2119,65 +1953,6 @@ static void wide_root(tld_thread_pool *p, void *data, int64_t start, int64_t end
         nest_leave(other);
 }
 
-/* Run root (a job of a group the calling thread waits on) on a pool of nt workers;
-   *spread gets the stack spread. Checks the node count, the checksum and that jobs of
-   other groups nested at most 8 deep in one thread's waits. */
-static int run_tree(int nt, tld_thread_job *root, int64_t lo, int64_t hi, int64_t want_nodes,
-                    uint64_t want_sum, size_t *spread, int free_only, const char *what)
-{
-        tld_thread_pool *p = NULL;
-        tld_thread_group *g = NULL;
-        struct tids t;
-        struct tctx x;
-        struct tnode top;
-        memset(&t, 0, sizeof t);
-        memset(&x, 0, sizeof x);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(tctx_alloc(&x, &t, pool_threads(nt)));
-        x.free_only = free_only;
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(tld_thread_group_alloc(&g, p));
-        top = (struct tnode){&x, lo, hi, 0, g};
-        TEST_RUN(tld_thread_group_add(g, root, &top, 0, 0));
-        if(!free_only){
-                TEST_RUN(tld_thread_group_wait(g));
-        }
-        tld_thread_group_free(g);
-        g = NULL;
-        tld_thread_pool_free(p);
-        p = NULL;
-        TEST_ASSERT(atomic_load(&job_errors) == 0, "%s, %d threads: a job reported an error", what, nt);
-        TEST_ASSERT(atomic_load(&x.nodes) == want_nodes, "%s, %d threads: %lld of %lld nodes ran (G4)",
-                    what, nt, (long long) atomic_load(&x.nodes), (long long) want_nodes);
-        TEST_ASSERT(top.sum == want_sum, "%s, %d threads: the checksum differs from the serial sum (G4)", what, nt);
-        tld_log("%s, %d threads: jobs of other groups nested up to %d deep in a wait", what, nt,
-                atomic_load(&x.nest_max));
-        TEST_ASSERT(atomic_load(&x.nest_max) <= 8,
-                    "%s, %d threads: jobs of other groups nested %d deep in one thread's waits (G4: at most 8)",
-                    what, nt, atomic_load(&x.nest_max));
-        if(spread){
-                *spread = tctx_spread(&x);
-        }
-        tctx_free(&x);
-        tids_free(&t);
-        return TLD_OK;
-ERROR:
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        tctx_free(&x);
-        tids_free(&t);
-        return TLD_FAIL;
-}
-
-static uint64_t mix_sum(int64_t from, int64_t to)
-{
-        uint64_t s = 0;
-        for(int64_t i = from; i < to; i++){
-                s += mix((uint64_t) i);
-        }
-        return s;
-}
-
 /* The thread counts of the fork-join checks: 2 (enough, G4) and THREADS. */
 static int fj_threads(int nt, int *out)
 {
@@ -2186,18 +1961,71 @@ static int fj_threads(int nt, int *out)
         return nt > 2 ? 2 : 1;
 }
 
-static int ck_tree_balanced(int nt, double scale)
+/* Run root (a job of a group the calling thread waits on) on pools of the fj_threads
+   worker counts. Checks the node count, the checksum and that jobs of other groups nested
+   at most 8 deep in one thread's waits; with max_spread above 0 also that the jobs of no
+   thread_id spread over more than max_spread bytes of its stack. */
+static int run_tree(int nt, tld_thread_job *root, int64_t lo, int64_t hi, int64_t want_nodes,
+                    uint64_t want_sum, size_t max_spread, int free_only, const char *what)
 {
-        const int64_t leaves = scaled(8192, scale);
+        tld_thread_pool *p = NULL;
+        tld_thread_group *g = NULL;
+        struct tids t;
+        struct tctx x;
+        struct tnode top;
         int th[2];
-        int k = fj_threads(nt, th);
-        for(int i = 0; i < k; i++){
-                TEST_RUN(run_tree(th[i], tree_job, 0, leaves, 2 * leaves - 1, mix_sum(0, leaves), NULL, 0,
-                                  "a balanced fork-join tree"));
+        int n_th = fj_threads(nt, th);
+        memset(&t, 0, sizeof t);
+        memset(&x, 0, sizeof x);
+        for(int i = 0; i < n_th; i++){
+                const int k = th[i];
+                TEST_RUN(tids_alloc(&t, pool_threads(k)));
+                TEST_RUN(tctx_alloc(&x, &t, pool_threads(k)));
+                x.free_only = free_only;
+                TEST_RUN(tld_thread_pool_alloc(&p, 0, k));
+                TEST_RUN(tld_thread_group_alloc(&g, p));
+                top = (struct tnode){&x, lo, hi, 0, g};
+                TEST_RUN(tld_thread_group_add(g, root, &top, 0, 0));
+                if(!free_only){
+                        TEST_RUN(tld_thread_group_wait(g));
+                }
+                tld_thread_group_free(g);
+                g = NULL;
+                tld_thread_pool_free(p);
+                p = NULL;
+                TEST_ASSERT(atomic_load(&job_errors) == 0, "%s, %d threads: a job reported an error", what, k);
+                TEST_ASSERT(atomic_load(&x.nodes) == want_nodes, "%s, %d threads: %lld of %lld nodes ran (G4)",
+                            what, k, (long long) atomic_load(&x.nodes), (long long) want_nodes);
+                TEST_ASSERT(top.sum == want_sum, "%s, %d threads: the checksum differs from the serial sum (G4)", what, k);
+                tld_log("%s, %d threads: jobs of other groups nested up to %d deep in a wait", what, k,
+                        atomic_load(&x.nest_max));
+                TEST_ASSERT(atomic_load(&x.nest_max) <= 8,
+                            "%s, %d threads: jobs of other groups nested %d deep in one thread's waits (G4: at most 8)",
+                            what, k, atomic_load(&x.nest_max));
+                if(max_spread > 0){
+                        size_t spread = tctx_spread(&x);
+                        tld_log("%d threads: stack spread %zu KiB", k, spread / 1024);
+                        TEST_ASSERT(spread <= max_spread,
+                                    "%d threads: jobs used %zu KiB of one thread's stack, more than %zu KiB: "
+                                    "waits nest other groups' jobs without a cap (G4)",
+                                    k, spread / 1024, max_spread / 1024);
+                }
+                tctx_free(&x);
+                tids_free(&t);
         }
         return TLD_OK;
 ERROR:
+        tld_thread_group_free(g);
+        tld_thread_pool_free(p);
+        tctx_free(&x);
+        tids_free(&t);
         return TLD_FAIL;
+}
+
+static int ck_tree_balanced(int nt, double scale)
+{
+        const int64_t leaves = scaled(8192, scale);
+        return run_tree(nt, tree_job, 0, leaves, 2 * leaves - 1, mix_sum(0, leaves), 0, 0, "a balanced fork-join tree");
 }
 
 /* The chain is 1000 levels deep whatever SCALE says: each level keeps a frame on some
@@ -2207,13 +2035,9 @@ ERROR:
 static int ck_tree_chain(int nt, double scale)
 {
         const int64_t reps = scaled(1, scale);
-        int th[2];
-        int k = fj_threads(nt, th);
-        for(int i = 0; i < k; i++){
-                for(int64_t r = 0; r < reps; r++){
-                        TEST_RUN(run_tree(th[i], chain_job, 0, CHAIN_DEPTH, 2 * CHAIN_DEPTH + 1,
-                                          mix_sum(0, CHAIN_DEPTH + 1), NULL, 0, "a chain (a degenerate tree)"));
-                }
+        for(int64_t r = 0; r < reps; r++){
+                TEST_RUN(run_tree(nt, chain_job, 0, CHAIN_DEPTH, 2 * CHAIN_DEPTH + 1, mix_sum(0, CHAIN_DEPTH + 1), 0, 0,
+                                  "a chain (a degenerate tree)"));
         }
         return TLD_OK;
 ERROR:
@@ -2229,21 +2053,7 @@ ERROR:
 static int ck_tree_wide(int nt, double scale)
 {
         const int64_t w = scaled(4096, scale);
-        size_t spread = 0;
-        int th[2];
-        int k = fj_threads(nt, th);
-        for(int i = 0; i < k; i++){
-                TEST_RUN(run_tree(th[i], wide_root, 0, w, 1 + 3 * w, mix_sum(0, 2 * w), &spread, 0,
-                                  "a wide tree"));
-                tld_log("%d threads: stack spread %zu KiB", th[i], spread / 1024);
-                TEST_ASSERT(spread <= WIDE_SPREAD_MAX,
-                            "%d threads: jobs used %zu KiB of one thread's stack, more than %zu KiB: "
-                            "waits nest other groups' jobs without a cap (G4)",
-                            th[i], spread / 1024, WIDE_SPREAD_MAX / 1024);
-        }
-        return TLD_OK;
-ERROR:
-        return TLD_FAIL;
+        return run_tree(nt, wide_root, 0, w, 1 + 3 * w, mix_sum(0, 2 * w), WIDE_SPREAD_MAX, 0, "a wide tree");
 }
 
 /* G8 with G4: a balanced tree whose nodes free their group without waiting for it
@@ -2251,65 +2061,40 @@ ERROR:
 static int ck_tree_free(int nt, double scale)
 {
         const int64_t leaves = scaled(2048, scale);
-        int th[2];
-        int k = fj_threads(nt, th);
-        for(int i = 0; i < k; i++){
-                TEST_RUN(run_tree(th[i], tree_job, 0, leaves, 2 * leaves - 1, mix_sum(0, leaves), NULL, 1,
-                                  "a fork-join tree that frees its groups without waiting (G8)"));
-        }
-        return TLD_OK;
-ERROR:
-        return TLD_FAIL;
+        return run_tree(nt, tree_job, 0, leaves, 2 * leaves - 1, mix_sum(0, leaves), 0, 1,
+                        "a fork-join tree that frees its groups without waiting (G8)");
 }
 
 /* G4, the pool never stalls: on 2 workers, job R (worker A) adds child C to group G,
    which starts on worker B and blocks on a gate, and then R waits for G. A plain job
-   that opens the gate is queued next: only A, waiting below the cap, can run it. The
-   check opens the gate itself after 5 s x SCALE, so a stall fails instead of hanging. */
+   that opens the gate is queued next: only A, waiting below the cap, can run it (if it
+   does not, the alarm ends the check). */
 struct stall {
-        struct gate gate;
-        atomic_int c_started;
+        struct gated c;
         atomic_int r_ready;
         atomic_int opened;
         int rc;
 };
 
-static void stall_c(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct stall *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        atomic_store(&x->c_started, 1);
-        gate_wait(&x->gate);
-}
-
 static void stall_open(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct stall *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         atomic_store(&x->opened, 1);
-        gate_open(&x->gate);
+        gate_open(&x->c.gate);
 }
 
 static void stall_r(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct stall *x = data;
         tld_thread_group *g = NULL;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) start; (void) end; (void) thread_id;
         if(tld_thread_group_alloc(&g, p) != TLD_OK){
                 JOB_FAIL("tld_thread_group_alloc failed in a job");
-        }else if(tld_thread_group_add(g, stall_c, x, 0, 1) != TLD_OK){
+        }else if(tld_thread_group_add(g, gated_job, &x->c, 0, 1) != TLD_OK){
                 JOB_FAIL("tld_thread_group_add failed in a job");
-        }else if(!await_count_for(&x->c_started, 1, 5.0)){
-                JOB_FAIL("the group's job did not start on the other worker");
         }else{
+                await_count(&x->c.started, 1);
                 atomic_store(&x->r_ready, 1);
                 x->rc = tld_thread_group_wait(g);
         }
@@ -2321,29 +2106,29 @@ static int ck_never_stalls(int nt, double scale)
 {
         tld_thread_pool *p = NULL;
         struct stall x;
-        int opened;
-        (void) nt;
+        (void) nt; (void) scale;
         memset(&x, 0, sizeof x);
-        gate_init(&x.gate);
+        gate_init(&x.c.gate);
         x.rc = -1;
         TEST_RUN(tld_thread_pool_alloc(&p, 0, 2));
+        hang_why("job C of group G to start on the other worker");
         TEST_RUN(tld_thread_pool_add(p, stall_r, &x, 0, 1));
         await_count(&x.r_ready, 1);
         TEST_ASSERT(atomic_load(&job_errors) == 0, "a job reported an error");
+        hang_why("a queued job to run while one worker waited for a group and the other was blocked: "
+                 "the pool stalled (G4)");
         TEST_RUN(tld_thread_pool_add(p, stall_open, &x, 0, 1));
-        opened = await_count_for(&x.opened, 1, hang_limit(scale) / 6);
-        gate_open(&x.gate);
+        await_count(&x.opened, 1);
+        hang_why(NULL);
         TEST_RUN(tld_thread_pool_wait(p));
-        TEST_ASSERT(opened, "a queued job did not run while one worker waited for a group and the other "
-                    "was blocked: the pool stalled (G4)");
         TEST_ASSERT(x.rc == TLD_OK, "the group's wait returned %d", x.rc);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.c.gate);
         return TLD_OK;
 ERROR:
-        gate_open(&x.gate);
+        gate_open(&x.c.gate);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&x.c.gate);
         return TLD_FAIL;
 }
 
@@ -2355,34 +2140,21 @@ ERROR:
    runs only its own group's jobs. (2) With park open, two workers are idle. Rounds of K
    (a job of H9) and J (a plain job) are added: K's add wakes L9's thread and J's an idle
    worker, which may take K first. L9's thread then cannot run J and must pass its
-   wake-up on, or J waits while a worker sleeps; K waits for J, so that shows as K
-   timing out. */
+   wake-up on, or J waits while a worker sleeps; K waits for J, so the round never ends
+   (the alarm ends the check). */
 #define CAP_LEVELS 9                    /* L1 to L9: L9 runs 8 deep */
 
 struct capx {
         tld_thread_group *h[CAP_LEVELS];
-        struct gate hold;
-        struct gate park;
-        atomic_int held;                /* jobs blocked on hold or park */
+        struct gated hold;              /* B1 to B9 */
+        struct gated park;              /* the two plain jobs */
         atomic_int level;               /* the deepest level started */
         atomic_int capped;              /* L9 is about to wait */
         atomic_int x_ran;
         atomic_int j_started;
         atomic_int round_done;
-        atomic_int lost;
         int tid[CAP_LEVELS];
 };
-
-/* start 0: block on hold; 1: on park. */
-static void cap_hold(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct capx *x = data;
-        (void) p;
-        (void) end;
-        (void) thread_id;
-        atomic_fetch_add(&x->held, 1);
-        gate_wait(start ? &x->park : &x->hold);
-}
 
 /* Level start + 1. */
 static void cap_level(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
@@ -2408,20 +2180,14 @@ static void cap_level(tld_thread_pool *p, void *data, int64_t start, int64_t end
 static void cap_x(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct capx *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         atomic_store(&x->x_ran, 1);
 }
 
 static void cap_j(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct capx *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         atomic_store(&x->j_started, 1);
         atomic_fetch_add(&x->round_done, 1);
 }
@@ -2429,13 +2195,8 @@ static void cap_j(tld_thread_pool *p, void *data, int64_t start, int64_t end, in
 static void cap_k(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct capx *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        if(!await_count_for(&x->j_started, 1, 2.0)){
-                atomic_store(&x->lost, 1);
-        }
+        (void) p; (void) start; (void) end; (void) thread_id;
+        await_count(&x->j_started, 1);
         atomic_fetch_add(&x->round_done, 1);
 }
 
@@ -2444,23 +2205,24 @@ static int ck_nest_cap(int nt, double scale)
         tld_thread_pool *p = NULL;
         struct capx x;
         const int64_t rounds = scaled(100, scale);
-        int64_t r = 0;
         (void) nt;
         memset(&x, 0, sizeof x);
-        gate_init(&x.hold);
-        gate_init(&x.park);
+        gate_init(&x.hold.gate);
+        gate_init(&x.park.gate);
         TEST_RUN(tld_thread_pool_alloc(&p, 0, CAP_LEVELS + 3));
         for(int i = 0; i < CAP_LEVELS; i++){
                 TEST_RUN(tld_thread_group_alloc(&x.h[i], p));
-                TEST_RUN(tld_thread_group_add(x.h[i], cap_hold, &x, 0, 1));
+                TEST_RUN(tld_thread_group_add(x.h[i], gated_job, &x.hold, 0, 1));
         }
-        TEST_RUN(tld_thread_pool_add(p, cap_hold, &x, 1, 2));
-        TEST_RUN(tld_thread_pool_add(p, cap_hold, &x, 1, 2));
-        await_count(&x.held, CAP_LEVELS + 2);
+        TEST_RUN(tld_thread_pool_add(p, gated_job, &x.park, 0, 1));
+        TEST_RUN(tld_thread_pool_add(p, gated_job, &x.park, 0, 1));
+        await_count(&x.hold.started, CAP_LEVELS);
+        await_count(&x.park.started, 2);
+        hang_why("level 9: jobs of other groups to nest 8 deep in one thread's waits (tld.h nests them "
+                 "up to 8 deep)");
         TEST_RUN(tld_thread_pool_add(p, cap_level, &x, 0, 1));
-        TEST_ASSERT(await_count_for(&x.capped, 1, hang_limit(scale) / 6),
-                    "jobs of other groups nested only %d deep in one thread's waits: the levels stopped "
-                    "(tld.h nests them up to 8 deep)", atomic_load(&x.level) - 1);
+        await_count(&x.capped, 1);
+        hang_why(NULL);
         for(int i = 1; i < CAP_LEVELS; i++){
                 TEST_ASSERT(x.tid[i] == x.tid[0], "level %d ran as thread_id %d, not nested on thread_id %d",
                             i + 1, x.tid[i], x.tid[0]);
@@ -2471,41 +2233,41 @@ static int ck_nest_cap(int nt, double scale)
         TEST_ASSERT(atomic_load(&x.x_ran) == 0,
                     "a waiter with 8 jobs of other groups nested in its thread's waits ran a queued "
                     "plain job: no nesting cap (G4: at most 8)");
-        gate_open(&x.park);
+        gate_open(&x.park.gate);
         await_count(&x.x_ran, 1);
         /* (2) */
-        for(r = 0; r < rounds && atomic_load(&x.lost) == 0; r++){
+        hang_why("a plain job that stayed queued while a worker slept: the waiter at the cap, woken for "
+                 "its group's job that another worker took, did not pass the wake-up on (G4: the pool "
+                 "never stalls)");
+        for(int64_t r = 0; r < rounds; r++){
                 atomic_store(&x.j_started, 0);
                 atomic_store(&x.round_done, 0);
                 TEST_RUN(tld_thread_group_add(x.h[CAP_LEVELS - 1], cap_k, &x, 0, 1));
                 TEST_RUN(tld_thread_pool_add(p, cap_j, &x, 0, 1));
                 await_count(&x.round_done, 2);
         }
-        tld_log("%lld rounds of a job of the capped waiter's group and a plain job", (long long) r);
-        TEST_ASSERT(atomic_load(&x.lost) == 0,
-                    "round %lld: a plain job stayed queued for 2 s while a worker slept: the waiter at the "
-                    "cap, woken for its group's job that another worker took, did not pass the wake-up on "
-                    "(G4: the pool never stalls)", (long long) r);
-        gate_open(&x.hold);
+        hang_why(NULL);
+        tld_log("%lld rounds of a job of the capped waiter's group and a plain job", (long long) rounds);
+        gate_open(&x.hold.gate);
         TEST_RUN(tld_thread_pool_wait(p));
         for(int i = 0; i < CAP_LEVELS; i++){
                 tld_thread_group_free(x.h[i]);
         }
         tld_thread_pool_free(p);
-        gate_destroy(&x.hold);
-        gate_destroy(&x.park);
+        gate_destroy(&x.hold.gate);
+        gate_destroy(&x.park.gate);
         return TLD_OK;
 ERROR:
         /* every job ends before a group is freed: a level may still be leaving its wait */
-        gate_open(&x.hold);
-        gate_open(&x.park);
+        gate_open(&x.hold.gate);
+        gate_open(&x.park.gate);
         (void) tld_thread_pool_wait(p);
         for(int i = 0; i < CAP_LEVELS; i++){
                 tld_thread_group_free(x.h[i]);
         }
         tld_thread_pool_free(p);
-        gate_destroy(&x.hold);
-        gate_destroy(&x.park);
+        gate_destroy(&x.hold.gate);
+        gate_destroy(&x.park.gate);
         return TLD_FAIL;
 }
 
@@ -2521,9 +2283,7 @@ struct sleeper {
 static void sleep_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct sleeper *s = data;
-        (void) p;
-        (void) start;
-        (void) end;
+        (void) p; (void) start; (void) end;
         tid_note(s->tids, thread_id);
         if(pthread_equal(pthread_self(), s->forbidden)){
                 atomic_fetch_add(&s->on_forbidden, 1);
@@ -2544,10 +2304,7 @@ static void cross_job(tld_thread_pool *p, void *data, int64_t start, int64_t end
 {
         struct cross *x = data;
         tld_thread_group *g = NULL;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         x->s.forbidden = pthread_self();
         x->rc = TLD_FAIL;
         if(tld_thread_group_alloc(&g, x->b) != TLD_OK){
@@ -2680,42 +2437,16 @@ ERROR:
 
 /* G6: a time limit stops the pool while a group has jobs running and queued. */
 struct g6 {
-        time_t t0;
-        struct gate gate;
-        atomic_int started;
-        atomic_int long_done;
+        struct past run;                /* the two running jobs (start 1 runs 200 ms longer) */
         atomic_int ran;                 /* queued jobs that ran */
         atomic_int late;                /* jobs that started after the wait returned */
         atomic_int after_wait;
 };
 
-static void g6_first(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct g6 *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        atomic_fetch_add(&x->started, 1);
-        gate_wait(&x->gate);
-        wait_past(x->t0);
-}
-
-static void g6_long(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct g6 *x = data;
-        g6_first(p, data, start, end, thread_id);
-        sleep_ms(200);
-        atomic_store(&x->long_done, 1);
-}
-
 static void g6_rest(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct g6 *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         if(atomic_load(&x->after_wait)){
                 atomic_fetch_add(&x->late, 1);
         }
@@ -2726,88 +2457,71 @@ static int ck_stop_group(int nt, double scale)
 {
         tld_thread_pool *p = NULL;
         tld_thread_group *g = NULL;
+        struct gate gate;
         struct g6 x;
-        int rc_wait, rc_add, rc_pool, n1, n2;
+        int rc_wait, n_err;
         const int64_t m = scaled(100, scale);
         (void) nt;
         memset(&x, 0, sizeof x);
-        gate_init(&x.gate);
+        gate_init(&gate);
+        x.run.gate = &gate;
+        x.run.long_ms = 200;
         TEST_RUN(tld_thread_pool_alloc(&p, 1e-9, 2));
-        x.t0 = time(NULL);
+        x.run.t0 = time(NULL);
         TEST_RUN(tld_thread_group_alloc(&g, p));
-        TEST_RUN(tld_thread_group_add(g, g6_first, &x, 0, 1));
-        TEST_RUN(tld_thread_group_add(g, g6_long, &x, 1, 2));
-        await_count(&x.started, 2);
+        TEST_RUN(tld_thread_group_add(g, past_job, &x.run, 0, 1));
+        TEST_RUN(tld_thread_group_add(g, past_job, &x.run, 1, 2));
+        await_count(&x.run.started, 2);
         for(int64_t i = 0; i < m; i++){
                 TEST_RUN(tld_thread_group_add(g, g6_rest, &x, i, i + 1));
         }
-        gate_open(&x.gate);
+        gate_open(&gate);
         test_expect_errors();
         rc_wait = tld_thread_group_wait(g);
         atomic_store(&x.after_wait, 1);
-        n1 = test_expect_errors_end();
+        n_err = test_expect_errors_end();
         TEST_ASSERT(rc_wait == TLD_FAIL, "the group's wait returned TLD_OK after a stop dropped its jobs (G6)");
-        TEST_ASSERT(n1 == 0, "the group's wait printed %d ERROR lines after a stop (G6: no message)", n1);
-        TEST_ASSERT(atomic_load(&x.long_done) == 1, "the group's wait returned before its running job finished (G6)");
+        TEST_ASSERT(n_err == 0, "the group's wait printed %d ERROR lines after a stop (G6: no message)", n_err);
+        TEST_ASSERT(atomic_load(&x.run.long_done) == 1, "the group's wait returned before its running job finished (G6)");
         sleep_ms(50);
         TEST_ASSERT(atomic_load(&x.late) == 0, "%d jobs of the group started after its wait returned (G3, G6)",
                     atomic_load(&x.late));
         /* both workers were busy when the limit passed, so no queued job could start */
         TEST_ASSERT(atomic_load(&x.ran) == 0, "%d queued jobs ran although the pool had stopped (G6)",
                     atomic_load(&x.ran));
-        test_expect_errors();
-        rc_add = tld_thread_group_add(g, g6_rest, &x, 0, 1);
-        rc_pool = tld_thread_pool_wait(p);
-        n2 = test_expect_errors_end();
-        TEST_ASSERT(rc_add == TLD_FAIL, "a stopped pool's group accepted a job (G6)");
-        TEST_ASSERT(rc_pool == TLD_FAIL, "tld_thread_pool_wait hid the dropped group jobs (G6)");
-        TEST_ASSERT(n2 == 0, "the refusal printed %d ERROR lines (G6: no message)", n2);
+        TEST_RUN(refused_silently(p, g, g6_rest, &x, "a group of a pool stopped by its time limit (G6)"));
         tld_thread_group_free(g);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&gate);
         return TLD_OK;
 ERROR:
-        gate_open(&x.gate);
+        gate_open(&gate);
         tld_thread_group_free(g);
         tld_thread_pool_free(p);
-        gate_destroy(&x.gate);
+        gate_destroy(&gate);
         return TLD_FAIL;
 }
 
 /* G7: a group takes more jobs after a wait and is waited for again. */
 static int ck_group_reuse(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        tld_thread_group *g = NULL;
-        struct count c;
-        struct tids t;
+        struct fx f;
         const int64_t n = scaled(200, scale);
-        memset(&c, 0, sizeof c);
-        memset(&t, 0, sizeof t);
-        TEST_RUN(tids_alloc(&t, pool_threads(nt)));
-        TEST_RUN(count_alloc(&c, n, &t));
-        c.sleep_every = 16;
-        c.sleep_ms = 1;
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(tld_thread_group_alloc(&g, p));
-        TEST_RUN(tld_thread_group_wait(g));     /* an empty group */
+        TEST_RUN(fx_alloc(&f, nt, n, FX_TIDS | FX_GROUP));
+        f.c.sleep_every = 16;
+        f.c.sleep_ms = 1;
+        TEST_RUN(tld_thread_group_wait(f.g));   /* an empty group */
         for(int round = 0; round < 5; round++){
-                count_reset(&c);
-                TEST_RUN(group_add_range(g, &c, 0, n));
-                TEST_RUN(tld_thread_group_wait(g));
-                TEST_RUN(count_exact(&c, n, "a round of group jobs, then the group's wait (G7)"));
-                TEST_RUN(tld_thread_group_wait(g));
+                count_reset(&f.c);
+                TEST_RUN(add_range(f.p, f.g, &f.c, 0, n));
+                TEST_RUN(tld_thread_group_wait(f.g));
+                TEST_RUN(count_exact(&f.c, n, "a round of group jobs, then the group's wait (G7)"));
+                TEST_RUN(tld_thread_group_wait(f.g));
         }
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
-        tids_free(&t);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -2820,62 +2534,45 @@ struct g8 {
 static void g8_free_own(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct g8 *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
+        (void) p; (void) start; (void) end; (void) thread_id;
         tld_thread_group_free(x->g);
         atomic_store(&x->done, 1);
 }
 
 static int ck_group_free_waits(int nt, double scale)
 {
-        tld_thread_pool *p = NULL;
-        tld_thread_group *g = NULL;
-        struct count c;
+        struct fx f;
         struct g8 x;
-        int n_err, rc;
+        int n_err;
         const int64_t n = 4 * pool_threads(nt) * scaled(1, scale);
-        memset(&c, 0, sizeof c);
         memset(&x, 0, sizeof x);
-        TEST_RUN(count_alloc(&c, n, NULL));
-        c.sleep_every = 1;
-        c.sleep_ms = 5;
-        TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
-        TEST_RUN(tld_thread_group_alloc(&g, p));
-        TEST_RUN(group_add_range(g, &c, 0, n));
-        tld_thread_group_free(g);
-        g = NULL;
-        TEST_RUN(count_exact(&c, n, "tld_thread_group_free with jobs queued (G8)"));
+        TEST_RUN(fx_alloc(&f, nt, n, FX_GROUP));
+        f.c.sleep_every = 1;
+        f.c.sleep_ms = 5;
+        TEST_RUN(add_range(f.p, f.g, &f.c, 0, n));
+        tld_thread_group_free(f.g);
+        f.g = NULL;
+        TEST_RUN(count_exact(&f.c, n, "tld_thread_group_free with jobs queued (G8)"));
         test_expect_errors();
         tld_thread_group_free(NULL);
         n_err = test_expect_errors_end();
         TEST_ASSERT(n_err == 0, "tld_thread_group_free(NULL) printed an ERROR line (G8)");
         /* free from one of the group's own jobs */
-        TEST_RUN(tld_thread_group_alloc(&g, p));
-        x.g = g;
-        test_expect_errors();
-        rc = tld_thread_group_add(g, g8_free_own, &x, 0, 1);
-        if(rc == TLD_OK){
-                rc = tld_thread_group_wait(g);
-        }
-        n_err = test_expect_errors_end();
-        TEST_ASSERT(rc == TLD_OK, "the group failed after a job tried to free it (G8: nothing freed)");
+        TEST_RUN(tld_thread_group_alloc(&f.g, f.p));
+        x.g = f.g;
+        TEST_RUN(run_captured(f.p, f.g, g8_free_own, &x, &n_err,
+                              "the group failed after a job tried to free it (G8: nothing freed)"));
         TEST_ASSERT(atomic_load(&x.done) == 1, "the job that frees its own group did not finish");
         TEST_ASSERT(n_err >= 1, "tld_thread_group_free from the group's own job printed no ERROR line (G8)");
-        count_reset(&c);
-        c.sleep_every = 0;
-        TEST_RUN(group_add_range(g, &c, 0, n));     /* the group still works */
-        TEST_RUN(tld_thread_group_wait(g));
-        TEST_RUN(count_exact(&c, n, "jobs of the group after the refused free"));
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
+        count_reset(&f.c);
+        f.c.sleep_every = 0;
+        TEST_RUN(add_range(f.p, f.g, &f.c, 0, n));      /* the group still works */
+        TEST_RUN(tld_thread_group_wait(f.g));
+        TEST_RUN(count_exact(&f.c, n, "jobs of the group after the refused free"));
+        fx_free(&f);
         return TLD_OK;
 ERROR:
-        tld_thread_group_free(g);
-        tld_thread_pool_free(p);
-        count_free(&c);
+        fx_free(&f);
         return TLD_FAIL;
 }
 
@@ -2889,8 +2586,7 @@ ERROR:
 struct selfw {
         tld_thread_group *g0;           /* the group B waits for and frees */
         tld_thread_group *g1;           /* C's group */
-        struct gate gate;
-        atomic_int c_started;
+        struct gated c;
         atomic_int b_done;
         int a_tid;
         int b_tid;
@@ -2898,55 +2594,41 @@ struct selfw {
         double secs;
 };
 
-static void selfw_c(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct selfw *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        atomic_store(&x->c_started, 1);
-        gate_wait(&x->gate);
-}
-
 static void selfw_b(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct selfw *x = data;
         double t0 = now_s();
-        (void) p;
-        (void) start;
-        (void) end;
+        (void) p; (void) start; (void) end;
         x->b_tid = thread_id;
         x->wait_rc = tld_thread_group_wait(x->g0);
         tld_thread_group_free(x->g0);
         x->secs = now_s() - t0;
         atomic_store(&x->b_done, 1);
-        gate_open(&x->gate);
+        gate_open(&x->c.gate);
 }
 
 static void selfw_a(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct selfw *x = data;
-        (void) start;
-        (void) end;
+        (void) start; (void) end;
         x->a_tid = thread_id;
-        if(tld_thread_group_add(x->g1, selfw_c, x, 0, 1) != TLD_OK){
+        if(tld_thread_group_add(x->g1, gated_job, &x->c, 0, 1) != TLD_OK){
                 JOB_FAIL("tld_thread_group_add failed in a job");
-        }else if(!await_count_for(&x->c_started, 1, 5.0)){
-                JOB_FAIL("the child did not start on the other worker");
-        }else if(tld_thread_pool_add(p, selfw_b, x, 0, 1) != TLD_OK){
+                return;
+        }
+        await_count(&x->c.started, 1);
+        if(tld_thread_pool_add(p, selfw_b, x, 0, 1) != TLD_OK){
                 JOB_FAIL("tld_thread_pool_add failed in a job");
         }else if(tld_thread_group_wait(x->g1) != TLD_OK){
                 JOB_FAIL("the wait for the child's group failed");
         }
-        gate_open(&x->gate);
+        gate_open(&x->c.gate);
 }
 
 /* Run job fn of a new group x->g0 (and x->g1 when two) on p and wait for x->g0; the
    ERROR lines printed meanwhile go to *n_err. */
 static int selfw_run(tld_thread_pool *p, struct selfw *x, tld_thread_job *fn, int two, int *n_err)
 {
-        int rc;
         x->wait_rc = -1;
         x->a_tid = -1;
         x->b_tid = -2;
@@ -2954,28 +2636,22 @@ static int selfw_run(tld_thread_pool *p, struct selfw *x, tld_thread_job *fn, in
         if(two){
                 TEST_RUN(tld_thread_group_alloc(&x->g1, p));
         }
-        test_expect_errors();
-        rc = tld_thread_group_add(x->g0, fn, x, 0, 1);
-        if(rc == TLD_OK){
-                rc = tld_thread_group_wait(x->g0);
-        }
-        *n_err = test_expect_errors_end();
-        TEST_ASSERT(rc == TLD_OK, "the group failed after a job tried to wait for it and free it");
+        TEST_RUN(run_captured(p, x->g0, fn, x, n_err, "the group failed after a job tried to wait for it and free it"));
         TEST_ASSERT(atomic_load(&x->b_done) == 1, "the job that waits for and frees the group did not run");
         TEST_ASSERT(x->wait_rc == TLD_FAIL, "the wait returned %d, not TLD_FAIL", x->wait_rc);
         TEST_ASSERT(x->secs < 1.0, "the wait and the free took %.2f s (at once)", x->secs);
         return TLD_OK;
 ERROR:
-        gate_open(&x->gate);
+        gate_open(&x->c.gate);
         return TLD_FAIL;
 }
 
 static void selfw_free(struct selfw *x)
 {
-        gate_open(&x->gate);
+        gate_open(&x->c.gate);
         tld_thread_group_free(x->g1);
         tld_thread_group_free(x->g0);
-        gate_destroy(&x->gate);
+        gate_destroy(&x->c.gate);
 }
 
 static int ck_group_self_wait(int nt, double scale)
@@ -2984,16 +2660,17 @@ static int ck_group_self_wait(int nt, double scale)
         struct selfw own;
         struct selfw nested;
         int n_err = 0;
-        (void) nt;
-        (void) scale;
+        (void) nt; (void) scale;
         memset(&own, 0, sizeof own);
         memset(&nested, 0, sizeof nested);
-        gate_init(&own.gate);
-        gate_init(&nested.gate);
+        gate_init(&own.c.gate);
+        gate_init(&nested.c.gate);
         TEST_RUN(tld_thread_pool_alloc(&p, 0, 2));
         TEST_RUN(selfw_run(p, &own, selfw_b, 0, &n_err));
         TEST_ASSERT(n_err >= 2, "wait and free from a job of the group printed %d ERROR lines, not one each", n_err);
+        hang_why("child C to start on the other worker, then job B's wait and free inside job A's wait (G8)");
         TEST_RUN(selfw_run(p, &nested, selfw_a, 1, &n_err));
+        hang_why(NULL);
         TEST_ASSERT(nested.b_tid == nested.a_tid,
                     "job B ran as thread_id %d, not inside the wait of job A (thread_id %d)",
                     nested.b_tid, nested.a_tid);
@@ -3004,8 +2681,8 @@ static int ck_group_self_wait(int nt, double scale)
         tld_thread_pool_free(p);
         return TLD_OK;
 ERROR:
-        gate_open(&own.gate);
-        gate_open(&nested.gate);
+        gate_open(&own.c.gate);
+        gate_open(&nested.c.gate);
         (void) tld_thread_pool_wait(p);
         selfw_free(&own);
         selfw_free(&nested);
@@ -3064,7 +2741,6 @@ static int for_case(tld_thread_pool *p, int k, struct tids *t, int64_t start, in
         f.tids = t;
         f.cap = 4 * k + 16;
         f.ch = malloc(sizeof *f.ch * (size_t) f.cap);
-        atomic_init(&f.nch, 0);
         TEST_ASSERT(f.ch != NULL, "out of memory");
         if(hits && len){
                 f.n = len;
@@ -3279,35 +2955,18 @@ ERROR:
 }
 
 /* F3: a stop drops chunks: TLD_FAIL without a message. */
-struct fstop {
-        time_t t0;
-        atomic_int ran;
-};
-
-static void fstop_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
-{
-        struct fstop *x = data;
-        (void) p;
-        (void) start;
-        (void) end;
-        (void) thread_id;
-        wait_past(x->t0);
-        atomic_fetch_add(&x->ran, 1);
-}
-
 static int ck_for_stop(int nt, double scale)
 {
         tld_thread_pool *p = NULL;
-        struct fstop x;
+        struct past x;
         int rc, rc2, n_err;
-        (void) nt;
-        (void) scale;
+        (void) nt; (void) scale;
         memset(&x, 0, sizeof x);
         TEST_RUN(tld_thread_pool_alloc(&p, 1e-9, 2));
         x.t0 = time(NULL);
         test_expect_errors();
-        rc = tld_thread_pool_for(p, 0, 1000, fstop_job, &x);
-        rc2 = tld_thread_pool_for(p, 0, 10, fstop_job, &x);
+        rc = tld_thread_pool_for(p, 0, 1000, past_job, &x);
+        rc2 = tld_thread_pool_for(p, 0, 10, past_job, &x);
         n_err = test_expect_errors_end();
         TEST_ASSERT(atomic_load(&x.ran) >= 1, "no chunk ran before the time limit (F1)");
         TEST_ASSERT(rc == TLD_FAIL, "tld_thread_pool_for returned TLD_OK although the stop dropped chunks (F3)");
@@ -3330,7 +2989,7 @@ static int ck_stop_all_groups(int nt, double scale)
 {
         tld_thread_pool *p = NULL;
         tld_thread_group *g = NULL;
-        struct injob x;
+        struct gated x;
         struct fcov f;
         int rc_add, rc_wait, rc_for, rc_pool, n_err;
         const int k = pool_threads(nt);
@@ -3338,8 +2997,6 @@ static int ck_stop_all_groups(int nt, double scale)
         memset(&x, 0, sizeof x);
         memset(&f, 0, sizeof f);
         gate_init(&x.gate);
-        atomic_init(&x.started, 0);
-        atomic_init(&f.nch, 0);
         TEST_RUN(tld_thread_pool_alloc(&p, 0, nt));
         TEST_RUN(tld_thread_group_alloc(&g, p));
         for(int i = 0; i < 3 * k; i++){
@@ -3433,6 +3090,17 @@ static const struct check checks[] = {
 
 #define N_CHECKS ((int) (sizeof checks / sizeof checks[0]))
 
+/* 1 when name is one of names[0..n), or n is 0 (no names select everything). */
+static int listed(const char *name, char **names, int n)
+{
+        for(int i = 0; i < n; i++){
+                if(strcmp(names[i], name) == 0){
+                        return 1;
+                }
+        }
+        return n == 0;
+}
+
 /* Run check c in this process: TLD_OK when it passed. */
 static int run_one(const struct check *c, int nt, double scale)
 {
@@ -3468,22 +3136,14 @@ static int run_checks(int nt, double scale, char **names, int n_names)
                 }
         }
         for(int c = 0; c < N_CHECKS; c++){
-                int selected = n_names == 0;
-                for(int i = 0; i < n_names; i++){
-                        selected |= strcmp(names[i], checks[c].name) == 0;
-                }
-                n_sel += selected;
+                n_sel += listed(checks[c].name, names, n_names);
         }
         hang_install();
         for(int c = 0; c < N_CHECKS; c++){
                 const struct check *ck = &checks[c];
-                int selected = n_names == 0;
                 double t0;
                 int rc;
-                for(int i = 0; i < n_names; i++){
-                        selected |= strcmp(names[i], ck->name) == 0;
-                }
-                if(!selected){
+                if(!listed(ck->name, names, n_names)){
                         continue;
                 }
                 ran++;
@@ -3534,6 +3194,21 @@ static int run_checks(int nt, double scale, char **names, int n_names)
 
 /* ==== benchmark ========================================================================== */
 
+struct bench;
+
+/* A workload: n = base x SCALE jobs, each of work spin rounds where the job spins,
+   jobs_want = n; size changes what does not grow that way. run runs it once. */
+struct workload {
+        const char *name;
+        const char *api;
+        const char *what;
+        int64_t base;
+        int64_t work;
+        tld_thread_job *job;
+        void (*size)(struct bench *b);  /* NULL: the sizes above */
+        int (*run)(struct bench *b);
+};
+
 /* Per-thread_id counts, a cache line each. */
 struct slot {
         atomic_llong jobs;
@@ -3542,6 +3217,7 @@ struct slot {
 };
 
 struct bench {
+        const struct workload *w;
         int threads;                    /* 1: the serial computation, no pool */
         double scale;
         tld_thread_pool *p;
@@ -3562,9 +3238,22 @@ static void slot_add(struct bench *b, int thread_id, uint64_t v)
         atomic_fetch_add_explicit(&b->slots[thread_id].sum, v, memory_order_relaxed);
 }
 
-/* Add n jobs fn(start = i) and wait, or call them in turn when serial. */
-static int flat_run(struct bench *b, tld_thread_job *fn)
+/* Size b for its workload. */
+static void bench_size(struct bench *b)
 {
+        b->n = scaled(b->w->base, b->scale);
+        b->work = b->w->work;
+        b->jobs_want = b->n;
+        if(b->w->size){
+                b->w->size(b);
+        }
+}
+
+/* flat-empty, flat-uneven, sleep: add n jobs (the workload's job, start = i) and wait, or
+   call them in turn when serial. */
+static int flat_run(struct bench *b)
+{
+        tld_thread_job *fn = b->w->job;
         if(b->p == NULL){
                 for(int64_t i = 0; i < b->n; i++){
                         fn(NULL, b, i, i + 1, 0);
@@ -3580,40 +3269,22 @@ static int flat_run(struct bench *b, tld_thread_job *fn)
         return tld_thread_pool_wait(b->p);
 }
 
-/* flat-empty: jobs that do nothing: the cost of queueing and waking. */
+/* flat-empty, ping: jobs that do nothing: the cost of queueing and waking. */
 static void empty_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
-        (void) p;
-        (void) end;
+        (void) p; (void) end;
         slot_add(data, thread_id, (uint64_t) start);
 }
 
-static void flat_empty_size(struct bench *b)
-{
-        b->n = scaled(200000, b->scale);
-        b->jobs_want = b->n;
-}
-
-static int flat_empty_run(struct bench *b)
-{
-        return flat_run(b, empty_job);
-}
-
 /* ping: one job at a time, each waited for: every add finds the workers idle (C1). */
-static void ping_size(struct bench *b)
-{
-        b->n = scaled(20000, b->scale);
-        b->jobs_want = b->n;
-}
-
 static int ping_run(struct bench *b)
 {
         for(int64_t i = 0; i < b->n; i++){
                 if(b->p == NULL){
-                        empty_job(NULL, b, i, i + 1, 0);
+                        b->w->job(NULL, b, i, i + 1, 0);
                         continue;
                 }
-                if(tld_thread_pool_add(b->p, empty_job, b, i, i + 1) != TLD_OK){
+                if(tld_thread_pool_add(b->p, b->w->job, b, i, i + 1) != TLD_OK){
                         return TLD_FAIL;
                 }
                 if(tld_thread_pool_wait(b->p) != TLD_OK){
@@ -3627,21 +3298,8 @@ static int ping_run(struct bench *b)
 static void uneven_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct bench *b = data;
-        (void) p;
-        (void) end;
+        (void) p; (void) end;
         slot_add(b, thread_id, spin((uint64_t) start, 1 + 2 * b->work * start / b->n));
-}
-
-static void flat_uneven_size(struct bench *b)
-{
-        b->n = scaled(1000, b->scale);
-        b->work = 150000;
-        b->jobs_want = b->n;
-}
-
-static int flat_uneven_run(struct bench *b)
-{
-        return flat_run(b, uneven_job);
 }
 
 /* sleep: jobs that sleep 2 ms, like I/O. */
@@ -3649,21 +3307,9 @@ static int flat_uneven_run(struct bench *b)
 
 static void sleepy_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
-        (void) p;
-        (void) end;
+        (void) p; (void) end;
         sleep_ms(SLEEP_MS);
         slot_add(data, thread_id, mix((uint64_t) start));
-}
-
-static void sleep_size(struct bench *b)
-{
-        b->n = scaled(200, b->scale);
-        b->jobs_want = b->n;
-}
-
-static int sleep_run(struct bench *b)
-{
-        return flat_run(b, sleepy_job);
 }
 
 /* for-uneven: row i pairs with every j > i (a triangle, as in pairwise distances). The
@@ -3691,7 +3337,7 @@ static void pairs_job(tld_thread_pool *p, void *data, int64_t start, int64_t end
 
 static void for_uneven_size(struct bench *b)
 {
-        b->n = (int64_t) (50000.0 * root(b->scale));
+        b->n = (int64_t) ((double) b->w->base * sqrt(b->scale));
         if(b->n < 2){
                 b->n = 2;
         }
@@ -3701,10 +3347,10 @@ static void for_uneven_size(struct bench *b)
 static int for_uneven_run(struct bench *b)
 {
         if(b->p == NULL){
-                pairs_job(NULL, b, 0, b->n, 0);
+                b->w->job(NULL, b, 0, b->n, 0);
                 return TLD_OK;
         }
-        return tld_thread_pool_for(b->p, 0, b->n, pairs_job, b);
+        return tld_thread_pool_for(b->p, 0, b->n, b->w->job, b);
 }
 
 /* tree, tree-deep: fork-join over groups; serially the same recursion without them. */
@@ -3742,9 +3388,7 @@ static void bench_fork(tld_thread_pool *p, struct bench *b, tld_thread_job *f0, 
 static void bleaf_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct bnode *n = data;
-        (void) p;
-        (void) start;
-        (void) end;
+        (void) p; (void) start; (void) end;
         slot_add(n->b, thread_id, spin((uint64_t) n->lo, n->b->work));
 }
 
@@ -3778,14 +3422,15 @@ static void bchain_job(tld_thread_pool *p, void *data, int64_t start, int64_t en
         bench_fork(p, n->b, bleaf_job, &k0, bchain_job, &k1, thread_id);
 }
 
-/* Run root(s) on [lo, hi) each, as jobs of one group of the calling thread. */
-static int bench_roots(struct bench *b, tld_thread_job *root, struct bnode *nodes, int64_t n_roots)
+/* Run the workload's job on each of the n_roots nodes, as jobs of one group of the
+   calling thread. */
+static int bench_roots(struct bench *b, struct bnode *nodes, int64_t n_roots)
 {
         tld_thread_group *g = NULL;
         int rc = TLD_OK;
         if(b->p == NULL){
                 for(int64_t i = 0; i < n_roots; i++){
-                        root(NULL, &nodes[i], 0, 0, 0);
+                        b->w->job(NULL, &nodes[i], 0, 0, 0);
                 }
                 return TLD_OK;
         }
@@ -3793,7 +3438,7 @@ static int bench_roots(struct bench *b, tld_thread_job *root, struct bnode *node
                 return TLD_FAIL;
         }
         for(int64_t i = 0; i < n_roots && rc == TLD_OK; i++){
-                rc = tld_thread_group_add(g, root, &nodes[i], 0, 0);
+                rc = tld_thread_group_add(g, b->w->job, &nodes[i], 0, 0);
         }
         if(tld_thread_group_wait(g) != TLD_OK){
                 rc = TLD_FAIL;
@@ -3802,25 +3447,21 @@ static int bench_roots(struct bench *b, tld_thread_job *root, struct bnode *node
         return rc;
 }
 
-static void tree_size(struct bench *b)
+static void tree_size(struct bench *b)  /* n leaves */
 {
-        b->n = scaled(4096, b->scale);  /* leaves */
-        b->work = 50000;
         b->jobs_want = 2 * b->n - 1;
 }
 
 static int tree_run(struct bench *b)
 {
         struct bnode top = {b, 0, b->n};
-        return bench_roots(b, btree_job, &top, 1);
+        return bench_roots(b, &top, 1);
 }
 
 #define DEEP_DEPTH 200
 
-static void tree_deep_size(struct bench *b)
+static void tree_deep_size(struct bench *b)     /* n chains */
 {
-        b->n = scaled(16, b->scale);    /* chains */
-        b->work = 50000;
         b->jobs_want = b->n * (2 * DEEP_DEPTH + 1);
 }
 
@@ -3834,7 +3475,7 @@ static int tree_deep_run(struct bench *b)
         for(int64_t c = 0; c < b->n; c++){
                 chains[c] = (struct bnode){b, c * (DEEP_DEPTH + 1), c * (DEEP_DEPTH + 1) + DEEP_DEPTH};
         }
-        rc = bench_roots(b, bchain_job, chains, b->n);
+        rc = bench_roots(b, chains, b->n);
         free(chains);
         return rc;
 }
@@ -3847,8 +3488,7 @@ static int tree_deep_run(struct bench *b)
 static void ext_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id)
 {
         struct bench *b = data;
-        (void) p;
-        (void) end;
+        (void) p; (void) end;
         slot_add(b, thread_id, spin((uint64_t) start, b->work));
 }
 
@@ -3874,7 +3514,7 @@ static void *ext_main(void *arg)
                         break;
                 }
                 for(; idx < last && e->rc == TLD_OK; idx++){
-                        e->rc = tld_thread_group_add(g, ext_job, b, idx, idx + 1);
+                        e->rc = tld_thread_group_add(g, b->w->job, b, idx, idx + 1);
                 }
                 if(tld_thread_group_wait(g) != TLD_OK){
                         e->rc = TLD_FAIL;
@@ -3882,13 +3522,6 @@ static void *ext_main(void *arg)
                 tld_thread_group_free(g);
         }
         return NULL;
-}
-
-static void groups_external_size(struct bench *b)
-{
-        b->n = scaled(6400, b->scale);  /* jobs in all */
-        b->work = 30000;
-        b->jobs_want = b->n;
 }
 
 static int groups_external_run(struct bench *b)
@@ -3899,7 +3532,7 @@ static int groups_external_run(struct bench *b)
         int rc = TLD_OK;
         if(b->p == NULL){
                 for(int64_t i = 0; i < b->n; i++){
-                        ext_job(NULL, b, i, i + 1, 0);
+                        b->w->job(NULL, b, i, i + 1, 0);
                 }
                 return TLD_OK;
         }
@@ -3920,44 +3553,31 @@ static int groups_external_run(struct bench *b)
         return rc;
 }
 
-struct workload {
-        const char *name;
-        const char *api;
-        const char *what;
-        void (*size)(struct bench *b);
-        int (*run)(struct bench *b);
-};
-
 static const struct workload workloads[] = {
-        {"flat-empty", "old", "200000 x SCALE jobs that do nothing: queue and wake-up cost", flat_empty_size, flat_empty_run},
-        {"ping", "old", "20000 x SCALE rounds of add one job, wait: wakes on an idle pool (C1); CPU shows the cost", ping_size, ping_run},
-        {"flat-uneven", "old", "1000 x SCALE CPU jobs whose cost grows with the index", flat_uneven_size, flat_uneven_run},
-        {"sleep", "old", "200 x SCALE jobs sleeping 2 ms (like I/O): ideal wall = jobs x 0.002 / threads; CPU = waiting cost", sleep_size, sleep_run},
-        {"for-uneven", "new", "tld_thread_pool_for over a triangular pairwise loop, 50000 x sqrt(SCALE) rows", for_uneven_size, for_uneven_run},
-        {"tree", "new", "balanced recursive fork-join with groups, 4096 x SCALE leaves of CPU work", tree_size, tree_run},
-        {"tree-deep", "new", "16 x SCALE chains 200 deep (degenerate trees) with a leaf at each level", tree_deep_size, tree_deep_run},
-        {"groups-external", "new", "4 threads that are not workers share 6400 x SCALE CPU jobs, each in rounds of its own group of 2 x THREADS jobs", groups_external_size, groups_external_run},
+        {"flat-empty", "old", "200000 x SCALE jobs that do nothing: queue and wake-up cost",
+         200000, 0, empty_job, NULL, flat_run},
+        {"ping", "old", "20000 x SCALE rounds of add one job, wait: wakes on an idle pool (C1); CPU shows the cost",
+         20000, 0, empty_job, NULL, ping_run},
+        {"flat-uneven", "old", "1000 x SCALE CPU jobs whose cost grows with the index",
+         1000, 150000, uneven_job, NULL, flat_run},
+        {"sleep", "old", "200 x SCALE jobs sleeping 2 ms (like I/O): ideal wall = jobs x 0.002 / threads; CPU = waiting cost",
+         200, 0, sleepy_job, NULL, flat_run},
+        {"for-uneven", "new", "tld_thread_pool_for over a triangular pairwise loop, 50000 x sqrt(SCALE) rows",
+         50000, 0, pairs_job, for_uneven_size, for_uneven_run},
+        {"tree", "new", "balanced recursive fork-join with groups, 4096 x SCALE leaves of CPU work",
+         4096, 50000, btree_job, tree_size, tree_run},
+        {"tree-deep", "new", "16 x SCALE chains 200 deep (degenerate trees) with a leaf at each level",
+         16, 50000, bchain_job, tree_deep_size, tree_deep_run},
+        {"groups-external", "new", "4 threads that are not workers share 6400 x SCALE CPU jobs, each in rounds of its own group of 2 x THREADS jobs",
+         6400, 30000, ext_job, NULL, groups_external_run},
 };
 
 #define N_WORKLOADS ((int) (sizeof workloads / sizeof workloads[0]))
 #define BENCH_REPS 3
 
-static int cmp_double(const void *a, const void *b)
-{
-        double x = *(const double *) a;
-        double y = *(const double *) b;
-        return (x > y) - (x < y);
-}
-
-static int cmp_int(const void *a, const void *b)
-{
-        int x = *(const int *) a;
-        int y = *(const int *) b;
-        return (x > y) - (x < y);
-}
-
-/* One run of w on b: TLD_OK when it worked and its checksum is want_sum. */
-static int bench_once(const struct workload *w, struct bench *b, uint64_t *sum, int64_t *jobs)
+/* One run of b's workload: TLD_OK when every call worked; *sum and *jobs: what the jobs
+   reported. */
+static int bench_once(struct bench *b, uint64_t *sum, int64_t *jobs)
 {
         int rc;
         for(int t = 0; t < b->threads; t++){
@@ -3965,7 +3585,7 @@ static int bench_once(const struct workload *w, struct bench *b, uint64_t *sum, 
                 atomic_store(&b->slots[t].sum, 0);
         }
         atomic_store(&b->bad, 0);
-        rc = w->run(b);
+        rc = b->w->run(b);
         *sum = 0;
         *jobs = 0;
         for(int t = 0; t < b->threads; t++){
@@ -4004,7 +3624,7 @@ static int parse_threads(const char *arg, int **out, int *n_out)
                         s = *e ? e + 1 : e;
                 }
         }
-        qsort(l, (size_t) n, sizeof *l, cmp_int);
+        tld_sort_asc_int32_t(l, n);
         {
                 int m = 0;
                 for(int i = 0; i < n; i++){
@@ -4079,22 +3699,19 @@ static int run_bench(const char *threads_arg, double scale, char **names, int n_
                 uint64_t want_sum = 0;
                 int64_t jobs = 0;
                 double serial_median = 0;
-                int selected = n_names == 0;
-                for(int i = 0; i < n_names; i++){
-                        selected |= strcmp(names[i], wl->name) == 0;
-                }
-                if(!selected){
+                if(!listed(wl->name, names, n_names)){
                         continue;
                 }
                 /* the serial computation: the reference checksum */
                 memset(&b, 0, sizeof b);
                 memset(&one, 0, sizeof one);
+                b.w = wl;
                 b.threads = 1;
                 b.scale = scale;
                 b.slots = &one;
-                wl->size(&b);
+                bench_size(&b);
                 hang_arm("workload", wl->name, hang_limit(scale));
-                if(bench_once(wl, &b, &want_sum, &jobs) != TLD_OK || jobs != b.jobs_want){
+                if(bench_once(&b, &want_sum, &jobs) != TLD_OK || jobs != b.jobs_want){
                         tld_error("workload %s: the serial computation failed", wl->name);
                         any_fail = 1;
                         continue;
@@ -4109,6 +3726,7 @@ static int run_bench(const char *threads_arg, double scale, char **names, int n_
                         int64_t total = 0;
                         int ok = 1;
                         memset(&b, 0, sizeof b);
+                        b.w = wl;
                         b.threads = t;
                         b.scale = scale;
                         b.slots = calloc((size_t) t, sizeof *b.slots);
@@ -4119,14 +3737,14 @@ static int run_bench(const char *threads_arg, double scale, char **names, int n_
                         if(t > 1 && tld_thread_pool_alloc(&b.p, 0, t) != TLD_OK){
                                 ok = 0;
                         }
-                        wl->size(&b);
+                        bench_size(&b);
                         hang_arm("workload", wl->name, hang_limit(scale));
                         for(int r = 0; r < BENCH_REPS && ok; r++){
                                 uint64_t sum = 0;
                                 double t0 = now_s();
                                 double c0 = cpu_s();
                                 long s0 = csw_now();
-                                int rc = bench_once(wl, &b, &sum, &jobs);
+                                int rc = bench_once(&b, &sum, &jobs);
                                 wall[r] = now_s() - t0;
                                 cpu += cpu_s() - c0;
                                 csw += csw_now() - s0;
@@ -4161,7 +3779,7 @@ static int run_bench(const char *threads_arg, double scale, char **names, int n_
                         }else{
                                 double med, min;
                                 char speedup[32] = "-";
-                                qsort(wall, BENCH_REPS, sizeof wall[0], cmp_double);
+                                tld_sort_asc_double(wall, BENCH_REPS);
                                 med = wall[BENCH_REPS / 2];
                                 min = wall[0];
                                 if(t == 1){

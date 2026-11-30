@@ -1850,8 +1850,7 @@ typedef struct tld_thread_pool tld_thread_pool;
 /* A job: a worker of pool p calls func(p, data, start, end, thread_id), thread_id in
  * [0, n_threads). start and end are passed through (e.g. a slice of an index range).
  * While a job waits for a group (tld_thread_group_wait, tld_thread_pool_for), its worker
- * may run other queued jobs, with the same thread_id, before the wait returns.
- * tld_thread_pool_add takes this same type, spelled out. */
+ * may run other queued jobs, with the same thread_id, before the wait returns. */
 typedef void tld_thread_job(tld_thread_pool *p, void *data, int64_t start, int64_t end, int thread_id);
 
 /* Opaque group of jobs of one pool; create with tld_thread_group_alloc, free with
@@ -1872,12 +1871,11 @@ TLD_API void tld_thread_pool_stop_all(void);
  * default when that is larger, so a job has the same stack on macOS as on Linux. */
 TLD_API int  tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads);
 
-/* Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in
- * [0, n_threads). start and end are passed through (e.g. a slice of an index range).
+/* Queue a job: a worker calls func_ptr(p, data, start, end, thread_id) (tld_thread_job).
  * The call wakes at most one worker. Thread-safe; may be called from inside a job. Once
  * the pool has stopped (time limit or tld_thread_pool_stop_all) the job is refused:
  * TLD_FAIL without a message, and data is still the caller's to free. */
-TLD_API int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end);
+TLD_API int tld_thread_pool_add(tld_thread_pool *p, tld_thread_job *func_ptr, void *data, int64_t start, int64_t end);
 
 /* Block until the queue is empty and no job is running (after a stop: until every
  * worker has exited). TLD_OK when every job added to the pool has run; TLD_FAIL, without a
@@ -10981,6 +10979,14 @@ void tld_thread_pool_stop_all(void)
         atomic_store(&tld__pool_stop_all, 1);
 }
 
+/* Make s a sleeper in no list. */
+static void tld__pool_sleeper_init(struct tld__sleeper *s)
+{
+        pthread_cond_init(&s->cond, NULL);
+        tld__link_init(&s->run);
+        tld__link_init(&s->wait);
+}
+
 /* Wake s (p->lock held): it leaves every list and its sleep ends. */
 static void tld__pool_wake(struct tld__sleeper *s, int for_job)
 {
@@ -11123,9 +11129,7 @@ static void *tld__pool_worker(void *data)
         tld_thread_pool *p = (tld_thread_pool *) data;
         struct tld__sleeper me;
 
-        pthread_cond_init(&me.cond, NULL);
-        tld__link_init(&me.run);
-        tld__link_init(&me.wait);
+        tld__pool_sleeper_init(&me);
         pthread_mutex_lock(&p->lock);
         tld__pool_me.pool = p;
         tld__pool_me.sleeper = &me;
@@ -11202,33 +11206,27 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
         tld_thread_pool *p = NULL;
         size_t stack = 0;
         int n_started = 0;
-        int sync_init = 0;
         TLD__ASSERT(pool != NULL, "No pool pointer");
+        /* zero-filled; the lock, the condition variable and attr come first, so that
+           tld__pool_shutdown can undo a pool made only in part */
         TLD__MMALLOC(p, sizeof(tld_thread_pool));
+        pthread_mutex_init(&p->lock, NULL);
+        pthread_cond_init(&p->working_cond, NULL);
+        pthread_attr_init(&p->attr);
         tld__link_init(&p->jobs);
         tld__link_init(&p->store);
         tld__link_init(&p->idle);
         tld__link_init(&p->helpers);
-
         if(n_threads < 2){
                 n_threads = 2;
         }
         p->n_threads = n_threads;
-        p->n_active_threads = 0;
+        p->n_active_threads = n_threads;
         p->maxtime = max_time;
-        p->thread_id_idx = 0;
-        p->n_working = 0;
-        p->n_groups = 0;
-        p->stop = 0;
-        p->n_dropped = 0;
-        p->threads = NULL;
+        time(&p->internal_time);
         TLD__MMALLOC(p->threads, sizeof(pthread_t) * (size_t) p->n_threads);
         TLD__RUN(tld__pool_add_storage(p, TLD__POOL_STORE));
 
-        pthread_mutex_init(&p->lock, NULL);
-        pthread_cond_init(&p->working_cond, NULL);
-        pthread_attr_init(&p->attr);
-        sync_init = 1;
         pthread_attr_setdetachstate(&p->attr, PTHREAD_CREATE_JOINABLE);
         /* 8 MB stacks, or the system default when that is larger (macOS gives threads
            512 KB, musl 128 KB) */
@@ -11239,48 +11237,28 @@ int tld_thread_pool_alloc(tld_thread_pool **pool, double max_time, int n_threads
                         TLD__ERROR_MSG("pthread_attr_setstacksize() failed with return code %d", rc);
                 }
         }
-
-        time(&p->internal_time);
-
         for(int t = 0; t < p->n_threads; t++){
-                int rc = 0;
-                pthread_mutex_lock(&p->lock);
-                p->n_active_threads++;
-                pthread_mutex_unlock(&p->lock);
-                rc = pthread_create(&p->threads[t], &p->attr, tld__pool_worker, (void *) p);
+                int rc = pthread_create(&p->threads[t], &p->attr, tld__pool_worker, (void *) p);
                 if(rc){
-                        pthread_mutex_lock(&p->lock);
-                        p->n_active_threads--;
-                        pthread_mutex_unlock(&p->lock);
                         TLD__ERROR_MSG("pthread_create() failed with return code %d", rc);
                 }
                 n_started++;
         }
-
         *pool = p;
         return TLD_OK;
 ERROR:
         if(p){
-                if(sync_init){
-                        tld__pool_shutdown(p, n_started);
-                }else{
-                        if(p->threads){
-                                TLD__MFREE(p->threads);
-                        }
-                        tld__pool_free_items(&p->store);
-                        TLD__MFREE(p);
-                }
+                tld__pool_shutdown(p, n_started);
         }
         return TLD_FAIL;
 }
 
-/* Queue a job of group g (NULL for a plain job) and wake one thread for it. After a stop
-   the job is refused: TLD_FAIL without a message. */
-static int tld__pool_push(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *func_ptr, void *data,
-                          int64_t start, int64_t end)
+/* Queue a job of group g (NULL for a plain job) and wake one thread for it (p->lock
+   held). After a stop the job is refused: TLD_FAIL without a message. */
+static int tld__pool_push_locked(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *func_ptr, void *data,
+                                 int64_t start, int64_t end)
 {
         struct tld__work_item *w = NULL;
-        pthread_mutex_lock(&p->lock);
         tld__pool_check_stop(p);
         if(p->stop){
                 /* refused: the job will not run, so data is still the caller's */
@@ -11288,11 +11266,9 @@ static int tld__pool_push(tld_thread_pool *p, tld_thread_group *g, tld_thread_jo
                 if(g != NULL){
                         g->failed = 1;
                 }
-                pthread_mutex_unlock(&p->lock);
                 return TLD_FAIL;
         }
         if(tld__link_empty(&p->store) && tld__pool_add_storage(p, TLD__POOL_STORE) != TLD_OK){
-                pthread_mutex_unlock(&p->lock);
                 TLD__ERROR_MSG("No memory to queue a job");
         }
         w = TLD__POOL_OWNER(p->store.next, struct tld__work_item, q);
@@ -11308,13 +11284,22 @@ static int tld__pool_push(tld_thread_pool *p, tld_thread_group *g, tld_thread_jo
                 g->n_pending++;
         }
         tld__pool_notify(p, g);
-        pthread_mutex_unlock(&p->lock);
         return TLD_OK;
 ERROR:
         return TLD_FAIL;
 }
 
-int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end)
+static int tld__pool_push(tld_thread_pool *p, tld_thread_group *g, tld_thread_job *func_ptr, void *data,
+                          int64_t start, int64_t end)
+{
+        int rc;
+        pthread_mutex_lock(&p->lock);
+        rc = tld__pool_push_locked(p, g, func_ptr, data, start, end);
+        pthread_mutex_unlock(&p->lock);
+        return rc;
+}
+
+int tld_thread_pool_add(tld_thread_pool *p, tld_thread_job *func_ptr, void *data, int64_t start, int64_t end)
 {
         TLD__ASSERT(p != NULL, "No thread pool");
         TLD__ASSERT(func_ptr != NULL, "No job function");
@@ -11411,12 +11396,18 @@ static int tld__pool_in_job_of(const tld_thread_group *g)
 static int tld__pool_group_wait_locked(tld_thread_group *g)
 {
         tld_thread_pool *p = g->p;
-        struct tld__sleeper own;
-        struct tld__sleeper *s = NULL;
         const int worker = tld__pool_me.pool == p;
         const int capped = worker && tld__pool_me.nest >= TLD__POOL_NEST_MAX;
+        struct tld__sleeper own;
+        struct tld__sleeper *s = worker ? tld__pool_me.sleeper : &own;
+        struct tld__link *run = NULL;   /* the list it sleeps in, besides g's waiters */
         int for_job = 0;                /* woken to run a job, and none run since */
 
+        if(worker){
+                run = capped ? &g->capped : &p->helpers;
+        }else{
+                tld__pool_sleeper_init(&own);
+        }
         tld__pool_check_stop(p);
         while(1){
                 struct tld__work_item *w = NULL;
@@ -11444,19 +11435,9 @@ static int tld__pool_group_wait_locked(tld_thread_group *g)
                 if(g->n_pending == 0){
                         break;
                 }
-                if(s == NULL){
-                        if(worker){
-                                s = tld__pool_me.sleeper;
-                        }else{
-                                s = &own;
-                                pthread_cond_init(&own.cond, NULL);
-                                tld__link_init(&own.run);
-                                tld__link_init(&own.wait);
-                        }
-                }
-                for_job = tld__pool_sleep(p, s, worker ? (capped ? &g->capped : &p->helpers) : NULL, g);
+                for_job = tld__pool_sleep(p, s, run, g);
         }
-        if(s == &own){
+        if(!worker){
                 pthread_cond_destroy(&own.cond);
         }
         return g->failed ? TLD_FAIL : TLD_OK;
@@ -11548,16 +11529,15 @@ int tld_thread_pool_for(tld_thread_pool *p, int64_t start, int64_t end, tld_thre
         if(n > len){
                 n = len;
         }
+        /* one lock for all of it: the chunks are queued together, then waited for */
         pthread_mutex_lock(&p->lock);
         tld__pool_group_init(&g, p);
-        pthread_mutex_unlock(&p->lock);
         for(uint64_t i = 0; i < n && rc == TLD_OK; i++){
                 uint64_t size = len / n + (i < len % n ? 1 : 0);
-                rc = tld__pool_push(p, &g, func_ptr, data, tld__pool_offset(start, off),
-                                    tld__pool_offset(start, off + size));
+                rc = tld__pool_push_locked(p, &g, func_ptr, data, tld__pool_offset(start, off),
+                                           tld__pool_offset(start, off + size));
                 off += size;
         }
-        pthread_mutex_lock(&p->lock);
         if(tld__pool_group_wait_locked(&g) != TLD_OK){
                 rc = TLD_FAIL;
         }

@@ -2707,7 +2707,6 @@ A job: a worker of pool p calls func(p, data, start, end, thread_id), thread_id 
 [0, n_threads). start and end are passed through (e.g. a slice of an index range).
 While a job waits for a group (tld_thread_group_wait, tld_thread_pool_for), its worker
 may run other queued jobs, with the same thread_id, before the wait returns.
-tld_thread_pool_add takes this same type, spelled out.
 
 <a id="tld_thread_group"></a>
 
@@ -2753,11 +2752,10 @@ default when that is larger, so a job has the same stack on macOS as on Linux.
 ### `tld_thread_pool_add`
 
 ```c
-int tld_thread_pool_add(tld_thread_pool *p, void (*func_ptr)(tld_thread_pool*,void *,int64_t, int64_t,int), void *data, int64_t start, int64_t end);
+int tld_thread_pool_add(tld_thread_pool *p, tld_thread_job *func_ptr, void *data, int64_t start, int64_t end);
 ```
 
-Queue a job: a worker calls func_ptr(p, data, start, end, thread_id), thread_id in
-[0, n_threads). start and end are passed through (e.g. a slice of an index range).
+Queue a job: a worker calls func_ptr(p, data, start, end, thread_id) (tld_thread_job).
 The call wakes at most one worker. Thread-safe; may be called from inside a job. Once
 the pool has stopped (time limit or tld_thread_pool_stop_all) the job is refused:
 TLD_FAIL without a message, and data is still the caller's to free.

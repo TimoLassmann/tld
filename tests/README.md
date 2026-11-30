@@ -64,7 +64,8 @@ specification: the changed calls C2 to C5, groups G1 to G8, the parallel for F1 
 When more than one check runs, each runs in a child process of its own, so a crash, a
 hang or a sanitizer report fails that check and the others still run. A hang is a
 failure: after 30 s x SCALE (at least 30 s) the program names the check, or the benchmark
-workload, and exits.
+workload, and what the check was waiting for when it says, and exits. Several checks rely
+on this: a pool that breaks the rule they test leaves them waiting.
 
 On a big machine the same program takes a worker count and a size factor SCALE (every
 size times SCALE; the 1000-deep chain of `tree-chain` stays 1000 deep and is repeated

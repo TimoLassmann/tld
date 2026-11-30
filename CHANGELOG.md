@@ -38,8 +38,8 @@ times, and `tld_thread_pool_for` over uneven work 11.3 to 11.9 times.
   returns when all have run. It may be called inside jobs and inside another
   `tld_thread_pool_for`, and works on any int64 range, also beyond `INT32_MAX`, with a
   negative start or at the extremes.
-- `tld_thread_job`, the type of a job function. `tld_thread_pool_add` takes the same
-  type, spelled out, so existing code is unchanged.
+- `tld_thread_job`, the type of a job function. `tld_thread_pool_add` now declares its
+  job parameter with it; the type is the same, so existing code is unchanged.
 
 ### Changed
 

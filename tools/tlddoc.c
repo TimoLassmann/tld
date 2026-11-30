@@ -665,6 +665,7 @@ static int classify(item *it, const char *s)
                 return TLD_OK;
         }
         if(starts(s, "typedef ")){
+                const char *paren = NULL;
                 if(brace){
                         const char *close = strrchr(s, '}');
                         TLD__ASSERT(close != NULL, "Unbalanced braces in: %s", s);
@@ -681,9 +682,9 @@ static int classify(item *it, const char *s)
                         it->dkind = D_TYPE;
                         return item_name(it, name, "type");
                 }
-                if(strchr(s, '(')){
+                if((paren = strchr(s, '(')) != NULL){
                         /* a function type, typedef RET NAME(PARAMS); */
-                        TLD__RUN(ident_before(s, (int)(strchr(s, '(') - s), name, sizeof name));
+                        TLD__RUN(ident_before(s, (int)(paren - s), name, sizeof name));
                         it->dkind = D_TYPE;
                         return item_name(it, name, "type");
                 }
