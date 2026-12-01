@@ -2,7 +2,7 @@
 
 | Folder         | ctest names                         | What                                                        |
 |----------------|-------------------------------------|-------------------------------------------------------------|
-| `unit/`        | `unit-<module>`, `unit-doc`         | one program per library module (`unit_<module>.c`); `unit-doc` checks `tld_doc.h`: its corpus against `docs/tld.md` and `tld.h`, the search on fixed questions, the answer text and its byte budget, edge cases (built from the single headers) |
+| `unit/`        | `unit-<module>`, `unit-doc`, `tpool-bench-smoke` | one program per library module (`unit_<module>.c`; `unit-tpool` also holds the thread pool benchmark, run tiny by `tpool-bench-smoke`); `unit-doc` checks `tld_doc.h`: its corpus against `docs/tld.md` and `tld.h`, the search on fixed questions, the answer text and its byte budget, edge cases (built from the single headers) |
 | `regression/`  | `regress-<name>`                    | tests written when a bug was fixed (`regress_<name>.c`)     |
 | `integration/` | `int-kde`, `int-noise`, `single-header`, `single-header-strict`, `single-header-doc`, `single-header-doc-strict` | several modules together; the single-header `./tld.h` built in two translation units and in strict C11; a program using the single headers `tld_doc.h` and `tld.h` in two translation units, run and built in strict C11; `tld-ask-run` runs `examples/tld_ask.c` once |
 | `ai/`          | `ai-*`                              | the `ai_` calls of `tld.h` against `ai/mock_ollama.py`, driven by `ai/run.sh`; never contacts a real Ollama |
@@ -51,3 +51,39 @@ and `test_expect_errors_end()` (`test.h`): the library's `ERROR` lines are hidde
 prints how many (`expected  16 ERROR lines hidden`), `-vv` shows them. Anything else
 written meanwhile is still printed, and when the program exits or a sanitizer stops it
 inside such a block, everything captured is printed.
+
+## The thread pool on a big machine
+
+`unit-tpool` holds the thread pool's checks and its benchmark (`unit-tpool -h`,
+`unit-tpool list`). ctest runs every check at CI size on fixed small pools (4 workers, the
+fork-join and parallel-for checks also on 2, whatever the machine): a few seconds, most of
+it the waits of the time-limit checks, which count whole seconds. `tpool-bench-smoke` runs
+the benchmark tiny (`bench 1,2 0.05`) so that it keeps working. Each check is "existing"
+(behaviour today's pool has, which must not change) or "new" (a clause of the groups
+specification: the changed calls C2 to C5, groups G1 to G8, the parallel for F1 to F4).
+When more than one check runs, each runs in a child process of its own, so a crash, a
+hang or a sanitizer report fails that check and the others still run. A hang is a
+failure: after 30 s x SCALE (at least 30 s) the program names the check, or the benchmark
+workload, and what the check was waiting for when it says, and exits. Several checks rely
+on this: a pool that breaks the rule they test leaves them waiting.
+
+On a big machine the same program takes a worker count and a size factor SCALE (every
+size times SCALE; the 1000-deep chain of `tree-chain` stays 1000 deep and is repeated
+instead):
+
+```sh
+build/tests/unit-tpool check 192 20                       # every check on 192 workers, 20x sizes
+build/tests/unit-tpool check 192 50 tree-wide for-nested  # some checks, bigger
+build/tests/unit-tpool bench sweep 20 > tpool.tsv         # 1, 2, 4, ..., 128 and 192 workers
+build/tests/unit-tpool bench 1,96,192 100 tree for-uneven # some workloads, bigger
+```
+
+The benchmark prints one TSV row per workload and thread count on stdout, after `#` lines
+with the tld version, the date, the host and system, the online CPUs, the compiler and
+whether the build is optimised (benchmark a Release build). Every workload checks its
+checksum against the serial computation, so a benchmark run is also a correctness run: a
+mismatch prints a FAIL row and the exit status is 1. threads=1 is that serial computation
+(a pool has at least 2 workers); speedup is against it. `csw_per_job` is the process's
+context switches per job: on `ping` and `flat-empty` it shows how many workers one add
+wakes. At SCALE 1 a point takes 0.1 to 1 s on one thread and a sweep on a laptop under a
+minute; SCALE 10 to 100 suits a machine with 100 or more cores.
