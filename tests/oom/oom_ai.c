@@ -12,6 +12,10 @@ AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
 AI_SCALE(urg, "How urgent is this ticket?", URG)
 #define FIX(X) X(str, title, "One-line summary") X(str, steps, "What to change") X(num, risk, "Risk 0 to 1") X(bool, needs_db_change, "Schema change")
 AI_STRUCT(fix, FIX)
+#define ISSUE(X) X(str, title, "One-line summary") X(strs, tags, "Short tags")
+AI_STRUCT(issue, ISSUE)
+#define NOTES(X) X(strs, facts, "One fact per entry", 2, 2) X(nums, scores, "Scores", 1) X(list(issue), issues, "One entry per problem", 0, 2)
+AI_STRUCT(notes, NOTES)
 
 static const char *TICKET = "The app crashes on start since the update";
 
@@ -70,6 +74,31 @@ static int sc_fill_dyn(void)
         ai_reset();
         return ok ? 0 : 1;
 }
+static int sc_fill_list(void)
+{
+        struct notes n;
+        int rc = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &n, notes, "Read: %s", TICKET);
+        int ok = rc == TLD_OK && n.facts.n == 2 && n.facts.v[1] != NULL && n.scores.n == 2 && n.issues.n == 2 &&
+                 n.issues.v[1].title != NULL && n.issues.v[1].tags.n == 2;
+        /* a failure leaves the struct zeroed, never half filled */
+        if(rc != TLD_OK && (n.facts.n || n.facts.v || n.scores.v || n.issues.n || n.issues.v)) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+static int sc_fill_list_dyn(void)
+{
+        ai_field isf[] = {{.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
+                          {.name = "tags", .kind = AI_T_str, .list = 1, .desc = "Short tags"}};
+        ai_type ist = {.name = "issue", .f = isf, .n = 2};
+        ai_field f[] = {{.name = "facts", .kind = AI_T_str, .list = 1, .min = 2, .max = 2, .desc = "One fact per entry"},
+                        {.name = "scores", .kind = AI_T_num, .list = 1, .min = 1, .desc = "Scores"},
+                        {.name = "issues", .kind = AI_T_rec, .list = 1, .of = &ist, .max = 2, .desc = "One entry per problem"}};
+        ai_type t = {.name = "notes", .f = f, .n = 3};
+        const char *j = ai_fill_dyn_with(AI_OPTS(.max_retries = AI_I(0)), &t, "Read: %s", TICKET);
+        int ok = j != NULL;
+        ai_reset();
+        return ok ? 0 : 1;
+}
 static int sc_choose_dyn(void)
 {
         ai_label L[] = {{"bug", "A software defect"}, {"billing", "Payments and refunds"}};
@@ -113,6 +142,8 @@ static const struct oom_scenario scenarios[] = {
         {"yesno", sc_yesno, "ai_yesno with a JSON state", CACHE_WARNING, 0},
         {"fill", sc_fill, "ai_fill_with (AI_STRUCT)", CACHE_WARNING, 0},
         {"fill_dyn", sc_fill_dyn, "ai_fill_dyn_with (run-time ai_type)", CACHE_WARNING, 0},
+        {"fill_list", sc_fill_list, "ai_fill_with, list members (AI_STRUCT)", CACHE_WARNING, 0},
+        {"fill_list_dyn", sc_fill_list_dyn, "ai_fill_dyn_with, list members", CACHE_WARNING, 0},
         {"choose_dyn", sc_choose_dyn, "ai_choose_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"rate_dyn", sc_rate_dyn, "ai_rate_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"embed", sc_embed, "ai_embed_all", CACHE_WARNING, 0},

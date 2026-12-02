@@ -41,7 +41,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [ai: program-set defaults](#mod-ai-program-set-defaults): 3 symbols
 - [ai: plain calls](#mod-ai-plain-calls): 4 symbols
 - [ai: embeddings](#mod-ai-embeddings): 9 symbols
-- [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 6 symbols
+- [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 10 symbols
 - [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label): 1 symbol
 - [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale): 1 symbol
 - [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes): 6 symbols
@@ -174,12 +174,12 @@ and const: valid until that object changes or is freed; never write through them
 or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
 and refuses to grow past that.
 
-What the ai_* calls return (strings, vectors and the strings in an AI_STRUCT) belongs
-to the library: it is const, so the compiler warns when it is passed to free(). It
-stays valid until ai_reset() or exit, which means memory grows with every call. A
-program that calls in a loop should call ai_reset() each round, once it has used or
-copied that round's results. When 100000 values are kept without an ai_reset(), the
-library prints a warning to stderr.
+What the ai_* calls return (strings, vectors, and the strings and lists in an
+AI_STRUCT) belongs to the library: it is const, so the compiler warns when it is
+passed to free(). It stays valid until ai_reset() or exit, which means memory grows
+with every call. A program that calls in a loop should call ai_reset() each round,
+once it has used or copied that round's results. When 100000 values are kept
+without an ai_reset(), the library prints a warning to stderr.
 
 <a id="sec-threads"></a>
 
@@ -1629,14 +1629,21 @@ embeddings, where a tree (tld_kdtree_nn_search) saves nothing.
 
 ## ai: typed structs filled by an LLM
 
-<a id="ai_kind"></a><a id="ai_field"></a><a id="ai_type"></a><a id="ai_label"></a><a id="ai_labels"></a>
+<a id="ai_kind"></a><a id="ai_type"></a><a id="ai_field"></a><a id="ai_label"></a><a id="ai_labels"></a>
 
-### `ai_kind`, `ai_field`, `ai_type`, `ai_label`, `ai_labels`
+### `ai_kind`, `ai_type`, `ai_field`, `ai_label`, `ai_labels`
 
 ```c
-typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool } ai_kind;
-typedef struct { const char *name; ai_kind kind; size_t off; const char *desc; } ai_field;
-typedef struct { const char *name; size_t size; const ai_field *f; int n; } ai_type;
+typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool, AI_T_rec } ai_kind;
+typedef struct ai_type ai_type;
+typedef struct {
+    const char *name; ai_kind kind; size_t off; const char *desc;
+    int list;                         /* 1 = a list of kind */
+    const ai_type *of;                /* AI_T_rec: the record each element is */
+    const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
+    int min, max;                     /* a list: fewest and most entries, 0 = no bound */
+} ai_field;
+struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
 typedef struct { const char *name; const char *question; const ai_label *labels; int n; } ai_labels;
 ```
@@ -1647,6 +1654,26 @@ with its labels (ai_labels). AI_STRUCT, AI_CHOICE and AI_SCALE make them at comp
 time; a program that learns its schemas at run time (from a file, say) fills them
 itself and passes them to ai_fill_dyn, ai_choose_dyn and ai_rate_dyn. size and off
 place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them.
+
+A member with .list set is a list of any length, also empty, of values of its kind.
+AI_T_rec, a record, is the kind of a list of records only: .list is set and .of is the
+record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_type
+in a constant; leave it 0. min and max bound the number of entries of a list, 0
+meaning no bound (see AI_STRUCT).
+
+<a id="ai_strs"></a><a id="ai_nums"></a><a id="ai_ints"></a><a id="ai_bools"></a>
+
+### `ai_strs`, `ai_nums`, `ai_ints`, `ai_bools`
+
+```c
+typedef struct { int n; const char *const *v; } ai_strs;
+typedef struct { int n; const double *v; } ai_nums;
+typedef struct { int n; const long *v; } ai_ints;
+typedef struct { int n; const int *v; } ai_bools;
+```
+
+The list members of an AI_STRUCT: n values at v, v NULL when n is 0. Library memory
+until ai_reset(), like the strings; never free them.
 
 <a id="AI_STRUCT"></a>
 
@@ -1663,6 +1690,45 @@ X(kind, member, "description") entries; kind is str (const char *), num (double)
 ```c
 #define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
 AI_STRUCT(fix, FIX)      // struct fix { const char *title; double risk; };
+```
+
+A member can be a list: the model decides how many entries it has, none included.
+The kinds strs, nums, ints and bools are lists of the four kinds above (ai_strs,
+ai_nums, ai_ints, ai_bools), and list(T) is a list of struct T, an AI_STRUCT defined
+earlier: its type is struct T_list { int n; const struct T *v; }, which every
+AI_STRUCT(T, ...) defines. A list's description says what one entry is. Records in a
+list may hold lists themselves.
+
+```c
+#define ISSUE(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
+AI_STRUCT(issue, ISSUE)  // struct issue, and struct issue_list
+#define NOTES(X) X(strs, facts, "One short factual statement per entry") \
+                 X(list(issue), issues, "One entry per problem")
+AI_STRUCT(notes, NOTES)  // struct notes { ai_strs facts; struct issue_list issues; };
+struct notes s;
+if (ai_fill(&s, notes, "Read this ticket:\n%s", "The app crashes on start") == TLD_OK) {
+    for (int i = 0; i < s.facts.n; i++) puts(s.facts.v[i]);
+    for (int i = 0; i < s.issues.n; i++)
+        printf("%s (risk %.1f)\n", s.issues.v[i].title, s.issues.v[i].risk);
+}
+```
+
+A list entry takes two more numbers, X(kind, member, "description", min, max): the
+fewest and the most entries the list may have, 0 or left out meaning no bound. They
+reach the model in the schema (minItems, maxItems), and a reply with a list outside
+them does not fit: it is retried, as a wrong type is. Bounds on a member that is not
+a list, a negative bound and min > max do not compile. A minimum makes the model
+write that many entries whatever the text holds: asked for at least 4 problems in a
+text with 2, it invents 2. Set one only when the entries are sure to exist.
+
+```c
+#define TOP(X) X(strs, facts, "The most important facts, one per entry", 1, 3) \
+               X(strs, people, "Every person named", 0, 10)                    \
+               X(strs, places, "Every place named")
+AI_STRUCT(top, TOP)      // facts: 1 to 3 entries, people: at most 10, places: any
+struct top s;
+if (ai_fill(&s, top, "Read:\n%s", "Ada Lovelace was born in London.") == TLD_OK)
+    printf("%d facts, %d people, %d places\n", s.facts.n, s.people.n, s.places.n);
 ```
 
 <a id="mod-ai-decisions-pick-one-label"></a>
@@ -1739,8 +1805,8 @@ AI_SCALE(urgency, "How urgent is this?", URGENCY)
 ai_fill(&s, T, fmt, ...): ask the LLM to fill s, a struct T made by AI_STRUCT, for the
 printf-style task fmt. The struct's JSON schema is appended to the prompt; a reply
 that does not fit is retried (o->retries, default 2 extra attempts). TLD_OK on success, TLD_FAIL
-on failure with s zeroed. Strings in s are library memory until ai_reset(); never free
-them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options.
+on failure with s zeroed. Strings and lists in s are library memory until ai_reset();
+never free them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options.
 
 <a id="ai_choose"></a><a id="ai_choose_with"></a>
 
@@ -1786,13 +1852,16 @@ const char *ai_fill_dyn_with(const ai_opts *o, const ai_type *t, const char *fmt
 ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai_type
 the program filled (size and each off are ignored); the result is the reply, checked
 against t, as compact JSON text: one object with exactly t's members, in t's order,
-typed as declared (str a string, num a number, int an integer, bool true/false).
+typed as declared (str a string, num a number, int an integer, bool true/false; a
+list member an array of them, or of objects for a list of records).
 Library memory until ai_reset(); NULL on failure. The text can be passed on as the
 state of a decision, which sends it as JSON. Retries as ai_fill does.
 
 Checked before anything is sent (AI_EARG): t->name and every member name are
 non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are
-distinct; every kind is one of ai_kind.
+distinct; every kind is one of ai_kind; an AI_T_rec member is a list with .of set, and
+its record passes the same checks and does not contain itself; min and max are 0 on a
+member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound).
 
 ```c
 ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
@@ -1800,6 +1869,12 @@ ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"}
 ai_type t = { .name = "fix", .f = f, .n = 2 };
 const char *j = ai_fill_dyn(&t, "Propose a fix for:\n%s", "The app crashes on start");
 // j: {"title":"...","risk":0.2}, or NULL
+// a list of strings, and a list of the record above
+ai_field g[] = { {.name = "facts", .kind = AI_T_str, .list = 1, .max = 5, .desc = "One fact per entry"},
+                 {.name = "fixes", .kind = AI_T_rec, .list = 1, .of = &t, .desc = "Proposed fixes"} };
+ai_type u = { .name = "notes", .f = g, .n = 2 };
+const char *k = ai_fill_dyn(&u, "Read this ticket:\n%s", "The app crashes on start");
+// k: {"facts":["...","..."],"fixes":[{"title":"...","risk":0.2}]}, or NULL
 ```
 
 ai_fill_dyn_with(o, t, fmt, ...) takes per-call options, as ai_fill_with.
@@ -2892,6 +2967,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 
 | Symbol | Kind | Module |
 |---|---|---|
+| [`ai_bools`](#ai_bools) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_CHOICE`](#AI_CHOICE) | macro | [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label) |
 | [`ai_choose`](#ai_choose) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
 | [`ai_choose_dyn`](#ai_choose_dyn) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
@@ -2925,11 +3001,13 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`AI_I`](#AI_I) | macro | [ai: options](#mod-ai-options) |
 | [`ai_i`](#ai_i) | type | [ai: options](#mod-ai-options) |
 | [`ai_info`](#ai_info) | type | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_ints`](#ai_ints) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_kind`](#ai_kind) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_label`](#ai_label) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_labels`](#ai_labels) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_last`](#ai_last) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
 | [`ai_nearest`](#ai_nearest) | function | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_nums`](#ai_nums) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_OK`](#AI_OK) | constant | [ai](#mod-ai) |
 | [`AI_OPTS`](#AI_OPTS) | macro | [ai: options](#mod-ai-options) |
 | [`ai_opts`](#ai_opts) | type | [ai: options](#mod-ai-options) |
@@ -2945,10 +3023,12 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_row`](#ai_row) | macro | [ai: embeddings](#mod-ai-embeddings) |
 | [`AI_SCALE`](#AI_SCALE) | macro | [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale) |
 | [`ai_status`](#ai_status) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_strs`](#ai_strs) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_STRUCT`](#AI_STRUCT) | macro | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_T_bool`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_T_int`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_T_num`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`AI_T_rec`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_T_str`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_text`](#ai_text) | function | [ai: plain calls](#mod-ai-plain-calls) |
 | [`ai_text_with`](#ai_text_with) | function | [ai: plain calls](#mod-ai-plain-calls) |

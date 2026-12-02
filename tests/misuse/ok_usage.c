@@ -1,6 +1,10 @@
 /* The correct forms of everything the err_ and warn_ files get wrong: must compile
  * without a warning, so the failures above are not caused by the setup. */
 #include "tld.h"
+/* list bounds: on lists only, 0 <= min <= max, 0 or left out for no bound */
+#define NOTES(X) X(str, title, "One-line summary") X(strs, facts, "One fact per entry", 1, 3) \
+                 X(nums, scores, "Scores", 2) X(ints, years, "Years", 0, 5) X(bools, flags, "Flags", 2, 2)
+AI_STRUCT(notes, NOTES)
 void f(const char *text, int n, tld_hash *h);
 void f(const char *text, int n, tld_hash *h)
 {

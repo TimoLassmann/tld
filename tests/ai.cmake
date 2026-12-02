@@ -23,6 +23,10 @@ ai_program(ai-arena ai/arena.c)
 add_test(NAME ai-arena COMMAND ai-arena)
 ai_program(ai-nearest ai/nearest.c)
 add_test(NAME ai-nearest COMMAND ai-nearest)
+# list members of AI_STRUCT and ai_fill_dyn, without a server (run.sh json runs it
+# against the mock too)
+ai_program(ai-list ai/list.c)
+add_test(NAME ai-list COMMAND ai-list)
 ai_program(oom-ai ${CMAKE_CURRENT_SOURCE_DIR}/oom/oom_ai.c)
 
 set(AI_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/ai/run.sh)

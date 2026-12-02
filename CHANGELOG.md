@@ -1,5 +1,61 @@
 # Changelog
 
+## Lists in structs filled by an LLM (unreleased)
+
+`ai_fill` and `ai_fill_dyn` can ask for lists: the model decides how many entries a
+list has, none included.
+
+### Added
+
+- `AI_STRUCT` kinds `strs`, `nums`, `ints` and `bools`: a member that is a list of
+  strings, numbers, integers or booleans, of type `ai_strs`, `ai_nums`, `ai_ints` or
+  `ai_bools` (`{ int n; const T *v; }`).
+- `AI_STRUCT` kind `list(T)`: a member that is a list of `struct T`, an `AI_STRUCT`
+  defined earlier. Its type is `struct T_list { int n; const struct T *v; }`, which
+  every `AI_STRUCT(T, ...)` now defines. Records in a list may hold lists themselves.
+- `ai_field` has five new members, after the existing ones: `.list` (the member is a
+  list of its kind), `.of` (the record of a list of records, kind `AI_T_rec`), `.of_fn`
+  (used by `AI_STRUCT`), and `.min` and `.max` (below). `ai_fill_dyn` returns list
+  members as JSON arrays.
+- Bounds on the length of a list: `X(kind, member, "description", min, max)`, 0 or left
+  out meaning no bound, and `.min` and `.max` in `ai_field`. They reach the model as
+  `minItems` and `maxItems`, written only when set, so a schema without bounds is as
+  before. In `AI_STRUCT`, bounds on a member that is not a list, a negative bound and
+  min above max are compile errors; `ai_fill_dyn` refuses them with `AI_EARG`. A
+  minimum makes the model write that many entries whatever the text holds.
+- A reply whose list does not fit is `AI_ESCHEMA` and is retried like any other; the
+  message names the place, e.g. `notes.issues[1].risk missing or wrong type` or
+  `notes.facts: 1 entries, at least 2 needed`.
+- `ai_fill_dyn` refuses (`AI_EARG`) a record member that is not a list or has no `.of`,
+  and a record that contains itself.
+
+### Changed
+
+- A name `T_list` is taken for every `AI_STRUCT(T, ...)`: a program with its own
+  `struct T_list` no longer compiles.
+- An `ai_field` written without member names (`{"title", AI_T_str, 0, "..."}`) still
+  compiles, with a missing-initializer warning under `-Wextra`.
+- Lists, like strings, are library memory until `ai_reset()`, and each list and each
+  string in it counts as one kept result for the warning at 100000.
+
+### Tests and tools
+
+- `ai-list` (new): the schemas sent for lists, replies unpacked into a struct and into
+  JSON, 13 kinds of reply that do not fit, and 6 refused descriptions, with no server;
+  for bounds, the schema, lists at, below and above their bounds, and 5 refused
+  descriptions.
+  `ai-json` runs it against the mock: `ai_fill` and `ai_fill_dyn` send the same
+  request, the JSON is accepted as the state of a decision, and a rerun is answered
+  from the cache. It also checks a retry for the first time: with replies whose lists
+  are below their minimum, `ai_fill` fails without retries and succeeds with them,
+  sending the same request each time.
+- `misuse-rejected` has three programs with wrong list bounds that must not compile.
+- `ai-oom` sweeps `ai_fill` and `ai_fill_dyn` with list members and bounds;
+  `ai-compile` and `fuzz-ai` use every list kind and bounds.
+- `tests/ai/mock_ollama.py` answers array schemas with two entries, or as many as
+  `minItems` and `maxItems` allow; `--misfit-first N` makes its first N replies to a
+  schema have empty lists.
+
 ## Thread pool groups and a parallel for (unreleased)
 
 A job can now add jobs and wait for them (fork-join) without blocking a worker, and an

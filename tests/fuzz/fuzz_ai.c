@@ -1,7 +1,10 @@
 /* Reply decoding of the ai module: chunked bodies, JSON replies, struct unpacking, cache lines. */
 #define TLD_IMPLEMENTATION
 #include "tld.h"
-#define F(X) X(str, name, "") X(num, score, "") X(int, count, "") X(bool, ok, "")
+#define E(X) X(str, name, "") X(ints, ids, "", 0, 3)
+AI_STRUCT(el, E)
+#define F(X) X(str, name, "") X(num, score, "") X(int, count, "") X(bool, ok, "") \
+             X(strs, tags, "", 1) X(nums, xs, "") X(bools, flags, "", 0, 2) X(list(el), els, "", 1, 4)
 AI_STRUCT(fz, F)
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         if (n < 1 || n > 1 << 16) return 0;
@@ -19,12 +22,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
                 }
         } else if (mode == 2) {
                 /* both unpacking paths on the same reply: into a struct (ai_fill) and into
-                   a JSON object (ai_fill_dyn); the struct's strings are freed either way */
+                   a JSON object (ai_fill_dyn); the struct's strings and lists are in the
+                   bag and freed either way. A struct that was filled is read to its end. */
                 struct fz x; const ai_type *t = fz__type();
                 tld_json_obj *jo = NULL;
-                ai__unpack(&x, NULL, t, s);
-                ai__free_strs(&x, t);
-                if (ai__unpack(NULL, &jo, t, s) == 0) tld_json_obj_free(jo);
+                ai__bag bag = {0};
+                if (ai__unpack(&x, NULL, t, s, &bag) == 0) {
+                        size_t sum = strlen(x.name);
+                        for (int i = 0; i < x.tags.n; i++) sum += strlen(x.tags.v[i]);
+                        for (int i = 0; i < x.xs.n; i++) sum += x.xs.v[i] > 0;
+                        for (int i = 0; i < x.flags.n; i++) sum += (size_t)x.flags.v[i];
+                        for (int i = 0; i < x.els.n; i++) {
+                                sum += strlen(x.els.v[i].name);
+                                for (int k = 0; k < x.els.v[i].ids.n; k++) sum += x.els.v[i].ids.v[k] > 0;
+                        }
+                        (void)sum;
+                }
+                ai__bag_free(&bag);
+                if (ai__unpack(NULL, &jo, t, s, NULL) == 0) tld_json_obj_free(jo);
         } else {
                 if (!ai__cache) tld_hash_alloc(&ai__cache, 64);
                 tld_strbuf *l = NULL; tld_strbuf_alloc(&l, (int)n + 1); tld_strbuf_append(l, s);

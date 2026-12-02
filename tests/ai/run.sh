@@ -240,6 +240,54 @@ assert dec[0] == dec[1], "choose requests differ"
 assert dec[3] == dec[4], "rate requests differ"
 EOF2
     check "run-time descriptions send the same requests as the macros" $? "logged requests differ"
+
+    start_mock ls 0.93
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/ls.cache limit 60 "$B/ai-list" mock >"$T/ls.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "lists: ai_fill and ai_fill_dyn with list members" $? "$(cat "$T/ls.txt")"
+    l1=$(reqs ls)
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/ls.cache limit 60 "$B/ai-list" mock >"$T/ls2.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(reqs ls)" = "$l1" ]
+    check "lists: a rerun replays the lists from the cache" $? "rc=$rc new requests=$(( $(reqs ls) - l1 )) $(cat "$T/ls2.txt")"
+    "$PY" - "$T/ls.log" <<'EOF3'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: ")]
+chat = [r for r in reqs if "messages" in r]
+dec = [r for r in reqs if "questions" in r]
+# ai_fill, ai_fill_dyn, then the decision on the JSON; the rerun sent nothing
+assert len(chat) == 2 and len(dec) == 1, (len(chat), len(dec))
+assert chat[0]["format"] == chat[1]["format"], "list schemas differ"
+assert chat[0]["messages"] == chat[1]["messages"], "list prompts differ"
+p = chat[0]["format"]["properties"]
+assert p["facts"] == {"type": "array", "items": {"type": "string"},
+                      "description": "One fact per entry"}, p["facts"]
+assert p["issues"]["type"] == "array" and p["issues"]["description"] == "One entry per problem"
+it = p["issues"]["items"]
+assert it["type"] == "object" and it["required"] == ["title", "risk", "tags"], it
+assert it["properties"]["tags"]["items"] == {"type": "string"}, it
+assert json.dumps(chat[0]["format"], separators=(",", ":")) in chat[0]["messages"][-1]["content"], \
+    "the prompt does not carry the schema"
+st = dec[0]["state"]
+assert isinstance(st, dict) and len(st["issues"]) == 2 and st["facts"] == ["mock facts 1", "mock facts 2"], st
+EOF3
+    check "lists: array schemas reach the server, the JSON reaches a decision" $? "logged requests differ"
+
+    start_mock rt 0.93 --misfit-first 2
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/rt.cache limit 60 "$B/ai-list" retry >"$T/rt.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "list bounds: a list below its minimum fails, and is retried" $? "$(cat "$T/rt.txt")"
+    "$PY" - "$T/rt.log" <<'EOF4'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: ")]
+# no retries: one request; then the default retries: a second misfit and the reply that fits
+assert len(reqs) == 3, len(reqs)
+assert reqs[0] == reqs[1] == reqs[2], "a retry changed the request"
+p = reqs[0]["format"]["properties"]
+assert (p["facts"]["minItems"], p["facts"]["maxItems"]) == (2, 3), p["facts"]
+assert p["ids"]["minItems"] == 1 and "maxItems" not in p["ids"], p["ids"]
+assert p["xs"]["maxItems"] == 2 and "minItems" not in p["xs"], p["xs"]
+assert (p["tags"]["minItems"], p["tags"]["maxItems"]) == (1, 2), p["tags"]
+assert "minItems" not in p["any"] and "maxItems" not in p["any"], p["any"]
+EOF4
+    check "list bounds: minItems and maxItems reach the server, a retry repeats the request" $? "logged requests differ"
 }
 
 group_cache() {

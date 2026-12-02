@@ -112,12 +112,12 @@ and const: valid until that object changes or is freed; never write through them
 or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
 and refuses to grow past that.
 
-What the ai_* calls return (strings, vectors and the strings in an AI_STRUCT) belongs
-to the library: it is const, so the compiler warns when it is passed to free(). It
-stays valid until ai_reset() or exit, which means memory grows with every call. A
-program that calls in a loop should call ai_reset() each round, once it has used or
-copied that round's results. When 100000 values are kept without an ai_reset(), the
-library prints a warning to stderr.
+What the ai_* calls return (strings, vectors, and the strings and lists in an
+AI_STRUCT) belongs to the library: it is const, so the compiler warns when it is
+passed to free(). It stays valid until ai_reset() or exit, which means memory grows
+with every call. A program that calls in a loop should call ai_reset() each round,
+once it has used or copied that round's results. When 100000 values are kept
+without an ai_reset(), the library prints a warning to stderr.
 
 ## Threads
 

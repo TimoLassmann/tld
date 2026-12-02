@@ -104,12 +104,12 @@
  *   or free them. Sizes are int-based: a string buffer holds at most INT32_MAX - 1 bytes
  *   and refuses to grow past that.
  *
- *   What the ai_* calls return (strings, vectors and the strings in an AI_STRUCT) belongs
- *   to the library: it is const, so the compiler warns when it is passed to free(). It
- *   stays valid until ai_reset() or exit, which means memory grows with every call. A
- *   program that calls in a loop should call ai_reset() each round, once it has used or
- *   copied that round's results. When 100000 values are kept without an ai_reset(), the
- *   library prints a warning to stderr.
+ *   What the ai_* calls return (strings, vectors, and the strings and lists in an
+ *   AI_STRUCT) belongs to the library: it is const, so the compiler warns when it is
+ *   passed to free(). It stays valid until ai_reset() or exit, which means memory grows
+ *   with every call. A program that calls in a loop should call ai_reset() each round,
+ *   once it has used or copied that round's results. When 100000 values are kept
+ *   without an ai_reset(), the library prints a warning to stderr.
  *
  * THREADS
  *   Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*
@@ -1205,10 +1205,23 @@ TLD_API int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
  * with its labels (ai_labels). AI_STRUCT, AI_CHOICE and AI_SCALE make them at compile
  * time; a program that learns its schemas at run time (from a file, say) fills them
  * itself and passes them to ai_fill_dyn, ai_choose_dyn and ai_rate_dyn. size and off
- * place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them. */
-typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool } ai_kind;
-typedef struct { const char *name; ai_kind kind; size_t off; const char *desc; } ai_field;
-typedef struct { const char *name; size_t size; const ai_field *f; int n; } ai_type;
+ * place members in a C struct and are used only by ai_fill; ai_fill_dyn ignores them.
+ *
+ * A member with .list set is a list of any length, also empty, of values of its kind.
+ * AI_T_rec, a record, is the kind of a list of records only: .list is set and .of is the
+ * record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_type
+ * in a constant; leave it 0. min and max bound the number of entries of a list, 0
+ * meaning no bound (see AI_STRUCT). */
+typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool, AI_T_rec } ai_kind;
+typedef struct ai_type ai_type;
+typedef struct {
+    const char *name; ai_kind kind; size_t off; const char *desc;
+    int list;                         /* 1 = a list of kind */
+    const ai_type *of;                /* AI_T_rec: the record each element is */
+    const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
+    int min, max;                     /* a list: fewest and most entries, 0 = no bound */
+} ai_field;
+struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
 typedef struct { const char *name; const char *question; const ai_label *labels; int n; } ai_labels;
 
@@ -1219,8 +1232,46 @@ typedef struct { const char *name; const char *question; const ai_label *labels;
 #define AI__CT_num  double
 #define AI__CT_int  long
 #define AI__CT_bool int
-#define AI__DECL(t, n, d)  AI__CT_##t n;
-#define AI__FIELD(t, n, d) { #n, AI_T_##t, offsetof(S, n), d },
+
+/* The list members of an AI_STRUCT: n values at v, v NULL when n is 0. Library memory
+ * until ai_reset(), like the strings; never free them. */
+typedef struct { int n; const char *const *v; } ai_strs;
+typedef struct { int n; const double *v; } ai_nums;
+typedef struct { int n; const long *v; } ai_ints;
+typedef struct { int n; const int *v; } ai_bools;
+
+/* The kind of an AI_STRUCT entry is pasted onto AI__CT_ (the member's C type) and
+ * AI__K_ (its ai_kind, whether it is a list, and the function that gives the record of
+ * a list element). list(T) leaves (T) behind the pasted name, which makes it the call
+ * of a macro: AI__CT_list(T) and AI__K_list(T). */
+#define AI__CT_strs    ai_strs
+#define AI__CT_nums    ai_nums
+#define AI__CT_ints    ai_ints
+#define AI__CT_bools   ai_bools
+#define AI__CT_list(T) struct T##_list
+#define AI__K_str      AI_T_str, 0, 0
+#define AI__K_num      AI_T_num, 0, 0
+#define AI__K_int      AI_T_int, 0, 0
+#define AI__K_bool     AI_T_bool, 0, 0
+#define AI__K_strs     AI_T_str, 1, 0
+#define AI__K_nums     AI_T_num, 1, 0
+#define AI__K_ints     AI_T_int, 1, 0
+#define AI__K_bools    AI_T_bool, 1, 0
+#define AI__K_list(T)  AI_T_rec, 1, T##__type
+#define AI__DECL(t, n, ...)  AI__CT_##t n;
+/* An entry's arguments after the member are the description and, optionally, min and
+ * max: three zeros are added behind them and the first three taken, so what is not
+ * given is 0. AI__FIELD makes the entry's ai_field; AI__BOUND checks its bounds when
+ * the program is compiled. */
+#define AI__FIELD(t, n, ...) AI__FIELD1(#n, offsetof(S, n), AI__K_##t, __VA_ARGS__, 0, 0, 0)
+#define AI__FIELD1(name, off, ...) AI__FIELD2(name, off, __VA_ARGS__)
+#define AI__FIELD2(name, off, k, l, fn, d, mn, mx, ...) { name, k, off, d, l, NULL, fn, mn, mx },
+#define AI__BOUND(t, n, ...) AI__BOUND1(#n, AI__K_##t, __VA_ARGS__, 0, 0, 0)
+#define AI__BOUND1(name, ...) AI__BOUND2(name, __VA_ARGS__)
+#define AI__BOUND2(name, k, l, fn, d, mn, mx, ...)                                        \
+    _Static_assert((l) || (!(mn) && !(mx)), "AI_STRUCT: min and max are for lists: " name); \
+    _Static_assert((mn) >= 0 && (mx) >= 0 && (!(mx) || (mn) <= (mx)),                     \
+                   "AI_STRUCT: list bounds need 0 <= min <= max: " name);
 
 /* AI_STRUCT(name, FIELDS) defines struct name for ai_fill. FIELDS is an X-macro of
  * X(kind, member, "description") entries; kind is str (const char *), num (double), int
@@ -1228,11 +1279,48 @@ typedef struct { const char *name; const char *question; const ai_label *labels;
  *
  *   #define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
  *   AI_STRUCT(fix, FIX)      // struct fix { const char *title; double risk; };
+ *
+ * A member can be a list: the model decides how many entries it has, none included.
+ * The kinds strs, nums, ints and bools are lists of the four kinds above (ai_strs,
+ * ai_nums, ai_ints, ai_bools), and list(T) is a list of struct T, an AI_STRUCT defined
+ * earlier: its type is struct T_list { int n; const struct T *v; }, which every
+ * AI_STRUCT(T, ...) defines. A list's description says what one entry is. Records in a
+ * list may hold lists themselves.
+ *
+ *   #define ISSUE(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
+ *   AI_STRUCT(issue, ISSUE)  // struct issue, and struct issue_list
+ *   #define NOTES(X) X(strs, facts, "One short factual statement per entry") \
+ *                    X(list(issue), issues, "One entry per problem")
+ *   AI_STRUCT(notes, NOTES)  // struct notes { ai_strs facts; struct issue_list issues; };
+ *   struct notes s;
+ *   if (ai_fill(&s, notes, "Read this ticket:\n%s", "The app crashes on start") == TLD_OK) {
+ *       for (int i = 0; i < s.facts.n; i++) puts(s.facts.v[i]);
+ *       for (int i = 0; i < s.issues.n; i++)
+ *           printf("%s (risk %.1f)\n", s.issues.v[i].title, s.issues.v[i].risk);
+ *   }
+ *
+ * A list entry takes two more numbers, X(kind, member, "description", min, max): the
+ * fewest and the most entries the list may have, 0 or left out meaning no bound. They
+ * reach the model in the schema (minItems, maxItems), and a reply with a list outside
+ * them does not fit: it is retried, as a wrong type is. Bounds on a member that is not
+ * a list, a negative bound and min > max do not compile. A minimum makes the model
+ * write that many entries whatever the text holds: asked for at least 4 problems in a
+ * text with 2, it invents 2. Set one only when the entries are sure to exist.
+ *
+ *   #define TOP(X) X(strs, facts, "The most important facts, one per entry", 1, 3) \
+ *                  X(strs, people, "Every person named", 0, 10)                    \
+ *                  X(strs, places, "Every place named")
+ *   AI_STRUCT(top, TOP)      // facts: 1 to 3 entries, people: at most 10, places: any
+ *   struct top s;
+ *   if (ai_fill(&s, top, "Read:\n%s", "Ada Lovelace was born in London.") == TLD_OK)
+ *       printf("%d facts, %d people, %d places\n", s.facts.n, s.people.n, s.places.n);
  */
 #define AI_STRUCT(name, FIELDS)                                               \
     struct name { FIELDS(AI__DECL) };                                         \
+    struct name##_list { int n; const struct name *v; };                      \
     AI__FN const ai_type *name##__type(void) {                                \
         typedef struct name S;                                                \
+        FIELDS(AI__BOUND)                                                     \
         static const ai_field f[] = { FIELDS(AI__FIELD) };                    \
         static const ai_type t = { #name, sizeof(S), f,                       \
                                    (int)(sizeof f / sizeof f[0]) };           \
@@ -1321,8 +1409,8 @@ typedef struct { const char *name; const char *question; const ai_label *labels;
 /* ai_fill(&s, T, fmt, ...): ask the LLM to fill s, a struct T made by AI_STRUCT, for the
  * printf-style task fmt. The struct's JSON schema is appended to the prompt; a reply
  * that does not fit is retried (o->retries, default 2 extra attempts). TLD_OK on success, TLD_FAIL
- * on failure with s zeroed. Strings in s are library memory until ai_reset(); never free
- * them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options. */
+ * on failure with s zeroed. Strings and lists in s are library memory until ai_reset();
+ * never free them. ai_fill_with(o, &s, T, fmt, ...) takes per-call options. */
 #define ai_fill(out, T, ...) \
     (AI__LITERAL(__VA_ARGS__), ai__fill(AI__CHECK(out, T), T##__type(), NULL, __VA_ARGS__))
 #define ai_fill_with(o, out, T, ...) \
@@ -1347,19 +1435,28 @@ typedef struct { const char *name; const char *question; const ai_label *labels;
 /* ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai_type
  * the program filled (size and each off are ignored); the result is the reply, checked
  * against t, as compact JSON text: one object with exactly t's members, in t's order,
- * typed as declared (str a string, num a number, int an integer, bool true/false).
+ * typed as declared (str a string, num a number, int an integer, bool true/false; a
+ * list member an array of them, or of objects for a list of records).
  * Library memory until ai_reset(); NULL on failure. The text can be passed on as the
  * state of a decision, which sends it as JSON. Retries as ai_fill does.
  *
  * Checked before anything is sent (AI_EARG): t->name and every member name are
  * non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are
- * distinct; every kind is one of ai_kind.
+ * distinct; every kind is one of ai_kind; an AI_T_rec member is a list with .of set, and
+ * its record passes the same checks and does not contain itself; min and max are 0 on a
+ * member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound).
  *
  *   ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
  *                    {.name = "risk",  .kind = AI_T_num, .desc = "Risk 0 to 1"} };
  *   ai_type t = { .name = "fix", .f = f, .n = 2 };
  *   const char *j = ai_fill_dyn(&t, "Propose a fix for:\n%s", "The app crashes on start");
  *   // j: {"title":"...","risk":0.2}, or NULL
+ *   // a list of strings, and a list of the record above
+ *   ai_field g[] = { {.name = "facts", .kind = AI_T_str, .list = 1, .max = 5, .desc = "One fact per entry"},
+ *                    {.name = "fixes", .kind = AI_T_rec, .list = 1, .of = &t, .desc = "Proposed fixes"} };
+ *   ai_type u = { .name = "notes", .f = g, .n = 2 };
+ *   const char *k = ai_fill_dyn(&u, "Read this ticket:\n%s", "The app crashes on start");
+ *   // k: {"facts":["...","..."],"fixes":[{"title":"...","risk":0.2}]}, or NULL
  *
  * ai_fill_dyn_with(o, t, fmt, ...) takes per-call options, as ai_fill_with. */
 TLD_API const char *ai_fill_dyn(const ai_type *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -7148,17 +7245,53 @@ const char *(ai_text)(const char *fmt, ...) {
 
 /* ai: structs */
 
-static tld_json_obj *ai__schema(const ai_type *t) {
+/* The record a list-of-records member holds: .of, or what AI_STRUCT's of_fn gives. */
+static const ai_type *ai__of(const ai_field *f) {
+    return f->of ? f->of : f->of_fn ? f->of_fn() : NULL;
+}
+
+static tld_json_obj *ai__schema(const ai_type *t);
+
+/* The schema of one member: {"type", "description"}; for a list also "items" and, when
+ * they are set, "minItems" and "maxItems". */
+static tld_json_obj *ai__schema_field(const ai_field *f) {
     static const char *js[] = {"string", "number", "integer", "boolean"};
+    tld_json_obj *p = NULL, *items = NULL;
+    int rc;
+    if (!f->list) {
+        rc = ai__put(&p, TLD_JSTR("type", js[f->kind]));
+    } else {
+        if (f->kind == AI_T_rec) {
+            if (!(items = ai__schema(ai__of(f)))) return NULL;
+            rc = 0;
+        } else {
+            rc = ai__put(&items, TLD_JSTR("type", js[f->kind]));
+        }
+        if (!rc) rc = ai__put(&p, TLD_JSTR("type", "array"));
+        if (!rc) {
+            rc = ai__put(&p, TLD_JOBJ("items", items));
+            items = NULL;
+        }
+        tld_json_obj_free(items);
+        if (!rc && f->min > 0) rc = ai__put(&p, TLD_JINT("minItems", f->min));
+        if (!rc && f->max > 0) rc = ai__put(&p, TLD_JINT("maxItems", f->max));
+    }
+    if (!rc) rc = ai__put(&p, TLD_JSTR("description", f->desc ? f->desc : ""));
+    if (rc) {
+        tld_json_obj_free(p);
+        return NULL;
+    }
+    return p;
+}
+
+static tld_json_obj *ai__schema(const ai_type *t) {
     tld_json_obj *s = NULL, *props = NULL;
     tld_json_arr *req = NULL;
     int rc = ai__put(&s, TLD_JSTR("type", "object"));
     if (!rc && tld_json_obj_alloc(&props) != TLD_OK) rc = ai__nomem();
     for (int i = 0; !rc && i < t->n; i++) {
-        tld_json_obj *p = NULL;
-        rc = ai__put(&p, TLD_JSTR("type", js[t->f[i].kind])) ||
-             ai__put(&p, TLD_JSTR("description", t->f[i].desc ? t->f[i].desc : ""));
-        if (rc && p) tld_json_obj_free(p);
+        tld_json_obj *p = ai__schema_field(&t->f[i]);
+        if (!p) rc = -1;
         if (!rc) rc = ai__put(&props, TLD_JOBJ(t->f[i].name, p));
         if (!rc) rc = ai__push(&req, TLD_JSTR(NULL, t->f[i].name));
     }
@@ -7179,63 +7312,202 @@ static tld_json_obj *ai__schema(const ai_type *t) {
     return s;
 }
 
+/* The allocations made while one reply is unpacked into a struct (strings and list
+ * arrays): all move into the arena when the reply fits, all are freed when it does not. */
+typedef struct { void **p; size_t n, cap; } ai__bag;
+
+/* Takes ownership of p (NULL: an allocation that failed). On failure frees p and
+ * returns NULL (AI_ENOMEM). */
+static void *ai__bag_add(ai__bag *b, void *p) {
+    if (p && b->n == b->cap) {
+        size_t cap = b->cap ? 2 * b->cap : 16;
+        void **q = realloc(b->p, cap * sizeof *q);
+        if (!q) {
+            free(p);
+            p = NULL;
+        } else {
+            b->p = q;
+            b->cap = cap;
+        }
+    }
+    if (!p) {
+        ai__nomem();
+        return NULL;
+    }
+    return b->p[b->n++] = p;
+}
+
+static void ai__bag_free(ai__bag *b) {
+    for (size_t i = 0; i < b->n; i++) free(b->p[i]);
+    free(b->p);
+    *b = (ai__bag){0};
+}
+
+/* Move everything into the arena. On failure (-1) part of it may be there already, to
+ * be freed by ai_reset(), and the rest is freed. */
+static int ai__bag_keep(ai__bag *b) {
+    int rc = 0;
+    for (size_t i = 0; i < b->n; i++)
+        if (!ai__keep(b->p[i])) rc = -1;
+    b->n = 0;
+    ai__bag_free(b);
+    return rc;
+}
+
+/* One JSON value v as a str, num, int or bool. With dst, write the C value there (a
+ * string is copied into bag); without, add it to the object *jo under key, or to the
+ * array *ja. 0, 1 when v is not of that kind, -1 on failure. */
+static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *bag,
+                      tld_json_obj **jo, tld_json_arr **ja, const char *key) {
+    tld_json_decoration d;
+    double x;
+    long l;
+    int b;
+    switch (kind) {
+    case AI_T_str:
+        if (v->type != TLD_JSON_STR || !v->value.str) return 1;
+        if (dst) {
+            char *c = ai__bag_add(bag, strdup(TLD_STR(v->value.str)));
+            if (!c) return -1;
+            *(const char **)dst = c;
+            return 0;
+        }
+        d = TLD_JSTR(key, TLD_STR(v->value.str));
+        break;
+    case AI_T_num:
+        if (v->type == TLD_JSON_DBL) x = v->value.d_num;
+        else if (v->type == TLD_JSON_INT) x = (double)v->value.i_num;
+        else return 1;
+        if (dst) {
+            *(double *)dst = x;
+            return 0;
+        }
+        d = TLD_JNUM(key, x);
+        break;
+    case AI_T_int:
+        if (v->type == TLD_JSON_INT) {
+            l = (long)v->value.i_num;
+        } else if (v->type == TLD_JSON_DBL) { /* an integer outside int32_t */
+            x = v->value.d_num;
+            if (!isfinite(x) || x != floor(x) || x < (double)LONG_MIN || x >= -(double)LONG_MIN)
+                return 1;
+            l = (long)x;
+        } else {
+            return 1;
+        }
+        if (dst) {
+            *(long *)dst = l;
+            return 0;
+        }
+        d = TLD_JINT(key, l);
+        break;
+    case AI_T_bool:
+        if (v->type != TLD_JSON_BOOL_TRUE && v->type != TLD_JSON_BOOL_FALSE) return 1;
+        b = v->type == TLD_JSON_BOOL_TRUE;
+        if (dst) {
+            *(int *)dst = b;
+            return 0;
+        }
+        d = TLD_JBOOL(key, b);
+        break;
+    default:
+        return 1;
+    }
+    return jo ? ai__put(jo, d) : ai__push(ja, d);
+}
+
+static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
+                          ai__bag *bag, const char *path);
+
+/* The list member f from the JSON value v; path names the member in messages. With dst
+ * (the member in a struct), write n and a new array of the elements; without, add the
+ * checked array to *jo. 0, 1 when v is not an array, -1 on failure (an element that
+ * does not fit, or a number of entries outside f's bounds, is AI_ESCHEMA). */
+static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
+                           tld_json_obj **jo, ai__bag *bag, const char *path) {
+    static const size_t size[] = {sizeof(char *), sizeof(double), sizeof(long), sizeof(int)};
+    if (v->type != TLD_JSON_ARR || !v->value.arr) return 1;
+    const tld_json_arr *a = v->value.arr;
+    if (f->min > 0 && a->n < f->min)
+        return ai__fail(AI_ESCHEMA, "%s: %d entries, at least %d needed", path, a->n, f->min);
+    if (f->max > 0 && a->n > f->max)
+        return ai__fail(AI_ESCHEMA, "%s: %d entries, at most %d allowed", path, a->n, f->max);
+    const ai_type *sub = f->kind == AI_T_rec ? ai__of(f) : NULL;
+    size_t es = sub ? sub->size : size[f->kind];
+    tld_json_arr *ja = NULL;
+    char *items = NULL;
+    int rc = 0;
+    if (dst && a->n > 0 && !(items = ai__bag_add(bag, calloc((size_t)a->n, es)))) return -1;
+    for (int i = 0; i < a->n && !rc; i++) {
+        const tld_json_val *e = a->v[i];
+        void *ed = items ? items + (size_t)i * es : NULL;
+        if (!sub) {
+            rc = ai__scalar(f->kind, e, ed, bag, NULL, &ja, NULL);
+            if (rc > 0) rc = ai__fail(AI_ESCHEMA, "%s[%d] has the wrong type", path, i);
+            continue;
+        }
+        char p[256];
+        snprintf(p, sizeof p, "%s[%d]", path, i);
+        tld_json_obj *eo = NULL;
+        if (e->type != TLD_JSON_OBJ || !e->value.obj)
+            rc = ai__fail(AI_ESCHEMA, "%s is not an object", p);
+        else
+            rc = ai__unpack_rec(sub, e->value.obj, ed, dst ? NULL : &eo, bag, p);
+        if (!rc && !dst) rc = ai__push(&ja, TLD_JOBJ(NULL, eo));
+    }
+    if (!rc && dst) { /* every list type is an int and a pointer, as ai_strs */
+        ai_strs l = {a->n, (const char *const *)(void *)items};
+        memcpy(dst, &l, sizeof l);
+    } else if (!rc) {
+        if (!ja && tld_json_arr_alloc(&ja) != TLD_OK) rc = ai__nomem(); /* an empty list */
+        if (!rc) {
+            rc = ai__put(jo, TLD_JARR(f->name, ja));
+            ja = NULL;
+        }
+    }
+    tld_json_arr_free(ja);
+    return rc;
+}
+
+/* Check the object j against t; path names it in messages. With out (t->size zeroed
+ * bytes), write the members into it. Without out, set *jo to a new object holding
+ * exactly t's members, in t's order (the caller frees it). 0 or -1. */
+static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
+                          ai__bag *bag, const char *path) {
+    tld_json_obj *res = NULL;
+    int rc = 0;
+    for (int i = 0; i < t->n && !rc; i++) {
+        const ai_field *f = &t->f[i];
+        void *dst = out ? (char *)out + f->off : NULL;
+        tld_json_val *v = NULL;
+        char p[256];
+        snprintf(p, sizeof p, "%s.%s", path, f->name);
+        if (tld__json_path_resolve(j, f->name, &v) != TLD_OK || !v) rc = 1;
+        else if (f->list) rc = ai__unpack_list(f, v, dst, &res, bag, p);
+        else rc = ai__scalar(f->kind, v, dst, bag, &res, NULL, f->name);
+        if (rc > 0) rc = ai__fail(AI_ESCHEMA, "%s missing or wrong type", p);
+    }
+    if (rc) tld_json_obj_free(res);
+    else if (!out) *jo = res;
+    return rc;
+}
+
 /* Check the reply text against t. With out (a scratch struct of t->size bytes), write
- * the members into it: strings are malloc'd, and the caller frees them on failure and
- * moves them into the arena on success. Without out, set *jo to a new object holding
- * exactly t's members, in t's order (the caller frees it). */
-static int ai__unpack(void *out, tld_json_obj **jo, const ai_type *t, const char *text) {
-    tld_json_obj *j = NULL, *res = NULL;
+ * the members into it: its strings and list arrays are new allocations in bag, which
+ * the caller frees on failure and moves into the arena on success. Without out, set *jo
+ * to a new object holding exactly t's members, in t's order (the caller frees it). */
+static int ai__unpack(void *out, tld_json_obj **jo, const ai_type *t, const char *text,
+                      ai__bag *bag) {
+    tld_json_obj *j = NULL;
     if (out) memset(out, 0, t->size);
     if (ai__parse(text, &j)) {
         if (ai__t_st == AI_OK || ai__t_st == AI_EPARSE)
             ai__fail(AI_EPARSE, "%s: reply is not a JSON object", t->name);
         return -1;
     }
-    int rc = 0;
-    for (int i = 0; i < t->n && !rc; i++) {
-        const ai_field *f = &t->f[i];
-        char *dst = out ? (char *)out + f->off : NULL;
-        const char *s;
-        double d;
-        int64_t v;
-        int b, bad = 0;
-        switch (f->kind) {
-        case AI_T_str:
-            if (tld_json_get_str(j, f->name, &s) != TLD_OK) bad = 1;
-            else if (!dst) rc = ai__put(&res, TLD_JSTR(f->name, s));
-            else if (!(*(const char **)dst = strdup(s))) rc = ai__nomem();
-            break;
-        case AI_T_num:
-            if (tld_json_get_num(j, f->name, &d) != TLD_OK) bad = 1;
-            else if (!dst) rc = ai__put(&res, TLD_JNUM(f->name, d));
-            else *(double *)dst = d;
-            break;
-        case AI_T_int:
-            if (tld_json_get_int(j, f->name, &v) != TLD_OK || v < LONG_MIN || v > LONG_MAX) bad = 1;
-            else if (!dst) rc = ai__put(&res, TLD_JINT(f->name, (long)v));
-            else *(long *)dst = (long)v;
-            break;
-        case AI_T_bool:
-            if (tld_json_get_bool(j, f->name, &b) != TLD_OK) bad = 1;
-            else if (!dst) rc = ai__put(&res, TLD_JBOOL(f->name, b));
-            else *(int *)dst = b;
-            break;
-        }
-        if (bad) rc = ai__fail(AI_ESCHEMA, "%s.%s missing or wrong type", t->name, f->name);
-    }
+    int rc = ai__unpack_rec(t, j, out, jo, bag, t->name);
     tld_json_obj_free(j);
-    if (rc) tld_json_obj_free(res);
-    else if (jo) *jo = res;
     return rc;
-}
-
-static void ai__free_strs(void *s, const ai_type *t) {
-    for (int i = 0; i < t->n; i++)
-        if (t->f[i].kind == AI_T_str) {
-            const char **p = (const char **)((char *)s + t->f[i].off);
-            free((void *)*p);
-            *p = NULL;
-        }
 }
 
 /* The work of ai_fill and ai_fill_dyn, between ai__enter and ai__leave: ask for t with
@@ -7252,6 +7524,7 @@ static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai
     tld_strbuf *sch_txt = NULL, *jtxt = NULL;
     char *prompt = NULL;
     void *tmp = NULL;
+    ai__bag bag = {0};
     int rc = -1;
     if (!sch || ai__dump(sch, &sch_txt, 0)) goto out;
     size_t pn = strlen(task) + (size_t)sch_txt->len + 64;
@@ -7272,19 +7545,14 @@ static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai
         ai__begin();
         char *r = ai__chat(o, prompt, fmt_copy);
         if (r) {
-            rc = ai__unpack(tmp, out ? NULL : &jo, t, r);
-            if (rc && tmp) ai__free_strs(tmp, t);
+            rc = ai__unpack(tmp, out ? NULL : &jo, t, r, &bag);
+            if (rc) ai__bag_free(&bag);
         }
         free(r);
         if (ai__t_st == AI_ENOMEM) break;
     }
-    if (!rc && out) { /* move the strings into the arena; the struct is complete */
-        for (int i = 0; i < t->n; i++)
-            if (t->f[i].kind == AI_T_str) {
-                const char **p = (const char **)((char *)tmp + t->f[i].off);
-                if (!ai__keep((void *)*p)) rc = -1;
-                if (rc) *p = NULL;
-            }
+    if (!rc && out) { /* the struct is complete: its strings and lists go to the arena */
+        rc = ai__bag_keep(&bag);
         if (!rc) memcpy(out, tmp, t->size);
     } else if (!rc) {
         char *s = NULL;
@@ -7296,6 +7564,7 @@ out:
     free(task);
     free(prompt);
     free(tmp);
+    ai__bag_free(&bag);
     tld_strbuf_free(sch_txt);
     tld_strbuf_free(jtxt);
     tld_json_obj_free(sch);
@@ -7332,28 +7601,45 @@ static int ai__name_ok(const char *s) {
     return 1;
 }
 
-static int ai__check_type(const ai_type *t) {
+/* A record being checked and the records that contain it, innermost first. */
+typedef struct ai__nest { const ai_type *t; const struct ai__nest *up; } ai__nest;
+
+static int ai__check_type(const ai_type *t, const ai__nest *up) {
     if (!t) return ai__fail(AI_EARG, "ai_fill_dyn: NULL type");
     if (!ai__name_ok(t->name))
         return ai__fail(AI_EARG, "ai_fill_dyn: bad type name '%.40s'", t->name ? t->name : "(null)");
+    for (const ai__nest *a = up; a; a = a->up)
+        if (a->t == t) return ai__fail(AI_EARG, "%s: a record cannot contain itself", t->name);
     if (t->n < 1 || !t->f) return ai__fail(AI_EARG, "%s: no members", t->name);
+    const ai__nest here = {t, up};
     for (int i = 0; i < t->n; i++) {
         const ai_field *f = &t->f[i];
         if (!ai__name_ok(f->name))
             return ai__fail(AI_EARG, "%s: bad member name '%.40s'", t->name,
                             f->name ? f->name : "(null)");
-        if ((int)f->kind < (int)AI_T_str || (int)f->kind > (int)AI_T_bool)
+        if ((int)f->kind < (int)AI_T_str || (int)f->kind > (int)AI_T_rec)
             return ai__fail(AI_EARG, "%s.%s: unknown kind %d", t->name, f->name, (int)f->kind);
         for (int k = 0; k < i; k++)
             if (!strcmp(t->f[k].name, f->name))
                 return ai__fail(AI_EARG, "%s: member '%s' appears twice", t->name, f->name);
+        if (!f->list && (f->min || f->max))
+            return ai__fail(AI_EARG, "%s.%s: min and max are for lists", t->name, f->name);
+        if (f->min < 0 || f->max < 0 || (f->max && f->min > f->max))
+            return ai__fail(AI_EARG, "%s.%s: list bounds need 0 <= min <= max, not %d and %d",
+                            t->name, f->name, f->min, f->max);
+        if (f->kind == AI_T_rec) {
+            if (!f->list || !ai__of(f))
+                return ai__fail(AI_EARG, "%s.%s: a record member needs .list = 1 and .of",
+                                t->name, f->name);
+            if (ai__check_type(ai__of(f), &here)) return -1;
+        }
     }
     return 0;
 }
 
 static const char *ai__fill_dyn_v(const ai_opts *o, const ai_type *t, const char *fmt,
                                   va_list ap) {
-    if (ai__check_type(t)) return NULL;
+    if (ai__check_type(t, NULL)) return NULL;
     if (!fmt) {
         ai__fail(AI_EARG, "ai_fill_dyn: NULL format");
         return NULL;
