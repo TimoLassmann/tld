@@ -1,0 +1,18 @@
+diff -ruN pre/src/kdtree/tld-kdtree.c post/src/kdtree/tld-kdtree.c
+--- pre/src/kdtree/tld-kdtree.c	2026-11-22 10:26:48
++++ post/src/kdtree/tld-kdtree.c	2026-12-01 20:37:48
+@@ -146,6 +146,14 @@
+ 
+ int kdtree_build(kdtree *t, double **x,uint32_t* ids, int n, int size)
+ {
++        if(t->root != NULL){
++                /* the tree already holds points: add to them. Building a new root here
++                   would hide every earlier point from the searches. */
++                for(int i = 0; i < n; i++){
++                        RUN(kdtree_insert(t, x[i], ids[i], size));
++                }
++                return OK;
++        }
+         t->depth = 0;
+         RUN(rebuild(t, &t->root, x,ids, n, size));
+         if(size > t->vec_len ){

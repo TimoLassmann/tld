@@ -1,0 +1,12 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 15:27:48
+@@ -281,7 +281,7 @@
+                                         tld_append(r->key[r->n], TLD_STR(n->key[i]));
+                                         tld_json_val_copy(r->v[r->n], n->v[i]);
+                                         r->n++;
+-                                        tld_json_obj_chk_space(n);
++                                        tld_json_obj_chk_space(r);
+                                         break;
+                                 }
+                         }

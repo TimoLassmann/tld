@@ -1,0 +1,14 @@
+diff -ruN pre/src/tpool/tpool.c post/src/tpool/tpool.c
+--- pre/src/tpool/tpool.c	2026-11-22 10:26:48
++++ post/src/tpool/tpool.c	2026-12-01 15:21:56
+@@ -197,6 +197,10 @@
+ 
+         if(p){
+                 pthread_mutex_lock(&p->lock);
++                /* run the queued jobs before the workers are stopped */
++                while(!p->stop && (p->n_working != 0 || work_queue_haswork(p->work))){
++                        pthread_cond_wait(&p->working_cond, &p->lock);
++                }
+                 LOG_MSG("Did %d jobs", p->n_jobs_processed);
+                 /* p->n_work = 0; */
+                 p->stop = 1;

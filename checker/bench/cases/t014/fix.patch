@@ -1,0 +1,12 @@
+diff -ruN pre/src/logsum/tld-logsum.c post/src/logsum/tld-logsum.c
+--- pre/src/logsum/tld-logsum.c	2026-11-22 10:26:48
++++ post/src/logsum/tld-logsum.c	2026-12-01 15:21:37
+@@ -87,7 +87,7 @@
+         }else if (a == 0.0 || b == 0 || (absa + absb < min)){
+                 ret = d < (DBL_EPSILON * min);
+         }else{
+-                ret = d / MACRO_MIN((absa+absb), min) < DBL_EPSILON;
++                ret = d / MACRO_MIN((absa+absb), DBL_MAX) < DBL_EPSILON;
+         }
+         return ret;
+ }

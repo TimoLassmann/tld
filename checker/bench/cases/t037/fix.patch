@@ -1,0 +1,20 @@
+diff -ruN pre/src/kdtree/tld-kdtree.c post/src/kdtree/tld-kdtree.c
+--- pre/src/kdtree/tld-kdtree.c	2026-11-22 10:26:48
++++ post/src/kdtree/tld-kdtree.c	2026-12-01 21:57:25
+@@ -55,6 +55,7 @@
+         uint32_t l_id = 0;
+         int n = t->yard->n_node;
+ 
++        ASSERT(n > 0, "Search of an empty tree");
+         for(int i = 0; i < n;i++){
+                 t->fptr_cmp(x, t->yard->nodes[i]->p, t->vec_len,&d);
+                 if(d < min_d){
+@@ -65,6 +66,8 @@
+ 
+         *id = l_id;
+         return OK;
++ERROR:
++        return FAIL;
+ }
+ 
+ int kdtree_nn_search(kdtree *t, double *x, uint32_t *id)

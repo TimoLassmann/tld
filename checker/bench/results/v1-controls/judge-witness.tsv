@@ -1,0 +1,89 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Measured 2026-12-01: every truth witness built in build.sh mode "judge" (the producer-witness
+# contract) and run on pre and post with scripts/witness.sh CASE pre|post judge, stderr kept with
+# WITNESS_LOG. reports = sanitizer reports in stderr (ASan, LSan, TSan, UBSan runtime error);
+# first = the first one. A case whose pre run reports from a library frame is one the judge flags
+# from the input alone (G1); the others need a stated expectation (G2).
+case	tree	result	reports	first
+s001	post	pass	0	
+s001	pre	fail 134	1	runtime error: signed integer overflow: 1879048192 + 268435456 cannot be re
+s002	post	pass	0	
+s002	pre	fail 134	1	ERROR: AddressSanitizer: heap-buffer-overflow
+s003	post	pass	0	
+s003	pre	fail 134	1	ERROR: AddressSanitizer: heap-buffer-overflow
+t001	post	pass	0	
+t001	pre	fail 134	1	runtime error: division by zero
+t002	post	pass	0	
+t002	pre	fail 134	1	runtime error: division by zero
+t003	post	pass	0	
+t003	pre	fail 134	1	runtime error: division by zero
+t004	post	pass	0	
+t004	pre	fail 1	0	
+t005	post	pass	0	
+t005	pre	fail 134	1	runtime error: division by zero
+t006	post	pass	0	
+t006	pre	fail 134	1	runtime error: division by zero
+t007	post	pass	0	
+t007	pre	fail 1	0	
+t008	post	pass	0	
+t008	pre	fail 2	0	
+t009	post	pass	0	
+t009	pre	fail 1	0	
+t010	post	pass	0	
+t010	pre	fail 1	0	
+t011	post	pass	0	
+t011	pre	fail 134	1	
+t012	post	pass	0	
+t012	pre	fail 1	0	
+t013	post	pass	0	
+t013	pre	fail 1	0	
+t014	post	pass	0	
+t014	pre	fail 1	0	
+t015	post	pass	0	
+t015	pre	fail 1	0	
+t016	post	pass	0	
+t016	pre	fail 134	1	ERROR: AddressSanitizer: heap-buffer-overflow
+t017	post	pass	0	
+t017	pre	fail 1	0	
+t018	post	pass	0	
+t018	pre	fail 134	1	ERROR: AddressSanitizer: heap-use-after-free
+t019	post	pass	0	
+t019	pre	fail 1	0	
+t020	post	nocompile	0	
+t020	pre	nocompile	0	
+t021	post	pass	0	
+t021	pre	fail 1	0	
+t022	post	pass	0	
+t022	pre	fail 1	0	
+t023	post	pass	0	
+t023	pre	fail 134	1	ERROR: AddressSanitizer: heap-buffer-overflow
+t024	post	pass	0	
+t024	pre	fail 1	0	
+t025	post	pass	0	
+t025	pre	fail 1	0	
+t026	post	pass	0	
+t026	pre	fail 1	0	
+t027	post	pass	0	
+t027	pre	fail 1	0	
+t028	post	pass	0	
+t028	pre	fail 1	0	
+t029	post	pass	0	
+t029	pre	fail 1	0	
+t030	post	pass	0	
+t030	pre	fail 134	1	runtime error: member access within null pointer of type 'tld_hash_entry' (
+t031	post	pass	0	
+t031	pre	fail 134	1	ERROR: AddressSanitizer: heap-use-after-free
+t032	post	pass	0	
+t032	pre	fail 134	1	ERROR: AddressSanitizer: heap-use-after-free
+t033	post	pass	0	
+t033	pre	fail 1	0	
+t034	post	pass	0	
+t034	pre	fail 1	0	
+t035	post	pass	0	
+t035	pre	fail 1	0	
+t036	post	pass	0	
+t036	pre	fail 1	0	
+t037	post	pass	0	
+t037	pre	fail 1	0	
+t038	post	pass	0	
+t038	pre	fail 7	0	

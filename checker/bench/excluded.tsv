@@ -1,0 +1,17 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written. Candidates that are not cases in v0, with the reason. csv = a row of
+# scratch/checker/tld_fixed_bugs.csv (tld's 39 fixed bugs).
+candidate	source	status	reason
+csv 3	tld-history	excluded	galloc sized 2D data by pointer size: at 8a82377 galloc is only instantiated for types no wider than a pointer on 64-bit, so the defect cannot show on this machine (latent). s003 imitates it.
+csv 4	tld-history	not done	kdtree OOM during rebalance: needs an OOM-injection witness on a later snapshot.
+csv 5	tld-history	not done	template ignored a failed allocation: needs an OOM-injection witness.
+csv 7	tld-history	not done	JSON builders returned the container on failure, leaked children, stuck at size 1: needs a later snapshot (fixed twice, 0c26ef5 and 07af69d) and OOM injection.
+csv 8	tld-history	excluded	tld_ai cache-write OOM double free: the witness needs the mock Ollama server and a snapshot after 7d28e45 (design question 3).
+csv 9	tld-history	excluded	tld_ai chunked decoder wrapped on 32-bit: needs a 32-bit build and the mock server (design question 4). s002 imitates it.
+csv 11 (bias)	tld-history	excluded	rng_int modulo bias: the bias of a 64-bit modulo is about 1e-19 per value, below what any witness can measure; the interval part of row 11 is case t010.
+csv 19 (kdtree, qnorm)	tld-history	excluded	the kdtree and qnorm comparators are static and have no effect visible through the public API at 8a82377; the sort comparators are case t009.
+csv 37	tld-history	excluded	realpath undeclared under -std=c11: glibc only (macOS declares it), so the case cannot run on this machine (design question 4).
+csv 38	tld-history	excluded	tld_ai OOM while parsing JSON reported as not JSON: mock server (design question 3).
+csv 39	tld-history	excluded	tld_ai assorted review fixes: mock server (design question 3).
+probes b03 b04 b06-b23 b25 b27	seeded	not taken	the 02 probes whose class already has a real case in dev; the design adds seeded cases only where a class has none (section 3, Mix). Converted: b01 (s001), b02 (s002), b05 (s003). b24 (errno) became the real case t038. b26 (realpath) needs glibc.
+source (b) external projects	external	not done	v0 is dev only; external real bugs are for the held-out split (design section 9).

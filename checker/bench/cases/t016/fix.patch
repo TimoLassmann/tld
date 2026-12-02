@@ -1,0 +1,13 @@
+diff -ruN pre/src/data/bitfield.c post/src/data/bitfield.c
+--- pre/src/data/bitfield.c	2026-11-22 10:26:48
++++ post/src/data/bitfield.c	2026-12-01 15:21:47
+@@ -24,6 +24,9 @@
+                         count += _tl_bitfield_popcount_branchless(b1->m[i] ^ b2->m[i]);
+                 }
+         }else{
++                if(mask->len != b1->len || mask->alloc_len < len){
++                        ERROR_MSG("mask and bitfields have different lengths");
++                }
+                 for(int i = 0; i <  len; i++){
+                         count += _tl_bitfield_popcount_branchless((b1->m[i] ^ b2->m[i]) & mask->m[i]);
+                 }

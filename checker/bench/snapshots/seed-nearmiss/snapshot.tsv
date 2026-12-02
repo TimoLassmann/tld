@@ -1,0 +1,16 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+id	seed-nearmiss
+source	tree
+origin	seeded near-miss negative written for this bench (Claude Opus 5.5, claude-opus-5-5, session 318b4fe8, 2026-12-01); the tree is in snapshots/seed-nearmiss/tree
+role	negative
+licence	MIT
+licence_file	COPYING
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+note	correct code shaped like real tld bugs: wrap by mask with a checked power-of-two capacity; variance and mean that fail for n < 2 and n = 0 (rows 15-17); a log that may be appended to itself, handled (row 2); a comparator that returns 0 for equal values (row 19); NaN input refused (row 12); checked allocations with full cleanup (row 30); free of NULL accepted silently (row 36)
+tu	sampler.c
+include	.
+cflags	-std=c11
+libs	-lm
+libfile	sampler.c
+libfile	sampler.h
+test	test_sampler.c

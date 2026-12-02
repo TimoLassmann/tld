@@ -1,0 +1,64 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 20:37:48
+@@ -43,9 +43,29 @@
+ 
+ tld_json_obj *json_obj_add_multiple(tld_json_obj *obj, tld_json_decoration *kvs, int count)
+ {
++        tld_json_obj *in = obj;
+         for (int i = 0; i < count; i++) {
+-
+                 if(kvs[i].value == NULL){
++                        if(kvs[i].type == VAL_OBJ || kvs[i].type == VAL_ARR){
++                                /* a nested JSON_OBJ / JSON_ARR returns NULL only when it
++                                   failed: this build fails too. The later nested entries
++                                   were built for this call and are freed; a container made
++                                   by this call goes with them. */
++                                for (int j = i + 1; j < count; j++) {
++                                        if(kvs[j].value == NULL){
++                                                continue;
++                                        }
++                                        if(kvs[j].type == VAL_OBJ){
++                                                tld_json_obj_free((tld_json_obj*)kvs[j].value);
++                                        }else if(kvs[j].type == VAL_ARR){
++                                                tld_json_arr_free((tld_json_arr*)kvs[j].value);
++                                        }
++                                }
++                                if(in == NULL){
++                                        tld_json_obj_free(obj);
++                                }
++                                return NULL;
++                        }
+                         continue;
+                 }
+                 switch (kvs[i].type) {
+@@ -134,8 +154,29 @@
+ 
+ tld_json_arr *json_arr_add_multiple(tld_json_arr *arr, tld_json_decoration *kvs, int count)
+ {
++        tld_json_arr *in = arr;
+         for (int i = 0; i < count; i++) {
+                 if(kvs[i].value == NULL){
++                        if(kvs[i].type == VAL_OBJ || kvs[i].type == VAL_ARR){
++                                /* a nested JSON_OBJ / JSON_ARR returns NULL only when it
++                                   failed: this build fails too. The later nested entries
++                                   were built for this call and are freed; a container made
++                                   by this call goes with them. */
++                                for (int j = i + 1; j < count; j++) {
++                                        if(kvs[j].value == NULL){
++                                                continue;
++                                        }
++                                        if(kvs[j].type == VAL_OBJ){
++                                                tld_json_obj_free((tld_json_obj*)kvs[j].value);
++                                        }else if(kvs[j].type == VAL_ARR){
++                                                tld_json_arr_free((tld_json_arr*)kvs[j].value);
++                                        }
++                                }
++                                if(in == NULL){
++                                        tld_json_arr_free(arr);
++                                }
++                                return NULL;
++                        }
+                         continue;
+                 }
+                 switch (kvs[i].type) {

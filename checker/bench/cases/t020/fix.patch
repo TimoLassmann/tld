@@ -1,0 +1,13 @@
+diff -ruN pre/src/core/tld-core.c post/src/core/tld-core.c
+--- pre/src/core/tld-core.c	2026-11-22 10:26:48
++++ post/src/core/tld-core.c	2026-12-01 15:35:43
+@@ -15,6 +15,9 @@
+ tld_internal void verror(FILE* f_ptr, const char *format,  va_list argp);
+ 
+ tld_internal int get_time(char* time_ptr, int size);
++/* Not declared in any header. It used to be a global symbol named error(), which
++   collides with glibc's error(3) when linking statically; it is internal now. */
++tld_internal void error(const char *format, ...) __attribute__((unused));
+ 
+ void tld_heading(uint8_t level, const char *format, ...)
+ {

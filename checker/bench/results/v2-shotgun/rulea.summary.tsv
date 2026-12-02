@@ -1,0 +1,4 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# rulea.tsv had more than 5000 rows: verdict counts only (kept in the work directory, not here)
+verdict	pairs
+no-match	132946

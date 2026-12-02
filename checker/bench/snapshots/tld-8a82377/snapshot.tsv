@@ -1,0 +1,42 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+id	tld-8a82377
+source	git 8a82377
+origin	https://github.com/TimoLassmann/tld commit 8a82377 (22 Nov 2026), the common parent of the fix commits c32e9c2, 5ff5cb2, 6cd70b9 and 99232b8
+role	positive
+licence	MIT
+licence_file	COPYING
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+tu	src/tld.c
+include	src
+cflags	-std=c11 -DHAVE_PTHREAD
+libs	-lm -lpthread
+libfile	src/*/*.c
+libfile	src/*/*.h
+libfile	src/tld.c
+libfile	src/tld.h
+test	tests/itests/kde_itest.c
+test	tests/itests/noise.c
+test	tests/utests/unit_align.c
+test	tests/utests/unit_auc.c
+test	tests/utests/unit_bitfield.c
+test	tests/utests/unit_core.c
+test	tests/utests/unit_hash.c
+test	tests/utests/unit_json.c
+test	tests/utests/unit_kdtree.c
+test	tests/utests/unit_logsum.c
+test	tests/utests/unit_misc.c
+test	tests/utests/unit_names.c
+test	tests/utests/unit_pearson.c
+test	tests/utests/unit_qnorm.c
+test	tests/utests/unit_rng.c
+test	tests/utests/unit_shuffle.c
+test	tests/utests/unit_sigmoid.c
+test	tests/utests/unit_sort.c
+test	tests/utests/unit_stats.c
+test	tests/utests/unit_str.c
+test	tests/utests/unit_template.c
+test	tests/utests/unit_tests.c
+test	tests/utests/unit_timing.c
+test	tests/utests/unit_tpool.c
+fuzz	json
+fuzz	template

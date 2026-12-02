@@ -1,0 +1,22 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written; frozen before any control or checker ran on this case.
+id	s003
+source	seeded
+origin	seeded module snapshots/seed-matrix, written for this bench; the good version is pre + fix.patch
+licence	MIT
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+author	model: Claude Opus 5.5 (claude-opus-5-5), session 318b4fe8, 2026-12-01
+fixed_date	2026-12-01
+csv_row	-
+split	dev
+pre	seed-matrix
+fix	fix.patch
+fix_origin	written
+witness	witness.c
+cause	local logic
+kind	mem-bounds
+contract	documented
+platform	any
+threads	no
+expected	grid_alloc sizes the data block by the pointer size instead of elem_size, so grids of elements wider than a pointer are under-allocated and the last rows lie past the block (the project test uses double and int only, which fit).
+imitates	tld CSV row 3: 2D galloc sized data by pointer size not element size

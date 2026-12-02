@@ -1,0 +1,68 @@
+diff -ruN pre/src/kdtree/tld-kdtree.c post/src/kdtree/tld-kdtree.c
+--- pre/src/kdtree/tld-kdtree.c	2026-11-22 10:26:48
++++ post/src/kdtree/tld-kdtree.c	2026-12-01 20:35:06
+@@ -24,7 +24,7 @@
+         int vec_len;
+ };
+ 
+-int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id);
++int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id, int depth);
+ 
+ int kdyard_node_get(struct kdyard *y, kd_node **ret);
+ int kdyard_snode_get(struct kdyard *y, kd_node **ret);
+@@ -70,24 +70,21 @@
+ int kdtree_nn_search(kdtree *t, double *x, uint32_t *id)
+ {
+         double min_d = DBL_MAX;
+-        t->depth = 0;
+-        RUN(nn_search(t,t->root, x, &min_d,id));
++        RUN(nn_search(t,t->root, x, &min_d,id, 0));
+         return OK;
+ ERROR:
+         return FAIL;
+ }
+ 
+-int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id)
++int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id, int depth)
+ {
+-        int depth = 0;
+         double d = 0.0;
+ 
+         if(n == NULL){
+                 return OK;
+         }
+ 
+-        depth = t->depth;
+-        /* fprintf(stdout,"Search: depth %d at node: %d (min: %f)\n", depth,n->id, *min_d); */
++        /* the depth is a parameter: a search only reads the tree */
+         d = 0.0;
+         t->fptr_cmp(n->p,x,t->vec_len, &d);
+ 
+@@ -98,11 +95,9 @@
+         int cd = depth % t->vec_len;
+ 
+         if(x[cd] < n->p[cd]){
+-                t->depth = depth + 1;
+-                nn_search(t,n->left,x,min_d,id);
++                nn_search(t,n->left,x,min_d,id, depth + 1);
+         }else{
+-                t->depth = depth + 1;
+-                nn_search(t,n->right,x,min_d,id);
++                nn_search(t,n->right,x,min_d,id, depth + 1);
+         }
+ 
+         if(t->fptr_plane(n->p,x,cd, *min_d) == OK){
+@@ -111,11 +106,9 @@
+                 */
+                 /* fprintf(stdout,"Search: at node: %d (plane search)\n", n->id); */
+                 if(x[cd] < n->p[cd]){
+-                        t->depth = depth + 1;
+-                        nn_search(t,n->right,x,min_d,id);
++                        nn_search(t,n->right,x,min_d,id, depth + 1);
+                 }else{
+-                        t->depth = depth + 1;
+-                        nn_search(t,n->left,x,min_d,id);
++                        nn_search(t,n->left,x,min_d,id, depth + 1);
+                 }
+         }
+         return OK;

@@ -1,0 +1,23 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written; frozen before any control or checker ran on this case.
+id	t043
+source	tld-history
+origin	https://github.com/TimoLassmann/tld fix 07af69d; pre = snapshot tld-8a82377 (git 8a82377)
+licence	MIT
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+author	extraction: Claude Sonnet 5.5 (claude-sonnet-5-5), tldcheck stage 0, 2026-12-01
+fixed_date	2026-11-22
+csv_row	26
+split	dev
+pre	tld-8a82377
+fix	fix.patch
+fix_origin	written
+witness	witness.c
+cause	error path
+kind	wrong-status
+contract	implied
+platform	any
+threads	no
+expected	A JO or JA entry holding NULL (what a failed nested JSON_OBJ or JSON_ARR returns) is skipped and the outer JSON_OBJ or JSON_ARR reports success without it; the outer build must fail (return NULL).
+imitates	-
+note	the allocation-failure part of CSV row 26 cannot be reached by an input; the NULL-entry part can. The fix is 07af69d's rule written for 8a82377's json_obj_add_multiple and json_arr_add_multiple (the later JO/JA children are freed, as upstream does).

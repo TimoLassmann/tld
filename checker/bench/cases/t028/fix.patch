@@ -1,0 +1,22 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 15:27:48
+@@ -720,17 +720,9 @@
+ 
+ int tld_json_add_indent(tld_strbuf *b, int indent)
+ {
+-
+-        char buf[32];
+-        if(indent > 31){
+-                indent = 31;
+-        }
+-
+         for (int i = 0; i < indent; i++) {
+-                buf[i] = ' ';
++                tld_append_char(b, ' ');
+         }
+-        buf[indent] = 0;
+-        tld_append(b, buf);
+         return OK;
+ }
+ 

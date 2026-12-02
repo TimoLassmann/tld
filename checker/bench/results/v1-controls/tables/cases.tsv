@@ -1,0 +1,43 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+case	cause	contract	valid	clang-W	gcc-W	gcc-An	clang-An	tidy	clang-An-max	tidy-max	asan-tests	ubx-tests	tsan-tests	oom-tests	asan-witness	ubx-witness	tsan-witness	verdict	paired
+s001	large-size overflow	documented	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	hit 30	hit 30	n/a	control-missed	-
+s002	large-size overflow	documented	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	hit 28	n/a	control-missed	-
+s003	local logic	documented	yes	miss	miss	miss	hit 19	hit 19	hit 19	hit 19	miss	miss	n/a	miss	miss	miss	n/a	caught	-
+t001	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	hit 67	n/a	control-missed	-
+t002	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	hit 110	n/a	control-missed	-
+t003	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	hit 32	n/a	control-missed	-
+t004	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t005	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t006	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	hit 85	n/a	control-missed	-
+t007	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	stays 154	miss	miss	n/a	control-missed silent	oom-tests
+t008	statistical property	implied	yes	stays 74	stays 74	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	clang-W,gcc-W
+t009	statistical property	documented	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t010	statistical property	implied	yes	miss	hit 218	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	caught	-
+t011	input domain edge	implied	yes	miss	miss	miss	miss	stays 136	miss	stays 136	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	tidy,tidy-max
+t012	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t013	statistical property	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t014	statistical property	implied	yes	stays 85	stays 85	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	clang-W,gcc-W
+t015	statistical property	implied	yes	stays 66	stays 66	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	clang-W,gcc-W
+t016	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	hit 28	miss	n/a	control-missed	-
+t017	input domain edge	documented	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t018	input domain edge	implied	yes	miss	miss	miss	stays 79	stays 79	stays 79	stays 79	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	clang-An,tidy,clang-An-max,tidy-max
+t019	input domain edge	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t020	side effect or build	implied	not-run	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	not-run	not-run	n/a	control-missed silent	-
+t021	concurrency	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	control-missed silent	-
+t022	concurrency	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	control-missed silent	-
+t023	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	hit 281	miss	n/a	control-missed	-
+t024	input domain edge	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t025	standard conformance	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t026	standard conformance	implied	yes	miss	hit 709	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	caught	gcc-W
+t027	standard conformance	documented	yes	miss	stays 709	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	gcc-W
+t028	standard conformance	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t029	standard conformance	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t030	error path	implied	yes	miss	hit 69	miss	hit 69	hit 69	hit 69	hit 69	miss	miss	n/a	hit 69	hit 69	miss	n/a	caught	-
+t031	aliasing	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	hit 155	miss	n/a	control-missed	-
+t032	aliasing	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	hit 184	miss	n/a	control-missed	-
+t033	aliasing	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t034	statistical property	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t035	concurrency	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	miss	hit 482	control-missed	-
+t036	input domain edge	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t037	input domain edge	choice	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-
+t038	side effect or build	implied	yes	miss	miss	miss	miss	miss	miss	miss	miss	miss	n/a	miss	miss	miss	n/a	control-missed silent	-

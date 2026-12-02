@@ -1,0 +1,9 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written. Dev cases the checker has used as a worked example, pattern card or prompt
+# text. They are reported separately and left out of the checker's dev recall (score.py).
+case	used_as	where
+t001	worked example	the tldcheck vision uses CSV row 17 (variance, mean, normal_pdf, shannon) as its example
+t002	worked example	the tldcheck vision uses CSV row 17 (variance, mean, normal_pdf, shannon) as its example
+t003	worked example	the tldcheck vision uses CSV row 17 (variance, mean, normal_pdf, shannon) as its example
+t004	worked example	the tldcheck vision uses CSV row 17 (variance, mean, normal_pdf, shannon) as its example
+t005	worked example	the tldcheck vision uses CSV row 17 (variance, mean, normal_pdf, shannon) as its example

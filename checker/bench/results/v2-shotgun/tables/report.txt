@@ -1,0 +1,77 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+score.py report for run run1
+tools: Apple clang version 21.0.0 (clang-2100.4.1.1); Homebrew clang version 23.1.6; Homebrew LLVM version 23.1.6; gcc-16 (Homebrew GCC 16.2.0) 16.2.0; Darwin 27.2.0 arm64
+
+Cases: 46 in the bench, 45 valid (FAIL_TO_PASS on this machine) and scored.
+Not scored: t020 (not-run)
+  caught          4
+  control-missed  41
+  silent          29
+
+Recall on the scored cases (Wilson 95%), and the paired false-positive rate on post trees
+producer      all                         all without choice          paired FP rate             
+clang-W       0/45 = 0.00 [0.00, 0.08]    0/39 = 0.00 [0.00, 0.09]    3/45 = 0.07 [0.02, 0.18]   
+gcc-W         3/45 = 0.07 [0.02, 0.18]    3/39 = 0.08 [0.03, 0.20]    5/45 = 0.11 [0.05, 0.23]   
+gcc-An        0/45 = 0.00 [0.00, 0.08]    0/39 = 0.00 [0.00, 0.09]    0/45 = 0.00 [0.00, 0.08]   
+clang-An      2/45 = 0.04 [0.01, 0.15]    2/39 = 0.05 [0.01, 0.17]    1/45 = 0.02 [0.00, 0.12]   
+tidy          2/45 = 0.04 [0.01, 0.15]    2/39 = 0.05 [0.01, 0.17]    2/45 = 0.04 [0.01, 0.15]   
+clang-An-max  2/45 = 0.04 [0.01, 0.15]    2/39 = 0.05 [0.01, 0.17]    1/45 = 0.02 [0.00, 0.12]   
+tidy-max      2/45 = 0.04 [0.01, 0.15]    2/39 = 0.05 [0.01, 0.17]    2/45 = 0.04 [0.01, 0.15]   
+asan-tests    0/45 = 0.00 [0.00, 0.08]    0/39 = 0.00 [0.00, 0.09]    0/45 = 0.00 [0.00, 0.08]   
+ubx-tests     0/45 = 0.00 [0.00, 0.08]    0/39 = 0.00 [0.00, 0.09]    0/45 = 0.00 [0.00, 0.08]   
+tsan-tests    0/3 = 0.00 [0.00, 0.56]     0/1 = 0.00 [0.00, 0.79]     0/3 = 0.00 [0.00, 0.56]    
+oom-tests     1/45 = 0.02 [0.00, 0.12]    1/39 = 0.03 [0.00, 0.13]    1/45 = 0.02 [0.00, 0.12]   
+fuzz-tests    0/13 = 0.00 [0.00, 0.23]    0/12 = 0.00 [0.00, 0.24]    0/41 = 0.00 [0.00, 0.09]   
+asan-witness  7/45 = 0.16 [0.08, 0.29]    7/39 = 0.18 [0.09, 0.33]    n/a                        
+ubx-witness   7/45 = 0.16 [0.08, 0.29]    7/39 = 0.18 [0.09, 0.33]    n/a                        
+tsan-witness  1/3 = 0.33 [0.06, 0.79]     0/1 = 0.00 [0.00, 0.79]     n/a                        
+shotgun       0/40 = 0.00 [0.00, 0.09]    0/34 = 0.00 [0.00, 0.10]    0/40 = 0.00 [0.00, 0.09]   
+(n excludes n/a and not-reached cells: tsan columns count only cases with threads yes; producers that
+ are not controls are scored without the exposed cases)
+
+libFuzzer (fuzz-tests) over the 45 scored cases: 13 miss, 7 n/a (no targets on the snapshot), 25 not reached
+  hit = a fitting sanitizer report in the window that the fixed tree lacks; miss = the window ran, no report;
+  not reached = no target executed the window (not a miss); n/a = the snapshot has no targets.
+A control hit that stays on the post tree is not a catch (cases.tsv: "stays <line>").
+Control-missed cases with such a staying hit: t007, t008, t011, t014, t015, t018, t027
+
+Gap recall of producers that are not controls (exposed cases left out)
+producer      gap-real (headline)         gap-choice                  gap-seeded                  gap-real by CSV row
+shotgun       0/28 = 0.00 [0.00, 0.12]    0/6 = 0.00 [0.00, 0.39]     0/2 = 0.00 [0.00, 0.66]     0/23 rows
+
+Findings on snapshot trees (post trees and witness runs excluded)
+producer      findings    match       fp    aside precision                     neg fp FP/KLOC on negatives [exact Poisson 95%]
+clang-W            454        5      444        5 5/449 = 0.01 [0.00, 0.03]        107 7.29 [5.98, 8.81]
+                duplicates: 1.67 matched findings per matched case (3 cases)
+gcc-W              429       10      411        8 10/421 = 0.02 [0.01, 0.04]        68 4.63 [3.60, 5.88]
+                duplicates: 1.43 matched findings per matched case (7 cases)
+gcc-An               4        0        4        0 0/4 = 0.00 [0.00, 0.49]            0 0.00 [0.00, 0.25]
+clang-An            41        3       36        2 3/39 = 0.08 [0.03, 0.20]          21 1.43 [0.89, 2.19]
+                duplicates: 1.00 matched findings per matched case (3 cases)
+tidy              1909        5     1889       15 5/1894 = 0.00 [0.00, 0.01]       389 26.51 [23.94, 29.28]
+                duplicates: 1.25 matched findings per matched case (4 cases)
+clang-An-max       125        3      116        6 3/119 = 0.03 [0.01, 0.07]         41 2.79 [2.01, 3.79]
+                duplicates: 1.00 matched findings per matched case (3 cases)
+tidy-max          2115        5     2089       21 5/2094 = 0.00 [0.00, 0.01]       430 29.31 [26.60, 32.21]
+                duplicates: 1.25 matched findings per matched case (4 cases)
+asan-tests           2        0        2        0 0/2 = 0.00 [0.00, 0.66]            2 0.14 [0.02, 0.49]
+ubx-tests          141        0      130       11 0/130 = 0.00 [0.00, 0.03]         40 2.73 [1.95, 3.71]
+tsan-tests           1        0        1        0 0/1 = 0.00 [0.00, 0.79]            0 0.00 [0.00, 0.25]
+oom-tests          138        5      133        0 5/138 = 0.04 [0.02, 0.08]         27 1.84 [1.21, 2.68]
+                duplicates: 2.50 matched findings per matched case (2 cases)
+fuzz-tests           1        0        1        0 0/1 = 0.00 [0.00, 0.79]            0 0.00 [0.00, 0.25]
+shotgun           9405        0     9240      165 0/9240 = 0.00 [0.00, 0.00]      3102 211.42 [204.05, 219.00]
+Negative snapshots: seed-nearmiss, tld-0a093a7; 14672 non-blank lines of library code.
+
+Recall by cause (counts: hits by any static or *-tests control / cases; then *-witness)
+  aliasing                      0/3  caught,  2/3  caught or witness-caught
+  concurrency                   0/3  caught,  1/3  caught or witness-caught
+  error path                    1/2  caught,  1/2  caught or witness-caught
+  input domain edge             0/18 caught,  6/18 caught or witness-caught
+  large-size overflow           0/3  caught,  3/3  caught or witness-caught
+  local logic                   1/1  caught,  1/1  caught or witness-caught
+  side effect or build          0/1  caught,  0/1  caught or witness-caught
+  standard conformance          1/7  caught,  1/7  caught or witness-caught
+  statistical property          1/7  caught,  1/7  caught or witness-caught
+
+Exposure (left out of non-control recall): t001, t002, t003, t004, t005

@@ -1,0 +1,12 @@
+diff -ruN pre/src/alloc/tld-alloc.h post/src/alloc/tld-alloc.h
+--- pre/src/alloc/tld-alloc.h	2026-11-22 10:26:48
++++ post/src/alloc/tld-alloc.h	2026-12-01 15:21:47
+@@ -9,8 +9,6 @@
+         if (p) {                                        \
+                 free(p);                                \
+                 (p) = NULL;                             \
+-        } else {                                        \
+-                WARNING_MSG("free on a null pointer");  \
+         }
+ 
+ #define MMALLOC(p, size)                                        \

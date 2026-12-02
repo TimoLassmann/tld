@@ -1,0 +1,12 @@
+diff -ruN pre/chunked.c post/chunked.c
+--- pre/chunked.c	2026-12-01 15:53:12
++++ post/chunked.c	2026-12-01 15:53:12
+@@ -25,7 +25,7 @@
+ /* A chunk of size bytes is announced: check it fits after what is already decoded. */
+ static int chunk_fits(const struct chunked *d, uint32_t size)
+ {
+-        return d->len + size <= d->cap;
++        return size <= d->cap - d->len;
+ }
+ 
+ int chunked_feed(struct chunked *d, const char *in, size_t n)

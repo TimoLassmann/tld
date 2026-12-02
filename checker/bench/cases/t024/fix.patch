@@ -1,0 +1,12 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 15:29:03
+@@ -274,7 +274,7 @@
+ {
+         if(n){
+                 for(int i = 0; i < n->n;i++){
+-                        int len = strnlen(key, 256);
++                        int len = (int) strlen(key);
+                         /* fprintf(stdout,"NAME: %s  LEN: %d %d\n",TLD_STR(n->key[i]),n->key[i]->len,len); */
+                         if(len == n->key[i]->len){
+                                 if(strncmp((char*)n->key[i]->str, key, n->key[i]->len)==0){
