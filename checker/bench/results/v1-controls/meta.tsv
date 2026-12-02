@@ -1,0 +1,8 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+run	v0-controls
+date	2026-12-01T08:08:35Z
+bench_commit	0a093a74412942c253e17c66e5bc41ab3ec12bf7
+run_limit_seconds	120
+oom_budget_seconds	60
+jobs	14
+merged	v1-controls = v0-controls plus the clang-An-max and tidy-max controls of run v0-max (2026-12-01T11:39:07Z), same tools

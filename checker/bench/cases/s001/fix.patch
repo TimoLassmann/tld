@@ -1,0 +1,21 @@
+diff -ruN pre/textbuf.c post/textbuf.c
+--- pre/textbuf.c	2026-12-01 15:52:19
++++ post/textbuf.c	2026-12-01 15:52:19
+@@ -1,6 +1,7 @@
+ /* TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d */
+ #include "textbuf.h"
+ 
++#include <limits.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -27,6 +28,9 @@
+ /* Make room for add more bytes of text plus the NUL. */
+ static int textbuf_reserve(struct textbuf *b, int add)
+ {
++        if (add > INT_MAX - 1 - b->len) {
++                return TEXTBUF_FAIL;
++        }
+         int need = b->len + add + 1;
+         if (need <= b->alloc) {
+                 return TEXTBUF_OK;

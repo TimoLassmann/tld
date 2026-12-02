@@ -1,0 +1,26 @@
+diff -ruN pre/src/misc/misc.c post/src/misc/misc.c
+--- pre/src/misc/misc.c	2026-11-22 10:26:48
++++ post/src/misc/misc.c	2026-12-01 15:21:47
+@@ -57,11 +57,13 @@
+ {
+         char* full_path = NULL;
+         tld_strbuf *f = NULL;
++        int allocated = 0;
+         if(*full){
+                 f = *full;
+                 f->len = 0;
+         }else{
+                 RUN(tld_strbuf_alloc(&f,512));
++                allocated = 1;
+         }
+ 
+         ASSERT(filename != NULL, "tld_get_full_path: No filename");
+@@ -80,7 +82,7 @@
+ 
+         return OK;
+ ERROR:
+-        if(f){
++        if(allocated){
+                 tld_strbuf_free(f);
+         }
+         return FAIL;

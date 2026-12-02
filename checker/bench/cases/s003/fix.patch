@@ -1,0 +1,12 @@
+diff -ruN pre/grid.c post/grid.c
+--- pre/grid.c	2026-12-01 15:53:45
++++ post/grid.c	2026-12-01 15:53:45
+@@ -16,7 +16,7 @@
+         if (g == NULL) {
+                 return GRID_FAIL;
+         }
+-        char *data = calloc(rows * cols, sizeof(void *));
++        char *data = calloc(rows * cols, elem_size);
+         if (data == NULL) {
+                 free(g);
+                 return GRID_FAIL;

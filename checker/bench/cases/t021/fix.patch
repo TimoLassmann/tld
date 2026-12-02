@@ -1,0 +1,12 @@
+diff -ruN pre/src/tpool/tpool.c post/src/tpool/tpool.c
+--- pre/src/tpool/tpool.c	2026-11-22 10:26:48
++++ post/src/tpool/tpool.c	2026-12-01 15:21:56
+@@ -175,7 +175,7 @@
+                         /* LOG_MSG("Condition one: !stop && p->n_working: %d %d : %d",!p->stop, work_queue_haswork(p->work), (!p->stop && p->n_active_threads != 0)); */
+                         /* LOG_MSG("Condition two:  stop && p->n_threads: %d %d : %d",p->stop, p->n_threads, (p->stop && p->n_threads != 0)); */
+ 
+-                        if((!p->stop &&  p->n_working != 0) || (p->stop && p->n_active_threads != 0)) {
++                        if((!p->stop && (p->n_working != 0 || work_queue_haswork(p->work))) || (p->stop && p->n_active_threads != 0)) {
+                                 /* LOG_MSG("Waiting #################################!!!"); */
+                                 /* time_to_wait.tv_sec = time(NULL) + 1L; */
+                                 /* pthread_cond_timedwait(&p->working_cond, &p->lock, &time_to_wait); */

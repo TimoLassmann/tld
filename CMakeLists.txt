@@ -62,6 +62,8 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
   add_subdirectory(tests)
   # tlddoc and the docs target (the manuals in docs/)
   add_subdirectory(tools)
+  # tldcheck, the checker for silent bugs in C projects (checker/PLAN.md)
+  add_subdirectory(checker)
   # libFuzzer targets (clang only): -DTLD_FUZZ=ON, then tests/fuzz/run.sh
   option(TLD_FUZZ "Build the libFuzzer targets in tests/fuzz (clang)" OFF)
   if(TLD_FUZZ)

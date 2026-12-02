@@ -1,0 +1,9 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+run	v2-null
+producer	null.sh
+controls_run	v2-controls
+runs	1
+run_set	seed-chunk seed-matrix seed-nearmiss seed-textbuf tld-07af69d tld-0a093a7 tld-8a82377
+producer_rows_run1	0
+wall_seconds_producer_and_rulea	2
+devset_inputs_sha256	21ece76dfd8eb52171a59ca68a69b747e750444aa7f554814795ba287b1eb38d

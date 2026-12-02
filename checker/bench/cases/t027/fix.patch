@@ -1,0 +1,84 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 15:27:48
+@@ -14,6 +14,7 @@
+ 
+ static int tld_json_dump_val(tld_json_val *val, tld_strbuf *b);
+ static int tld_json_add_indent(tld_strbuf *b, int indent);
++static int tld_json_dump_str(tld_strbuf *b, const uint8_t *s, int len);
+ /* static int tld_json_get_ret_val(tld_json_val *v, tld_json_ret **ret); */
+ /* static int tld_json_get_arr_str(tld_json_arr *n, char *key, tld_json_val **res); */
+ static int tld_json_get_arr_str(tld_json_arr *n, char *key, tld_json_obj *res);
+@@ -647,9 +648,8 @@
+ 
+                 for(int i = 0; i < n->n;i++){
+                         tld_json_add_indent(b, indent + 4);
+-                        tld_append(b, "\"");
+-                        tld_append(b, TLD_STR(n->key[i]));
+-                        tld_append(b, "\": ");
++                        tld_json_dump_str(b, n->key[i]->str, n->key[i]->len);
++                        tld_append(b, ": ");
+ 
+                         if(n->v[i]->type == TLD_JSON_ARR){
+                                 tld_json_dump_arr(n->v[i]->value.arr, b,indent + 4);
+@@ -695,13 +695,57 @@
+         return OK;
+ }
+ 
++/* Write s as a quoted JSON string, escaping '"', '\\' and control
++   characters. Bytes >= 0x80 (UTF-8) are written unchanged. */
++int tld_json_dump_str(tld_strbuf *b, const uint8_t *s, int len)
++{
++        static const char hex[] = "0123456789abcdef";
++        char* out = NULL;
++        int o = 0;
++
++        MMALLOC(out, (size_t)len * 6 + 3);
++        out[o++] = '"';
++        for(int i = 0; i < len; i++){
++                uint8_t c = s[i];
++                switch(c){
++                case '"':  out[o++] = '\\'; out[o++] = '"';  break;
++                case '\\': out[o++] = '\\'; out[o++] = '\\'; break;
++                case '\n': out[o++] = '\\'; out[o++] = 'n';  break;
++                case '\r': out[o++] = '\\'; out[o++] = 'r';  break;
++                case '\t': out[o++] = '\\'; out[o++] = 't';  break;
++                case '\b': out[o++] = '\\'; out[o++] = 'b';  break;
++                case '\f': out[o++] = '\\'; out[o++] = 'f';  break;
++                default:
++                        if(c < 0x20){
++                                out[o++] = '\\';
++                                out[o++] = 'u';
++                                out[o++] = '0';
++                                out[o++] = '0';
++                                out[o++] = hex[c >> 4];
++                                out[o++] = hex[c & 0xF];
++                        }else{
++                                out[o++] = (char)c;
++                        }
++                        break;
++                }
++        }
++        out[o++] = '"';
++        out[o] = 0;
++        RUN(tld_append(b, out));
++        MFREE(out);
++        return OK;
++ERROR:
++        if(out){
++                MFREE(out);
++        }
++        return FAIL;
++}
++
+ int tld_json_dump_val(tld_json_val *val, tld_strbuf *b)
+ {
+         char buf[16];
+         if(val->type == TLD_JSON_STR){
+-                tld_append(b, "\"");
+-                tld_append(b, TLD_STR(val->value.str));
+-                tld_append(b, "\"");
++                tld_json_dump_str(b, val->value.str->str, val->value.str->len);
+         }else if(val->type == TLD_JSON_INT) {
+                 snprintf(buf, 16, "%d", val->value.i_num);
+                 tld_append(b, buf);

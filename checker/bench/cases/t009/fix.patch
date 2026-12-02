@@ -1,0 +1,29 @@
+diff -ruN pre/src/sort/tld-sort.c post/src/sort/tld-sort.c
+--- pre/src/sort/tld-sort.c	2026-11-22 10:26:48
++++ post/src/sort/tld-sort.c	2026-12-01 15:21:37
+@@ -14,11 +14,7 @@
+         {                                                           \
+                 const type  *ia = (const type *)a;                  \
+                 const type  *ib = (const type *)b;                  \
+-                if(*ia < *ib ){                                     \
+-                        return 1;                                   \
+-                }else{                                              \
+-                        return -1;                                  \
+-                }                                                   \
++                return (*ia < *ib) - (*ia > *ib);                   \
+         }                                                           \
+                                                                     \
+         static int cmp_asc_##type (const void *a, const void *b);   \
+@@ -33,11 +29,7 @@
+         {                                                           \
+                 const type  *ia = (const type *)a;                  \
+                 const type  *ib = (const type *)b;                  \
+-                if(*ia > *ib ){                                     \
+-                        return 1;                                   \
+-                }else{                                              \
+-                        return -1;                                  \
+-                }                                                   \
++                return (*ia > *ib) - (*ia < *ib);                   \
+         }
+ 
+ 

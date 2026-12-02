@@ -1,0 +1,54 @@
+diff -ruN pre/src/string/str.c post/src/string/str.c
+--- pre/src/string/str.c	2026-11-22 10:26:48
++++ post/src/string/str.c	2026-12-01 20:35:06
+@@ -2,12 +2,14 @@
+ 
+ #include "../core/tld-core.h"
+ #include "../alloc/tld-alloc.h"
++#include <stddef.h>
+ #include <stdint.h>
+ #include <string.h>
+ 
+ tld_internal inline int tld_strbuf_free_space(tld_strbuf *b);
+ 
+ tld_internal int tld_strbuf_resize(tld_strbuf *b, int new_size);
++tld_internal ptrdiff_t tld__strbuf_offset(const tld_strbuf *b, const char *p);
+ 
+ int tld_strbuf_alloc(tld_strbuf **buffer, int size)
+ {
+@@ -75,6 +77,19 @@
+         return FAIL;
+ }
+ 
++/* The offset of p in b's text (the terminator included), or -1 when p points elsewhere.
++   Text passed to an append can come from the buffer itself (TLD_STR(b)), and growing
++   the buffer moves it, so callers re-derive the pointer from the offset after growing. */
++ptrdiff_t tld__strbuf_offset(const tld_strbuf *b, const char *p)
++{
++        uintptr_t start = (uintptr_t) b->str;
++        uintptr_t q = (uintptr_t) p;
++        if(q >= start && q <= start + (uintptr_t) b->len){
++                return (ptrdiff_t) (q - start);
++        }
++        return -1;
++}
++
+ int tld_strbuf_copy(tld_strbuf *t, tld_strbuf *s)
+ {
+         /* tld_strbuf_ensure_size(t, s->len); */
+@@ -117,10 +132,13 @@
+ int tld_append(tld_strbuf *b, char *content)
+ {
+         int size = strlen(content);
++        ptrdiff_t off = tld__strbuf_offset(b, content);
+ 
+         RUN(tld_strbuf_ensure_size(b, size));
+-
+-        memcpy(b->str+b->len,content, size);
++        if(off >= 0){
++                content = TLD_STR(b) + off;
++        }
++        memmove(b->str+b->len,content, size);
+         b->len += size;
+         b->str[b->len] = 0;
+ 

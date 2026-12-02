@@ -1,0 +1,13 @@
+diff -ruN pre/src/stats/auc.c post/src/stats/auc.c
+--- pre/src/stats/auc.c	2026-11-22 10:26:48
++++ post/src/stats/auc.c	2026-12-01 15:21:07
+@@ -68,6 +68,9 @@
+                         total_negative++;
+                 }
+         }
++        if(total_positive == 0 || total_negative == 0){
++                ERROR_MSG("AUC needs labels of both classes");
++        }
+ 
+         auc = 0.0;
+         double best_distance = INFINITY;

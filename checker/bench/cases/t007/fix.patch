@@ -1,0 +1,57 @@
+diff -ruN pre/src/stats/kde.c post/src/stats/kde.c
+--- pre/src/stats/kde.c	2026-11-22 10:26:48
++++ post/src/stats/kde.c	2026-12-01 15:21:17
+@@ -10,7 +10,7 @@
+   https://metacpan.org/release/JANERT/Statistics-KernelEstimation-0.05/source/lib/Statistics/KernelEstimation.pm
+ */
+ static int copy_steps(double *data, int data_len, double ***ret);
+-static int create_steps(double *data, int data_len, int n_steps, double*** ret);
++static int create_steps(double *data, int data_len, int n_steps, double band, double*** ret);
+ static int default_bandwidth(double *x,double* cnt, int len, double* band);
+ 
+ 
+@@ -26,10 +26,10 @@
+         ASSERT(data_len > 0,"No data len?");
+ 
+ 
+-        create_steps(data,data_len, n_steps, &ladder);
+-
+         RUN(default_bandwidth(data,NULL,data_len,&band));
+ 
++        RUN(create_steps(data,data_len, n_steps, band, &ladder));
++
+         /* LOG_MSG("BAND: %f", band); */
+ 
+         total_cnt = data_len;
+@@ -134,7 +134,7 @@
+         return FAIL;
+ }
+ 
+-int create_steps(double *data, int data_len, int n_steps, double*** ret)
++int create_steps(double *data, int data_len, int n_steps, double band, double*** ret)
+ {
+         double** x = NULL;
+         double min = DBL_MAX;
+@@ -148,6 +148,10 @@
+                         min = data[i];
+                 }
+         }
++        if(!(max > min)){
++                min = min - 4.0 * band;
++                max = max + 4.0 * band;
++        }
+         step = (max- min)  / (double)(n_steps);
+         /* LOG_MSG("Min : %f",min); */
+         /* LOG_MSG("Max : %f",max); */
+@@ -193,5 +197,11 @@
+         sigma = sqrt(a2 - pow(a, 2.0));
+ 
+         *band = sigma * pow(3.0 * sum / 4.0 , -1.0 / 5.0 );
++        if(!(*band > 0.0)){
++                *band = fabs(a) * 1e-3;
++                if(!(*band > DBL_MIN)){
++                        *band = 1.0;
++                }
++        }
+         return OK;
+ }

@@ -1,0 +1,3 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# SHA-256 of the encrypted held-out archive (scripts/heldout.sh checks it). No held-out
+# batch exists yet: it is written after v0 by a separate party (README, Held-out rules).

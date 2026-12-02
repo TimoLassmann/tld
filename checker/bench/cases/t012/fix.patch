@@ -1,0 +1,19 @@
+diff -ruN pre/src/rng/tld-rng.c post/src/rng/tld-rng.c
+--- pre/src/rng/tld-rng.c	2026-11-22 10:26:48
++++ post/src/rng/tld-rng.c	2026-12-01 15:21:37
+@@ -124,12 +124,12 @@
+         sum = 0.0;
+ 
+         for(int i = 0; i < n;i++){
+-                if(w[i] < 0){
+-                        ERROR_MSG("invalid p : w[i] = %f ", w[i]);
++                if(!(w[i] >= 0.0)){
++                        ERROR_MSG("invalid weight: w[%d] = %f", i, w[i]);
+                 }
+                 sum += w[i];
+         }
+-        ASSERT(sum > 0.0, "Sum is zero.");
++        ASSERT(sum > 0.0 && isfinite(sum), "Sum of weights is zero or not finite.");
+ 
+         for(int i = 0; i < n;i++){
+                 p[i] = w[i] * (double) n / sum;

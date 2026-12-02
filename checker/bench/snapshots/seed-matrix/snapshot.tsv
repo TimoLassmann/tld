@@ -1,0 +1,15 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+id	seed-matrix
+source	tree
+origin	seeded module written for this bench (Claude Opus 5.5, claude-opus-5-5, session 318b4fe8, 2026-12-01); the tree is in snapshots/seed-matrix/tree
+role	positive
+licence	MIT
+licence_file	COPYING
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+tu	grid.c
+include	.
+cflags	-std=c11
+libs	-lm
+libfile	grid.c
+libfile	grid.h
+test	test_grid.c

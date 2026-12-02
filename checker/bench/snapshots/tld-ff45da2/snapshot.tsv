@@ -1,0 +1,57 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+id	tld-ff45da2
+source	git ff45da2
+origin	https://github.com/TimoLassmann/tld commit ff45da2 (2026-11-22): the parent of 9c59ee3 (rng seed 0 fix)
+role	positive
+licence	MIT
+licence_file	COPYING
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+drop	tld.h
+note	tld.h at the root of this commit is generated from src/ by tools/amalgamate.py; it is dropped so that the library exists once (src/)
+tu	src/tld.c
+include	src
+include	tests
+cflags	-std=c11 -DHAVE_PTHREAD
+libs	-lm -lpthread
+libfile	src/*/*.c
+libfile	src/*/*.h
+libfile	src/tld.c
+libfile	src/tld.h
+test	tests/unit/unit_align.c
+test	tests/unit/unit_alloc.c
+test	tests/unit/unit_auc.c
+test	tests/unit/unit_bitfield.c
+test	tests/unit/unit_core.c
+test	tests/unit/unit_hash.c
+test	tests/unit/unit_json.c
+test	tests/unit/unit_kdtree.c
+test	tests/unit/unit_logsum.c
+test	tests/unit/unit_misc.c
+test	tests/unit/unit_names.c
+test	tests/unit/unit_pearson.c
+test	tests/unit/unit_qnorm.c
+test	tests/unit/unit_rng.c
+test	tests/unit/unit_shuffle.c
+test	tests/unit/unit_sigmoid.c
+test	tests/unit/unit_sort.c
+test	tests/unit/unit_stats.c
+test	tests/unit/unit_str.c
+test	tests/unit/unit_template.c
+test	tests/unit/unit_timing.c
+test	tests/unit/unit_tpool.c
+test	tests/regression/regress_alloc.c
+test	tests/regression/regress_hash.c
+test	tests/regression/regress_json.c
+test	tests/regression/regress_json_build.c
+test	tests/regression/regress_kdtree.c
+test	tests/regression/regress_logsum.c
+test	tests/regression/regress_misc.c
+test	tests/regression/regress_msg.c
+test	tests/regression/regress_rng.c
+test	tests/regression/regress_shuffle.c
+test_nolib	tests/regression/regress_sort_cmp.c
+test	tests/regression/regress_stats.c
+test	tests/regression/regress_str.c
+test	tests/regression/regress_template.c
+test	tests/integration/kde.c
+test	tests/integration/noise.c

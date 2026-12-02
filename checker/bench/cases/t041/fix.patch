@@ -1,0 +1,876 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 20:37:48
+@@ -2,6 +2,10 @@
+ #include "../alloc/tld-alloc.h"
+ #include "../string/str.h"
+ 
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
+ #include "tld-json_struct.h"
+ #include "tld-json_mem.h"
+ #include "tld-json_misc.h"
+@@ -9,9 +13,27 @@
+ #define TLD_JSON_IMPORT
+ #include "tld-json.h"
+ 
++/* Maximum nesting depth of objects / arrays accepted by the parser. */
++#define TLD_JSON_MAX_DEPTH 512
+ 
++/* Key under which tld_json_parse stores a top-level array. */
++#define TLD_JSON_TOP_LEVEL_ARR "Top Level Arr"
+ 
++typedef struct json_parser {
++        const uint8_t* s;
++        int len;
++        int pos;
++        int depth;
++        /* scratch buffer for decoded strings */
++        char* buf;
++        int b_len;
++        int b_alloc;
++        const char* err;
++} json_parser;
+ 
++
++
++
+ static int tld_json_dump_val(tld_json_val *val, tld_strbuf *b);
+ static int tld_json_add_indent(tld_strbuf *b, int indent);
+ /* static int tld_json_get_ret_val(tld_json_val *v, tld_json_ret **ret); */
+@@ -20,12 +42,22 @@
+ 
+ static int tld_json_set_arr_val(tld_json_arr *n, char *key, tld_json_val *v);
+ /* static int tld_json_get_arr_str(tld_json_arr *n, char *key, tld_strbuf *res); */
+-static int tld_json_parse_obj(tld_json_arr *lex, tld_json_obj **out);
+-static int tld_json_parse_arr(tld_json_arr *lex, tld_json_arr **out);
+-static int tld_json_lex(tld_strbuf *t, tld_json_arr **out);
+ static int add_val(char *buf, int len, tld_json_val *val);
++static int json_val_set_str(tld_json_val *v, const char *s, int len);
++static void json_val_set_int64(tld_json_val *v, long long x);
+ 
+-static int lex_error_print(tld_json_arr *lex);
++/* parser */
++static int jp_fail(json_parser *p, const char *msg);
++static void jp_ws(json_parser *p);
++static int jp_push(json_parser *p, uint8_t c);
++static int jp_push_utf8(json_parser *p, uint32_t cp);
++static int jp_hex4(json_parser *p, uint32_t *cp);
++static int jp_string(json_parser *p);
++static int jp_number(json_parser *p, tld_json_val *v);
++static int jp_literal(json_parser *p, const char *lit);
++static int jp_value(json_parser *p, tld_json_val *v);
++static int jp_obj(json_parser *p, tld_json_obj **out);
++static int jp_arr(json_parser *p, tld_json_arr **out);
+ static int print_val(tld_json_val *val, FILE *out);
+ int print_arr(tld_json_arr* n);
+ /* static int tld_json_parse_arr(tld_json_arr *lex, tld_json_arr **out); */
+@@ -320,289 +352,569 @@
+         return OK;
+ }
+ 
++/* ------------------------------------------------------------------ */
++/* Parser: recursive descent directly over the input text.             */
++/* ------------------------------------------------------------------ */
++
+ int tld_json_parse(tld_strbuf *t, tld_json_obj **out)
+ {
+-        tld_json_arr *lex = NULL;
+-        tld_json_val* tok = NULL;
++        json_parser p;
+         tld_json_obj* n = NULL;
+-        tld_json_lex(t, &lex);
+-        /* print_arr(lex); */
++        tld_json_arr* a = NULL;
+ 
+-        tok = lex->v[lex->read_head];
+-        lex->read_head++;
++        p.s = NULL;
++        p.len = 0;
++        p.pos = 0;
++        p.depth = 0;
++        p.buf = NULL;
++        p.b_len = 0;
++        p.b_alloc = 0;
++        p.err = NULL;
+ 
+-        if(is_open_obj(tok)){
+-                tld_json_parse_obj(lex, &n);
+-        }else if(is_open_arr(tok)){
++        ASSERT(out != NULL, "No output pointer");
++        ASSERT(t != NULL && t->str != NULL, "No input");
++
++        p.s = t->str;
++        p.len = t->len;
++
++        p.b_alloc = 256;
++        MMALLOC(p.buf, p.b_alloc);
++
++        jp_ws(&p);
++        if(p.pos >= p.len){
++                jp_fail(&p, "empty input");
++                goto PARSE_ERROR;
++        }
++        if(p.s[p.pos] == '{'){
++                if(jp_obj(&p, &n) != OK){
++                        goto PARSE_ERROR;
++                }
++        }else if(p.s[p.pos] == '['){
++                if(jp_arr(&p, &a) != OK){
++                        goto PARSE_ERROR;
++                }
+                 RUN(tld_json_obj_alloc(&n));
+-                tld_append( n->key[0] ,"Top Level Arr");
++                RUN(tld_append(n->key[0], TLD_JSON_TOP_LEVEL_ARR));
+                 n->v[0]->type = TLD_JSON_ARR;
+-                RUN(tld_json_parse_arr(lex, &n->v[0]->value.arr));
++                n->v[0]->value.arr = a;
++                a = NULL;
+                 n->n++;
++                RUN(tld_json_obj_chk_space(n));
+         }else{
+-                ERROR_MSG("Text does not start with { or [");
++                jp_fail(&p, "text does not start with { or [");
++                goto PARSE_ERROR;
+         }
++        jp_ws(&p);
++        if(p.pos < p.len){
++                jp_fail(&p, "trailing characters after JSON value");
++                goto PARSE_ERROR;
++        }
+ 
+-        tld_json_arr_free(lex);
+-
++        MFREE(p.buf);
+         *out = n;
+         return OK;
++PARSE_ERROR:
++        ERROR_MSG("JSON parse error at byte %d: %s", p.pos, p.err ? p.err : "unknown error");
+ ERROR:
++        if(a){
++                tld_json_arr_free(a);
++        }
++        if(n){
++                tld_json_obj_free(n);
++        }
++        if(p.buf){
++                MFREE(p.buf);
++        }
+         return FAIL;
+ }
+ 
++int jp_fail(json_parser *p, const char *msg)
++{
++        if(p->err == NULL){
++                p->err = msg;
++        }
++        return FAIL;
++}
+ 
+-/* parser */
+-static int tld_json_parse_obj(tld_json_arr *lex, tld_json_obj **out)
++void jp_ws(json_parser *p)
+ {
+-        tld_json_val* val = NULL;
+-        tld_json_val* key = NULL;
+-        tld_json_val* tok = NULL;
+-        tld_json_obj* n = NULL;
++        while(p->pos < p->len){
++                uint8_t c = p->s[p->pos];
++                if(c == ' ' || c == '\t' || c == '\n' || c == '\r'){
++                        p->pos++;
++                }else{
++                        break;
++                }
++        }
++}
+ 
++/* Append one byte to the scratch buffer, always leaving room for a
++   terminating 0. */
++int jp_push(json_parser *p, uint8_t c)
++{
++        if(p->b_len + 1 >= p->b_alloc){
++                int new_alloc = p->b_alloc + p->b_alloc / 2 + 16;
++                MREALLOC(p->buf, new_alloc);
++                p->b_alloc = new_alloc;
++        }
++        p->buf[p->b_len] = (char)c;
++        p->b_len++;
++        return OK;
++ERROR:
++        return FAIL;
++}
+ 
+-        RUN(tld_json_obj_alloc(&n));
++int jp_push_utf8(json_parser *p, uint32_t cp)
++{
++        if(cp < 0x80){
++                RUN(jp_push(p, (uint8_t)cp));
++        }else if(cp < 0x800){
++                RUN(jp_push(p, (uint8_t)(0xC0 | (cp >> 6))));
++                RUN(jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
++        }else if(cp < 0x10000){
++                RUN(jp_push(p, (uint8_t)(0xE0 | (cp >> 12))));
++                RUN(jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
++                RUN(jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
++        }else{
++                RUN(jp_push(p, (uint8_t)(0xF0 | (cp >> 18))));
++                RUN(jp_push(p, (uint8_t)(0x80 | ((cp >> 12) & 0x3F))));
++                RUN(jp_push(p, (uint8_t)(0x80 | ((cp >> 6) & 0x3F))));
++                RUN(jp_push(p, (uint8_t)(0x80 | (cp & 0x3F))));
++        }
++        return OK;
++ERROR:
++        return FAIL;
++}
+ 
+-        tok = lex->v[lex->read_head];
+-        lex->read_head++;
+-
+-        /* lex->read_head++; */
+-        if(is_close_obj(tok)){
+-                /* Empty object  */
+-                *out = n;
+-                return OK;
++int jp_hex4(json_parser *p, uint32_t *cp)
++{
++        uint32_t v = 0;
++        if(p->pos + 4 > p->len){
++                return jp_fail(p, "truncated \\u escape");
+         }
+-        lex->read_head--;
++        for(int i = 0; i < 4; i++){
++                uint8_t c = p->s[p->pos + i];
++                v <<= 4;
++                if(c >= '0' && c <= '9'){
++                        v |= (uint32_t)(c - '0');
++                }else if(c >= 'a' && c <= 'f'){
++                        v |= (uint32_t)(c - 'a' + 10);
++                }else if(c >= 'A' && c <= 'F'){
++                        v |= (uint32_t)(c - 'A' + 10);
++                }else{
++                        return jp_fail(p, "invalid hex digit in \\u escape");
++                }
++        }
++        p->pos += 4;
++        *cp = v;
++        return OK;
++}
+ 
++/* Parse a quoted string starting at p->s[p->pos] == '"'. The decoded UTF-8
++   bytes end up in p->buf (p->b_len bytes, 0-terminated). */
++int jp_string(json_parser *p)
++{
++        p->pos++;               /* opening quote */
++        p->b_len = 0;
+         while(1){
+-                key = lex->v[lex->read_head];
+-                lex->read_head++;
+-
+-                if(key->type != TLD_JSON_STR){
+-                        lex_error_print(lex);
+-                        ERROR_MSG("Error in obj parse: expecting STR as key!");
++                uint8_t c;
++                if(p->pos >= p->len){
++                        return jp_fail(p, "unterminated string");
+                 }
++                c = p->s[p->pos];
++                p->pos++;
++                if(c == '"'){
++                        break;
++                }else if(c == '\\'){
++                        uint8_t e;
++                        if(p->pos >= p->len){
++                                return jp_fail(p, "unterminated string");
++                        }
++                        e = p->s[p->pos];
++                        p->pos++;
++                        switch(e){
++                        case '"':  if(jp_push(p, '"'))  return FAIL; break;
++                        case '\\': if(jp_push(p, '\\')) return FAIL; break;
++                        case '/':  if(jp_push(p, '/'))  return FAIL; break;
++                        case 'b':  if(jp_push(p, '\b')) return FAIL; break;
++                        case 'f':  if(jp_push(p, '\f')) return FAIL; break;
++                        case 'n':  if(jp_push(p, '\n')) return FAIL; break;
++                        case 'r':  if(jp_push(p, '\r')) return FAIL; break;
++                        case 't':  if(jp_push(p, '\t')) return FAIL; break;
++                        case 'u':{
++                                uint32_t cp = 0;
++                                if(jp_hex4(p, &cp) != OK){
++                                        return FAIL;
++                                }
++                                if(cp >= 0xD800 && cp <= 0xDBFF){
++                                        /* high surrogate: needs a following low surrogate */
++                                        uint32_t lo = 0;
++                                        if(p->pos + 6 <= p->len &&
++                                           p->s[p->pos] == '\\' &&
++                                           p->s[p->pos+1] == 'u'){
++                                                int save = p->pos;
++                                                p->pos += 2;
++                                                if(jp_hex4(p, &lo) != OK){
++                                                        return FAIL;
++                                                }
++                                                if(lo >= 0xDC00 && lo <= 0xDFFF){
++                                                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
++                                                }else{
++                                                        /* not a pair: emit replacement, re-read the next escape */
++                                                        p->pos = save;
++                                                        cp = 0xFFFD;
++                                                }
++                                        }else{
++                                                cp = 0xFFFD;
++                                        }
++                                }else if(cp >= 0xDC00 && cp <= 0xDFFF){
++                                        /* lone low surrogate */
++                                        cp = 0xFFFD;
++                                }
++                                if(cp == 0){
++                                        return jp_fail(p, "\\u0000 is not supported in strings");
++                                }
++                                if(jp_push_utf8(p, cp) != OK){
++                                        return FAIL;
++                                }
++                                break;
++                        }
++                        default:
++                                return jp_fail(p, "invalid escape sequence");
++                        }
++                }else if(c == 0){
++                        return jp_fail(p, "NUL byte in string");
++                }else{
++                        /* Raw bytes, including (leniently) unescaped control
++                           characters, are copied through. */
++                        if(jp_push(p, c) != OK){
++                                return FAIL;
++                        }
++                }
++        }
++        p->buf[p->b_len] = 0;
++        return OK;
++}
+ 
++int jp_number(json_parser *p, tld_json_val *v)
++{
++        char tmp[64];
++        char* num = tmp;
++        char* heap = NULL;
++        int start = p->pos;
++        int is_int = 1;
++        int len;
+ 
+-                tok = lex->v[lex->read_head];
+-                lex->read_head++;
+-
+-                if(!is_colon(tok)){
+-                        lex_error_print(lex);
+-                        ERROR_MSG("Expecting ':'!");
++        if(p->pos < p->len && p->s[p->pos] == '-'){
++                p->pos++;
++        }
++        if(p->pos < p->len && p->s[p->pos] == '0'){
++                p->pos++;
++        }else if(p->pos < p->len && p->s[p->pos] >= '1' && p->s[p->pos] <= '9'){
++                while(p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9'){
++                        p->pos++;
+                 }
+-                /* lex->read_head++; */
+-
+-                val = lex->v[lex->read_head];
+-                lex->read_head++;
+-                if(is_open_arr(val)){
+-                        /* do array strugg */
+-                        tld_append(n->key[n->n], TLD_STR(key->value.str));
+-                        n->v[n->n]->type = TLD_JSON_ARR;
+-                        RUN(tld_json_parse_arr(lex, &n->v[n->n]->value.arr));
+-                        n->n++;
+-                        tld_json_obj_chk_space(n);
+-                }else if(is_open_obj(val)){
+-                        tld_append(n->key[n->n], TLD_STR(key->value.str));
+-                        n->v[n->n]->type = TLD_JSON_OBJ;
+-                        RUN(tld_json_parse_obj(lex, &n->v[n->n]->value.obj));
+-                        n->n++;
+-                        tld_json_obj_chk_space(n);
+-                }else{
+-                        tld_append(n->key[n->n], TLD_STR(key->value.str));
+-                        tld_json_val_copy(n->v[n->n], val);
+-                        n->n++;
+-                        tld_json_obj_chk_space(n);
++        }else{
++                return jp_fail(p, "invalid number");
++        }
++        if(p->pos < p->len && p->s[p->pos] == '.'){
++                int d = 0;
++                is_int = 0;
++                p->pos++;
++                while(p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9'){
++                        p->pos++;
++                        d++;
+                 }
++                if(!d){
++                        return jp_fail(p, "invalid number: no digits after '.'");
++                }
++        }
++        if(p->pos < p->len && (p->s[p->pos] == 'e' || p->s[p->pos] == 'E')){
++                int d = 0;
++                is_int = 0;
++                p->pos++;
++                if(p->pos < p->len && (p->s[p->pos] == '+' || p->s[p->pos] == '-')){
++                        p->pos++;
++                }
++                while(p->pos < p->len && p->s[p->pos] >= '0' && p->s[p->pos] <= '9'){
++                        p->pos++;
++                        d++;
++                }
++                if(!d){
++                        return jp_fail(p, "invalid number: no digits in exponent");
++                }
++        }
+ 
+-                tok = lex->v[lex->read_head];
+-                lex->read_head++;
++        len = p->pos - start;
++        if(len >= (int)sizeof(tmp)){
++                MMALLOC(heap, len + 1);
++                num = heap;
++        }
++        memcpy(num, p->s + start, len);
++        num[len] = 0;
+ 
+-                if(is_close_obj(tok)){
+-                        break;
+-                }else if(!is_comma(tok)){
+-                        lex_error_print(lex);
+-                        fprintf(stdout,"ERROR - this should be a ',' (pos: %d): ", lex->read_head);
+-
+-                        print_val(tok,NULL);
+-                        fprintf(stdout,"\n");
+-                        ERROR_MSG("Weird - this should be a , but:::");
++        if(is_int){
++                long long x;
++                errno = 0;
++                x = strtoll(num, NULL, 10);
++                if(errno == ERANGE){
++                        v->type = TLD_JSON_DBL;
++                        v->value.d_num = strtod(num, NULL);
++                }else{
++                        json_val_set_int64(v, x);
+                 }
++        }else{
++                v->type = TLD_JSON_DBL;
++                v->value.d_num = strtod(num, NULL);
+         }
+-        *out = n;
++        if(heap){
++                MFREE(heap);
++        }
+         return OK;
+ ERROR:
+-        tld_json_obj_free(n);
+-        return FAIL;
++        return jp_fail(p, "out of memory");
+ }
+ 
+-static int tld_json_parse_arr(tld_json_arr *lex, tld_json_arr **out)
++int jp_literal(json_parser *p, const char *lit)
+ {
+-        tld_json_val* tok = NULL;
+-        tld_json_arr* n = NULL;
+-        RUN(tld_json_arr_alloc(&n));
++        int l = (int)strlen(lit);
++        if(p->pos + l > p->len || memcmp(p->s + p->pos, lit, l) != 0){
++                return jp_fail(p, "invalid literal");
++        }
++        p->pos += l;
++        return OK;
++}
+ 
+-        tok = lex->v[lex->read_head];
+-        lex->read_head++;
+-
+-        if(is_close_arr(tok)){
+-                *out = n;
+-                return OK;
++/* Parse one value into the empty slot v. On failure v is left untouched
++   (TLD_JSON_UNDEF) and anything allocated on the way is freed. */
++int jp_value(json_parser *p, tld_json_val *v)
++{
++        uint8_t c;
++        jp_ws(p);
++        if(p->pos >= p->len){
++                return jp_fail(p, "unexpected end of input");
+         }
+-        lex->read_head--;
++        c = p->s[p->pos];
++        switch(c){
++        case '{':{
++                tld_json_obj* o = NULL;
++                if(jp_obj(p, &o) != OK){
++                        return FAIL;
++                }
++                v->type = TLD_JSON_OBJ;
++                v->value.obj = o;
++                break;
++        }
++        case '[':{
++                tld_json_arr* a = NULL;
++                if(jp_arr(p, &a) != OK){
++                        return FAIL;
++                }
++                v->type = TLD_JSON_ARR;
++                v->value.arr = a;
++                break;
++        }
++        case '"':
++                if(jp_string(p) != OK){
++                        return FAIL;
++                }
++                if(json_val_set_str(v, p->buf, p->b_len) != OK){
++                        return jp_fail(p, "out of memory");
++                }
++                break;
++        case 't':
++                if(jp_literal(p, "true") != OK){
++                        return FAIL;
++                }
++                v->type = TLD_JSON_BOOL_TRUE;
++                v->value.b_num = 1;
++                break;
++        case 'f':
++                if(jp_literal(p, "false") != OK){
++                        return FAIL;
++                }
++                v->type = TLD_JSON_BOOL_FALSE;
++                v->value.b_num = 0;
++                break;
++        case 'n':
++                if(jp_literal(p, "null") != OK){
++                        return FAIL;
++                }
++                v->type = TLD_JSON_UNDEF;
++                break;
++        default:
++                if(c == '-' || (c >= '0' && c <= '9')){
++                        return jp_number(p, v);
++                }
++                return jp_fail(p, "unexpected character");
++        }
++        return OK;
++}
+ 
++int jp_obj(json_parser *p, tld_json_obj **out)
++{
++        tld_json_obj* n = NULL;
+ 
+-        while(1){
+-                tok = lex->v[lex->read_head];
+-                lex->read_head++;
++        if(p->depth >= TLD_JSON_MAX_DEPTH){
++                return jp_fail(p, "nesting too deep");
++        }
++        p->depth++;
++        p->pos++;               /* '{' */
+ 
+-                if(is_open_obj(tok)){
+-                        n->v[n->n]->type = TLD_JSON_OBJ;
+-                        RUN(tld_json_parse_obj(lex, &n->v[n->n]->value.obj));
+-                        n->n++;
+-                        tld_json_arr_chk_space(n);
+-                }else if(is_open_arr(tok)){
+-                        n->v[n->n]->type = TLD_JSON_ARR;
+-                        RUN(tld_json_parse_arr(lex, &n->v[n->n]->value.arr));
+-                        n->n++;
+-                        tld_json_arr_chk_space(n);
+-                        /* should check for formar */
+-                }else{
+-                        tld_json_val_copy(n->v[n->n], tok);
+-                        n->n++;
+-                        tld_json_arr_chk_space(n);
++        if(tld_json_obj_alloc(&n) != OK){
++                jp_fail(p, "out of memory");
++                goto FAIL_OBJ;
++        }
++        jp_ws(p);
++        if(p->pos < p->len && p->s[p->pos] == '}'){
++                p->pos++;
++                goto DONE;
++        }
++        while(1){
++                jp_ws(p);
++                if(p->pos >= p->len){
++                        jp_fail(p, "unexpected end of input in object");
++                        goto FAIL_OBJ;
+                 }
+-                tok = lex->v[lex->read_head];
+-                lex->read_head++;
+-
+-                if(is_close_arr(tok)){
++                if(p->s[p->pos] != '"'){
++                        jp_fail(p, "expected string as object key");
++                        goto FAIL_OBJ;
++                }
++                if(jp_string(p) != OK){
++                        goto FAIL_OBJ;
++                }
++                if(tld_append(n->key[n->n], p->buf) != OK){
++                        jp_fail(p, "out of memory");
++                        goto FAIL_OBJ;
++                }
++                jp_ws(p);
++                if(p->pos >= p->len || p->s[p->pos] != ':'){
++                        jp_fail(p, "expected ':'");
++                        goto FAIL_OBJ;
++                }
++                p->pos++;
++                if(jp_value(p, n->v[n->n]) != OK){
++                        goto FAIL_OBJ;
++                }
++                n->n++;
++                if(tld_json_obj_chk_space(n) != OK){
++                        jp_fail(p, "out of memory");
++                        goto FAIL_OBJ;
++                }
++                jp_ws(p);
++                if(p->pos >= p->len){
++                        jp_fail(p, "unexpected end of input in object");
++                        goto FAIL_OBJ;
++                }
++                if(p->s[p->pos] == ','){
++                        p->pos++;
++                }else if(p->s[p->pos] == '}'){
++                        p->pos++;
+                         break;
+-                }else if(!is_comma(tok)){
+-                        fprintf(stdout,"ERROR - this should be a ',' : ");
+-                        print_val(tok,NULL);
+-                        fprintf(stdout,"\n");
+-                        ERROR_MSG("Weird - this should be a , but:::");
++                }else{
++                        jp_fail(p, "expected ',' or '}'");
++                        goto FAIL_OBJ;
+                 }
+         }
+-
++DONE:
++        p->depth--;
+         *out = n;
+         return OK;
+-ERROR:
+-        tld_json_arr_free(n);
++FAIL_OBJ:
++        p->depth--;
++        if(n){
++                tld_json_obj_free(n);
++        }
+         return FAIL;
+-
+ }
+ 
+-/* Lexer  */
+-int tld_json_lex(tld_strbuf *t, tld_json_arr **out)
++int jp_arr(json_parser *p, tld_json_arr **out)
+ {
+         tld_json_arr* n = NULL;
+-        tld_json_val* val = NULL;
+-        uint8_t* str = NULL;
+-        char* buf = NULL;
+-        int n_buf_size = 4096;
+-        int b_pos = 0;
+ 
+-        int len = 0;
+-        uint8_t in_str = 0;
++        if(p->depth >= TLD_JSON_MAX_DEPTH){
++                return jp_fail(p, "nesting too deep");
++        }
++        p->depth++;
++        p->pos++;               /* '[' */
+ 
+-        MMALLOC(buf, sizeof(char) * n_buf_size);
+-
+-        RUN(tld_json_arr_alloc(&n));
+-
+-        str = t->str;
+-        len = t->len;
+-
+-        for(int i = 0; i < len; i++){
+-                switch(str[i]){
+-                case '}':
+-                case '{':
+-                case '[':
+-                case ']':
+-                case ':':
+-                case ',':
+-                        if(in_str){
+-                                buf[b_pos] = str[i];
+-                                b_pos++;
+-                                if(b_pos ==n_buf_size){
+-                                        n_buf_size = n_buf_size + n_buf_size /2;
+-                                        MREALLOC(buf, sizeof(char) * n_buf_size);
+-                                }
+-                        }else{
+-                                if(b_pos){
+-                                        buf[b_pos] = 0;
+-                                        val = n->v[n->n];
+-                                        add_val(buf, b_pos, val);
+-                                        n->n++;
+-                                        if(n->n == n->n_alloc){
+-                                                tld_json_arr_realloc(n);
+-                                        }
+-
+-                                        b_pos = 0;
+-                                }
+-                                val = n->v[n->n];
+-                                if(val->type == TLD_JSON_UNDEF){
+-                                        tld_strbuf_alloc(&val->value.str, 16);
+-                                }
+-                                val->type = TLD_JSON_STR;
+-
+-                                tld_append_char(val->value.str, str[i]);
+-                                n->n++;
+-                                if(n->n == n->n_alloc){
+-                                        tld_json_arr_realloc(n);
+-                                }
+-                        }
++        if(tld_json_arr_alloc(&n) != OK){
++                jp_fail(p, "out of memory");
++                goto FAIL_ARR;
++        }
++        jp_ws(p);
++        if(p->pos < p->len && p->s[p->pos] == ']'){
++                p->pos++;
++                goto DONE;
++        }
++        while(1){
++                if(jp_value(p, n->v[n->n]) != OK){
++                        goto FAIL_ARR;
++                }
++                n->n++;
++                if(tld_json_arr_chk_space(n) != OK){
++                        jp_fail(p, "out of memory");
++                        goto FAIL_ARR;
++                }
++                jp_ws(p);
++                if(p->pos >= p->len){
++                        jp_fail(p, "unexpected end of input in array");
++                        goto FAIL_ARR;
++                }
++                if(p->s[p->pos] == ','){
++                        p->pos++;
++                }else if(p->s[p->pos] == ']'){
++                        p->pos++;
+                         break;
+-                case '\t':
+-                case ' ':
+-                case '\n':
+-                        if(in_str){
+-                                buf[b_pos] = str[i];
+-                                b_pos++;
+-                                if(b_pos ==n_buf_size){
+-                                        n_buf_size = n_buf_size + n_buf_size /2;
+-                                        MREALLOC(buf, sizeof(char) * n_buf_size);
+-                                }
+-                        }
+-                        break;
+-                case '"':
+-                        if(i && str[i-1] == '\\'){
+-                                 buf[b_pos] = str[i];
+-                                 b_pos++;
+-                        }else{
+-                                if(!in_str){
+-                                        in_str = 1;
+-                                }else{
+-                                        buf[b_pos] = 0;
+-                                        val = n->v[n->n];
+-                                        add_val(buf, b_pos , val);
+-                                        n->n++;
+-                                        if(n->n == n->n_alloc){
+-                                                tld_json_arr_realloc(n);
+-                                        }
+-                                        in_str = 0;
+-                                        b_pos = 0;
+-                                }
+-                        }
+-                        break;
+-                default:
+-                        buf[b_pos] = str[i];
+-                        b_pos++;
+-                        if(b_pos ==n_buf_size){
+-                                n_buf_size = n_buf_size + n_buf_size /2;
+-                                MREALLOC(buf, sizeof(char) * n_buf_size);
+-                        }
+-                        break;
++                }else{
++                        jp_fail(p, "expected ',' or ']'");
++                        goto FAIL_ARR;
+                 }
+         }
+-        MFREE(buf);
++DONE:
++        p->depth--;
+         *out = n;
+         return OK;
++FAIL_ARR:
++        p->depth--;
++        if(n){
++                tld_json_arr_free(n);
++        }
++        return FAIL;
++}
++
++/* ------------------------------------------------------------------ */
++/* Value helpers                                                       */
++/* ------------------------------------------------------------------ */
++
++/* Store len bytes of s as a string in the empty slot v. */
++int json_val_set_str(tld_json_val *v, const char *s, int len)
++{
++        tld_strbuf* b = NULL;
++        RUN(tld_strbuf_alloc(&b, len + 1));
++        memcpy(b->str, s, len);
++        b->len = len;
++        b->str[len] = 0;
++        v->type = TLD_JSON_STR;
++        v->value.str = b;
++        return OK;
+ ERROR:
+-        tld_json_arr_free(n);
+         return FAIL;
+ }
+ 
++/* Integers that fit in int32_t are stored as TLD_JSON_INT, larger ones as
++   TLD_JSON_DBL (the value layout only has an int32_t). */
++void json_val_set_int64(tld_json_val *v, long long x)
++{
++        if(x >= INT32_MIN && x <= INT32_MAX){
++                v->type = TLD_JSON_INT;
++                v->value.i_num = (int32_t)x;
++        }else{
++                v->type = TLD_JSON_DBL;
++                v->value.d_num = (double)x;
++        }
++}
++
+ int add_val(char *buf, int len, tld_json_val *val)
+ {
+ 
+@@ -782,19 +1094,6 @@
+ }
+ 
+ 
+-int lex_error_print(tld_json_arr *lex)
+-{
+-        int s = 0;
+-        s = 0;//lex->read_head - 10;
+-        s = MACRO_MAX(0, s);
+-        for(int i = s; i <= lex->read_head;i++){
+-                fprintf(stdout,"Tok %5d : ", i);
+-                print_val(lex->v[i], stdout);
+-                fprintf(stdout,"\n");
+-        }
+-
+-        return OK;
+-}
+ int print_val(tld_json_val *val, FILE *out)
+ {
+         if(out == NULL){

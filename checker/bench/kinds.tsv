@@ -1,0 +1,13 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# kind	cwe (comma separated; - = defined here)	definition
+mem-lifetime	416,415,590,761,401,457,908,775,404,1341	memory (or another resource) used outside its lifetime: use after free, double free, free of memory not from malloc, leak, read before initialisation
+mem-bounds	787,125,131,119,121,122,124,126,127	read or write outside an object, including allocations of the wrong size
+unchecked-result	252,476,690	a failure value (NULL, error code) not checked before use
+int-overflow	190,191,681,194,197	integer arithmetic or conversion that wraps, truncates or changes sign
+div-zero	369	division by zero (integer or floating point)
+race	362,366,567	concurrent access without synchronisation, or a wait/notify protocol that loses work
+wrong-status	393,390,754,755,703	the function reports success on failure, or a different failure than the one that happened
+input-validation	20,1284	input outside the documented or implied domain is accepted
+wrong-value	682,697,1339,330,116,1077,710	a result value is wrong for valid input (calculation, comparison, encoding, contract of a callback)
+side-effect	-	a call changes state the caller did not hand it (errno, global state, the caller's buffer)
+build	-	the code does not build or link on a supported platform and configuration

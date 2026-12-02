@@ -1,0 +1,11 @@
+diff -ruN pre/src/kdtree/tld-kdtree.c post/src/kdtree/tld-kdtree.c
+--- pre/src/kdtree/tld-kdtree.c	2026-11-22 10:26:48
++++ post/src/kdtree/tld-kdtree.c	2026-12-01 21:57:25
+@@ -70,6 +70,7 @@
+ int kdtree_nn_search(kdtree *t, double *x, uint32_t *id)
+ {
+         double min_d = DBL_MAX;
++        ASSERT(t->root != NULL, "Search of an empty tree");
+         t->depth = 0;
+         RUN(nn_search(t,t->root, x, &min_d,id));
+         return OK;

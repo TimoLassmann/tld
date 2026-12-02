@@ -1,0 +1,23 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written; frozen before any control or checker ran on this case.
+id	t038
+source	tld-history
+origin	https://github.com/TimoLassmann/tld fix 5492389; pre = snapshot tld-07af69d (git 07af69d)
+licence	MIT
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+author	extraction: Claude Opus 5.5 (claude-opus-5-5), session 318b4fe8, 2026-12-01
+fixed_date	2026-11-22
+csv_row	34
+split	dev
+pre	tld-07af69d
+fix	fix.patch
+fix_origin	cut
+witness	witness.c
+cause	side effect or build
+kind	side-effect
+contract	implied
+platform	any
+threads	no
+expected	The message functions (tld_message behind LOG_MSG, WARNING_MSG and ERROR_MSG) change errno; a caller that logs and then reports strerror(errno) reports the wrong cause.
+imitates	-
+note	the defect needs tld_term_color's isatty() (added after 8a82377), so pre is 07af69d; tld-core.c and tld-core.h are unchanged between 07af69d and 5492389^, and the fix is 5492389's src/core hunks unchanged

@@ -1,0 +1,22 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written; frozen before any control or checker ran on this case.
+id	t013
+source	tld-history
+origin	https://github.com/TimoLassmann/tld fix 6cd70b9; pre = snapshot tld-8a82377 (git 8a82377)
+licence	MIT
+licence_sha256	283605f66c517bbb084a44da75b2a8a1be72d99bba7f444bbecc0988152c65e5
+author	extraction: Claude Opus 5.5 (claude-opus-5-5), session 318b4fe8, 2026-12-01
+fixed_date	2026-11-22
+csv_row	13
+split	dev
+pre	tld-8a82377
+fix	fix.patch
+fix_origin	cut
+witness	witness.c
+cause	statistical property
+kind	wrong-value
+contract	implied
+platform	any
+threads	no
+expected	tld_shuffle_* picks j = i + rand(n) % (n - i), which is not uniform; each permutation must be equally likely (Fisher-Yates).
+imitates	-

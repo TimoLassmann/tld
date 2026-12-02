@@ -1,0 +1,12 @@
+diff -ruN pre/src/stats/basic.c post/src/stats/basic.c
+--- pre/src/stats/basic.c	2026-11-22 10:26:48
++++ post/src/stats/basic.c	2026-12-01 15:18:32
+@@ -163,7 +163,7 @@
+ int tld_normal_pdf(double x, double mu, double sigma, double* p)
+ {
+         double z;
+-        ASSERT(sigma != 0.0, "stdev is 0.")
++        ASSERT(sigma > 0.0, "stdev must be positive.");
+         z = (x - mu) / sigma;
+ 
+         *p = exp(-z*z*0.5) / (sigma * sqrt(2. * 3.14159265358979323846264338328));

@@ -1,0 +1,69 @@
+diff -ruN pre/src/kdtree/tld-kdtree.c post/src/kdtree/tld-kdtree.c
+--- pre/src/kdtree/tld-kdtree.c	2026-11-22 20:57:56
++++ post/src/kdtree/tld-kdtree.c	2026-12-01 15:34:40
+@@ -24,7 +24,7 @@
+         int vec_len;
+ };
+ 
+-static int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id);
++static int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id, int depth);
+ 
+ static int kdyard_node_get(struct kdyard *y, kd_node **ret);
+ 
+@@ -434,16 +434,15 @@
+         return FAIL;
+ }
+ 
+-int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id)
++int nn_search(kdtree *t,kd_node* n, double *x,double* min_d, uint32_t *id, int depth)
+ {
+-        int depth = 0;
+         double d = 0.0;
+ 
+         if(n == NULL){
+                 return OK;
+         }
+ 
+-        depth = t->depth;
++        /* the depth is a parameter: a search only reads the tree */
+         d = 0.0;
+         t->fptr_cmp(n->p,x,t->vec_len, &d);
+ 
+@@ -454,11 +453,9 @@
+         int cd = depth % t->vec_len;
+ 
+         if(x[cd] < n->p[cd]){
+-                t->depth = depth + 1;
+-                nn_search(t,n->left,x,min_d,id);
++                nn_search(t,n->left,x,min_d,id, depth + 1);
+         }else{
+-                t->depth = depth + 1;
+-                nn_search(t,n->right,x,min_d,id);
++                nn_search(t,n->right,x,min_d,id, depth + 1);
+         }
+ 
+         if(t->fptr_plane(n->p,x,cd, *min_d) == OK){
+@@ -466,11 +463,9 @@
+                    Because I need to search the other branch!
+                 */
+                 if(x[cd] < n->p[cd]){
+-                        t->depth = depth + 1;
+-                        nn_search(t,n->right,x,min_d,id);
++                        nn_search(t,n->right,x,min_d,id, depth + 1);
+                 }else{
+-                        t->depth = depth + 1;
+-                        nn_search(t,n->left,x,min_d,id);
++                        nn_search(t,n->left,x,min_d,id, depth + 1);
+                 }
+         }
+         return OK;
+@@ -479,8 +474,7 @@
+ int kdtree_nn_search(kdtree *t, double *x, uint32_t *id)
+ {
+         double min_d = DBL_MAX;
+-        t->depth = 0;
+-        RUN(nn_search(t,t->root, x, &min_d,id));
++        RUN(nn_search(t,t->root, x, &min_d,id, 0));
+         return OK;
+ ERROR:
+         return FAIL;

@@ -1,0 +1,7 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written, one row per model a run may use: its release date and the training cutoff its maker states.
+# run_checker.sh copies them into the history line next to the model's name and digest (read from the
+# Ollama server). Nothing is guessed: a model that is not listed gets "-". PLAN 6.2 needs the release date
+# to say whether a result is "after publication" (the fixes are dated 22 November 2026).
+# model: the name as TLD_AI_LLM / TLD_AI_DECIDER gives it, with or without the :tag.
+model	release	cutoff	source

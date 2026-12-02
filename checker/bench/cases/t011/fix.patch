@@ -1,0 +1,30 @@
+diff -ruN pre/src/rng/tld-rng.c post/src/rng/tld-rng.c
+--- pre/src/rng/tld-rng.c	2026-11-22 10:26:48
++++ post/src/rng/tld-rng.c	2026-12-01 15:25:20
+@@ -106,6 +106,7 @@
+         double sum = 0.0;
+         int a = 0;
+         int g = 0;
++        ASSERT(n > 0, "Number of weights must be positive (got %d)", n);
+         MMALLOC_ALIGNED(d, sizeof(struct rng_dist), _Alignof(struct rng_dist));
+         d->p = NULL;
+         d->a = NULL;
+@@ -182,9 +183,15 @@
+         *rng_dist = d;
+         return OK;
+ ERROR:
+-        gfree(p);
+-        gfree(s);
+-        gfree(l);
++        if(p){
++                gfree(p);
++        }
++        if(s){
++                gfree(s);
++        }
++        if(l){
++                gfree(l);
++        }
+         return FAIL;
+ }
+ 

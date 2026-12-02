@@ -1,0 +1,169 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Tool check id (or sanitizer report) -> kind from kinds.tsv. Written once, reviewed.
+# source: flag = compiler warning flag (clang and gcc; tidy's clang-diagnostic-X is looked
+#         up here as -WX); analyzer = clang static analyzer checker (tidy's
+#         clang-analyzer-X is looked up here as X); tidy = clang-tidy check;
+#         asan, lsan, tsan = sanitizer report type; ubsan = runtime error message.
+# gcc -fanalyzer reports carry a CWE id; normalise.py maps that id with kinds.tsv first.
+# pattern: shell-style glob (fnmatch) over the id or message. First match in file order
+# wins. No match -> kind "-" (the finding counts in precision but can match no case).
+# source	pattern	kind
+flag	-Wsign-conversion	int-overflow
+flag	-Wconversion	int-overflow
+flag	-Wshorten-64-to-32	int-overflow
+flag	-Wimplicit-int-conversion	int-overflow
+flag	-Wfloat-conversion	int-overflow
+flag	-Wimplicit-float-conversion	int-overflow
+flag	-Wimplicit-int-float-conversion	int-overflow
+flag	-Wsign-compare	int-overflow
+flag	-Wbad-function-cast	int-overflow
+flag	-Wshift-*	int-overflow
+flag	-Woverflow	int-overflow
+flag	-Winteger-overflow	int-overflow
+flag	-Wstrict-overflow*	int-overflow
+flag	-Walloc-size-larger-than*	int-overflow
+flag	-Wfloat-equal	wrong-value
+flag	-Wtautological-*	wrong-value
+flag	-Wduplicated-cond	wrong-value
+flag	-Wduplicated-branches	wrong-value
+flag	-Wlogical-op	wrong-value
+flag	-Wbool-operation	wrong-value
+flag	-Wimplicit-fallthrough	wrong-value
+flag	-Wformat	wrong-value
+flag	-Wformat-extra-args	wrong-value
+flag	-Wformat-truncation*	wrong-value
+flag	-Wnull-dereference	unchecked-result
+flag	-Wnonnull	unchecked-result
+flag	-Wunused-result	unchecked-result
+flag	-Wuse-after-free*	mem-lifetime
+flag	-Wfree-nonheap-object	mem-lifetime
+flag	-Wmismatched-dealloc	mem-lifetime
+flag	-Wreturn-local-addr	mem-lifetime
+flag	-Wreturn-stack-address	mem-lifetime
+flag	-Wdangling-pointer*	mem-lifetime
+flag	-Wuninitialized	mem-lifetime
+flag	-Wmaybe-uninitialized	mem-lifetime
+flag	-Wsometimes-uninitialized	mem-lifetime
+flag	-Wconditional-uninitialized	mem-lifetime
+flag	-Warray-bounds*	mem-bounds
+flag	-Wstringop-overflow*	mem-bounds
+flag	-Wstringop-overread	mem-bounds
+flag	-Wformat-overflow*	mem-bounds
+flag	-Wsizeof-pointer-memaccess	mem-bounds
+flag	-Wsizeof-pointer-div	mem-bounds
+flag	-Wsizeof-array-argument	mem-bounds
+flag	-Walloc-size	mem-bounds
+flag	-Walloc-zero	mem-bounds
+flag	-Wfortify-source	mem-bounds
+flag	-Wdiv-by-zero	div-zero
+flag	-Wdivision-by-zero	div-zero
+flag	-Wimplicit-function-declaration	build
+flag	-Wimplicit-int	build
+flag	error	build
+analyzer	unix.MallocSizeof	mem-bounds
+analyzer	unix.Malloc	mem-lifetime
+analyzer	unix.MismatchedDeallocator	mem-lifetime
+analyzer	core.StackAddressEscape	mem-lifetime
+analyzer	core.uninitialized.*	mem-lifetime
+analyzer	core.UndefinedBinaryOperatorResult	mem-lifetime
+analyzer	unix.Stream	mem-lifetime
+analyzer	alpha.unix.Stream	mem-lifetime
+analyzer	core.NullDereference	unchecked-result
+analyzer	core.NonNullParamChecker	unchecked-result
+analyzer	core.CallAndMessage	unchecked-result
+analyzer	unix.StdCLibraryFunctions	unchecked-result
+analyzer	core.DivideZero	div-zero
+analyzer	core.BitwiseShift	int-overflow
+analyzer	security.ArrayBound	mem-bounds
+analyzer	alpha.security.ArrayBound*	mem-bounds
+analyzer	*.cstring.OutOfBounds	mem-bounds
+analyzer	unix.cstring.*	mem-bounds
+analyzer	unix.Errno	side-effect
+analyzer	unix.BlockInCriticalSection	race
+# Added 2026-12-01 with the clang-An-max and tidy-max controls (alpha.*, optin.* checkers;
+# concurrency-*, misc-* checks). Mapped by what each check reports; style checks stay unmapped.
+analyzer	alpha.core.Conversion	int-overflow
+analyzer	alpha.core.CastSize	mem-bounds
+analyzer	alpha.core.SizeofPtr	mem-bounds
+analyzer	alpha.core.PointerArithm	mem-bounds
+analyzer	alpha.core.PointerSub	mem-bounds
+analyzer	alpha.core.StoreToImmutable	mem-bounds
+analyzer	alpha.core.TestAfterDivZero	div-zero
+analyzer	alpha.core.C11Lock	race
+analyzer	alpha.unix.PthreadLock	race
+analyzer	alpha.unix.cstring.*	mem-bounds
+analyzer	alpha.unix.Chroot	side-effect
+analyzer	alpha.security.ReturnPtrRange	mem-bounds
+analyzer	alpha.security.MallocOverflow	int-overflow
+analyzer	alpha.security.taint.*	input-validation
+analyzer	optin.taint.*	input-validation
+analyzer	optin.core.EnumCastOutOfRange	wrong-value
+analyzer	optin.portability.UnixAPI	unchecked-result
+tidy	bugprone-sizeof-expression	mem-bounds
+tidy	bugprone-not-null-terminated-result	mem-bounds
+tidy	bugprone-suspicious-memset-usage	mem-bounds
+tidy	bugprone-implicit-widening-of-multiplication-result	int-overflow
+tidy	bugprone-narrowing-conversions	int-overflow
+tidy	bugprone-misplaced-widening-cast	int-overflow
+tidy	bugprone-too-small-loop-variable	int-overflow
+tidy	bugprone-signed-char-misuse	int-overflow
+tidy	cert-str34-c	int-overflow
+tidy	cert-err33-c	unchecked-result
+tidy	bugprone-unused-return-value	unchecked-result
+tidy	cert-err34-c	unchecked-result
+tidy	bugprone-integer-division	wrong-value
+tidy	bugprone-suspicious-string-compare	wrong-value
+tidy	bugprone-suspicious-memory-comparison	wrong-value
+tidy	bugprone-suspicious-missing-comma	wrong-value
+tidy	bugprone-suspicious-semicolon	wrong-value
+tidy	bugprone-string-literal-with-embedded-nul	wrong-value
+tidy	cert-flp30-c	wrong-value
+tidy	cert-msc30-c	wrong-value
+tidy	cert-msc32-c	wrong-value
+tidy	bugprone-random-generator-seed	wrong-value
+tidy	concurrency-mt-unsafe	race
+tidy	misc-redundant-expression	wrong-value
+tidy	misc-misplaced-const	wrong-value
+asan	heap-use-after-free	mem-lifetime
+asan	stack-use-after-return	mem-lifetime
+asan	stack-use-after-scope	mem-lifetime
+asan	use-after-poison	mem-lifetime
+asan	attempting double-free*	mem-lifetime
+asan	double-free	mem-lifetime
+asan	bad-free	mem-lifetime
+asan	attempting free on address which was not malloc*	mem-lifetime
+asan	alloc-dealloc-mismatch	mem-lifetime
+asan	heap-buffer-overflow	mem-bounds
+asan	stack-buffer-overflow	mem-bounds
+asan	stack-buffer-underflow	mem-bounds
+asan	global-buffer-overflow	mem-bounds
+asan	dynamic-stack-buffer-overflow	mem-bounds
+asan	container-overflow	mem-bounds
+asan	negative-size-param	mem-bounds
+asan	memcpy-param-overlap	mem-bounds
+asan	strcpy-param-overlap	mem-bounds
+asan	calloc-overflow	int-overflow
+asan	requested allocation size*	int-overflow
+asan	allocation-size-too-big	int-overflow
+asan	SEGV	unchecked-result
+asan	BUS	unchecked-result
+lsan	detected memory leaks	mem-lifetime
+ubsan	division by zero	div-zero
+ubsan	*signed integer overflow*	int-overflow
+ubsan	*implicit conversion*	int-overflow
+ubsan	shift exponent*	int-overflow
+ubsan	left shift*	int-overflow
+ubsan	*outside the range of representable values*	int-overflow
+ubsan	negation of*	int-overflow
+ubsan	*null pointer*	unchecked-result
+ubsan	null pointer passed*	unchecked-result
+ubsan	*misaligned address*	mem-bounds
+ubsan	index * out of bounds*	mem-bounds
+ubsan	*pointer overflow*	mem-bounds
+ubsan	addition of unsigned offset*	mem-bounds
+ubsan	load of value *, which is not a valid value*	wrong-value
+tsan	data race	race
+tsan	lock-order-inversion*	race
+tsan	unlock of an unlocked mutex*	race
+tsan	heap-use-after-free	mem-lifetime
+tsan	thread leak	mem-lifetime

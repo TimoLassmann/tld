@@ -1,0 +1,28 @@
+diff -ruN pre/src/json/tld-json.c post/src/json/tld-json.c
+--- pre/src/json/tld-json.c	2026-11-22 10:26:48
++++ post/src/json/tld-json.c	2026-12-01 15:27:48
+@@ -698,6 +698,7 @@
+ int tld_json_dump_val(tld_json_val *val, tld_strbuf *b)
+ {
+         char buf[16];
++        char dbuf[40];
+         if(val->type == TLD_JSON_STR){
+                 tld_append(b, "\"");
+                 tld_append(b, TLD_STR(val->value.str));
+@@ -706,8 +707,14 @@
+                 snprintf(buf, 16, "%d", val->value.i_num);
+                 tld_append(b, buf);
+         }else if(val->type == TLD_JSON_DBL){
+-                snprintf(buf, 16, "%f", val->value.d_num);
+-                tld_append(b, buf);
++                /* shortest of %.15g .. %.17g that reads back exactly */
++                for(int prec = 15; prec <= 17; prec++){
++                        snprintf(dbuf, sizeof(dbuf), "%.*g", prec, val->value.d_num);
++                        if(strtod(dbuf, NULL) == val->value.d_num){
++                                break;
++                        }
++                }
++                tld_append(b, dbuf);
+         }else if(val->type == TLD_JSON_BOOL_TRUE){
+                 tld_append(b, "true");
+         }else if(val->type == TLD_JSON_BOOL_FALSE){

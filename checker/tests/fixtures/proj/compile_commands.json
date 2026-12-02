@@ -1,0 +1,6 @@
+[
+  {"directory": ".", "file": "src/main.c", "arguments": ["cc", "-Iinclude", "-c", "src/main.c"]},
+  {"directory": ".", "file": "src/other.c", "command": "cc -I include -c src/other.c"},
+  {"directory": ".", "file": "src/missing.c", "command": "cc -c src/missing.c"},
+  {"directory": ".", "file": "src/notc.cpp", "command": "c++ -c src/notc.cpp"}
+]

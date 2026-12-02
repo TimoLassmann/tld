@@ -1,0 +1,42 @@
+diff -ruN pre/src/hash/hash.c post/src/hash/hash.c
+--- pre/src/hash/hash.c	2026-11-22 10:26:48
++++ post/src/hash/hash.c	2026-12-01 15:29:52
+@@ -29,6 +29,7 @@
+ int tld_hash_add(tld_hash **hash, char *key, char *val)
+ {
+         tld_hash* h = NULL;
++        tld_hash_entry* new_entry = NULL;
+         if(*hash){
+                 h = *hash;
+         }else{
+@@ -63,11 +64,10 @@
+         }
+ 
+         // Key does not exist, create a new entry
+-        tld_hash_entry* new_entry = NULL;
+-        tld_hash_entry_alloc(&new_entry);
++        RUN(tld_hash_entry_alloc(&new_entry));
+ 
+-        tld_append(new_entry->key, key);
+-        tld_append(new_entry->value, val);
++        RUN(tld_append(new_entry->key, key));
++        RUN(tld_append(new_entry->value, val));
+         new_entry->next = h->table[index];
+         h->table[index] = new_entry;
+         h->n++;
+@@ -75,6 +75,7 @@
+         *hash = h;
+         return OK;
+ ERROR:
++        tld_hash_entry_free(new_entry);
+         return FAIL;
+ }
+ 
+@@ -355,6 +356,7 @@
+         *entry = e;
+         return OK;
+ ERROR:
++        tld_hash_entry_free(e);
+         return FAIL;
+ }
+ 

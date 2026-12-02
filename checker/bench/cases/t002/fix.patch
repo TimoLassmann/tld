@@ -1,0 +1,11 @@
+diff -ruN pre/src/stats/basic.c post/src/stats/basic.c
+--- pre/src/stats/basic.c	2026-11-22 10:26:48
++++ post/src/stats/basic.c	2026-12-01 15:18:32
+@@ -100,6 +100,7 @@
+         double mean_a;
+         double mean_b;
+         double c;
++        ASSERT(n > 1, "Sample covariance needs at least two values");
+         RUN(tld_mean(vec_a, n, &mean_a));
+         RUN(tld_mean(vec_b, n, &mean_b));
+ 

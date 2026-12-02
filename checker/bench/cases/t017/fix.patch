@@ -1,0 +1,29 @@
+diff -ruN pre/src/misc/misc.c post/src/misc/misc.c
+--- pre/src/misc/misc.c	2026-11-22 10:26:48
++++ post/src/misc/misc.c	2026-12-01 15:21:47
+@@ -132,7 +132,7 @@
+         len = (int) strlen(path);
+         MMALLOC(tmp, sizeof(char) * (len+1));
+         c = 0;
+-        e = 0;
++        e = -1;
+         for(i = 0;i < len;i++){
+ 
+                 tmp[c] = path[i];
+@@ -141,10 +141,14 @@
+                 }
+                 c++;
+         }
+-        tmp[e] = 0;
+-        if(e == 0){
++        if(e < 0){
+                 ERROR_MSG("No dirname found in: %s", path);
+         }
++        if(e == 0){
++                /* the only slash is the leading one: the directory is the root */
++                e = 1;
++        }
++        tmp[e] = 0;
+         *out = tmp;
+         return OK;
+ ERROR:

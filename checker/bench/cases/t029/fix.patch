@@ -1,0 +1,44 @@
+diff -ruN pre/src/template/template.c post/src/template/template.c
+--- pre/src/template/template.c	2026-11-22 10:26:48
++++ post/src/template/template.c	2026-12-01 15:29:52
+@@ -413,27 +413,22 @@
+                         for(int i = 0; i < node->n; i++){
+                                 process_tree(node->children[i], hash, output,out);
+                         }
+-                }else{
+-                        // Find and process the 'else' branch
+-                        template_node* current = node;
+-                        while(current->parent != NULL){
+-                                int sibling_index = -1;
+-                                for(int i = 0; i < current->parent->n; i++){
+-                                        if (current->parent->children[i] == current){
+-                                                sibling_index = i;
+-                                                break;
+-                                        }
+-                                }
+-                                if(sibling_index != -1 && sibling_index + 1 < current->parent->n){
+-                                        template_node* next_sibling = current->parent->children[sibling_index + 1];
+-                                        if(next_sibling->type == NODE_ELSE){
+-                                                for(int i = 0; i < next_sibling->n; i++){
+-                                                        process_tree(next_sibling->children[i], hash, output,out);
++                }else if(node->parent != NULL){
++                        /* The parser places an IF's own ELSE directly after
++                           it among the parent's children. Only that ELSE
++                           belongs to this IF; an ELSE further up belongs to
++                           an enclosing IF. */
++                        template_node* parent = node->parent;
++                        for(int i = 0; i < parent->n; i++){
++                                if(parent->children[i] == node){
++                                        if(i + 1 < parent->n && parent->children[i + 1]->type == NODE_ELSE){
++                                                template_node* else_node = parent->children[i + 1];
++                                                for(int j = 0; j < else_node->n; j++){
++                                                        process_tree(else_node->children[j], hash, output,out);
+                                                 }
+-                                                break;
+                                         }
++                                        break;
+                                 }
+-                               current = current->parent;
+                         }
+                 }
+         }

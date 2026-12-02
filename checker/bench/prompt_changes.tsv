@@ -1,0 +1,5 @@
+# TLDCHECK-BENCH-DEV-CANARY 5e7996ab-16ad-4584-bb13-8b5d2d1ed28d
+# Hand-written, one row per change of a prompt or a category that was judged on the dev set (PLAN 6.2: every
+# dev number is reported with how many there have been). run_checker.sh writes the row count into the history
+# line. Add a row whenever a prompt or category change is kept or dropped after a dev result.
+date	change	note

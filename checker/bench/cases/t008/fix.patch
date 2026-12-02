@@ -1,0 +1,41 @@
+diff -ruN pre/src/stats/norm_quantile.c post/src/stats/norm_quantile.c
+--- pre/src/stats/norm_quantile.c	2026-11-22 10:26:48
++++ post/src/stats/norm_quantile.c	2026-12-01 15:21:24
+@@ -69,22 +69,22 @@
+                         /* LOG_MSG("%d %d", i, column); */
+                 }
+                 qsort(l,n,  sizeof(n_itm*), cmp_n_itm);
+-                l[0]->rank = 0;
+-                for(int i = 1; i < n; i++){
+-                        if(l[i]->v != l[i-1]->v){
+-                                l[i]->rank = l[i-1]->rank + 1;
+-                        }else{
+-                                l[i]->rank = l[i-1]->rank;
++                /* tied values get the mean of the reference quantiles over the
++                   positions they cover */
++                for(int s = 0; s < n;){
++                        int e = s;
++                        double q = 0.0;
++                        while(e + 1 < n && l[e + 1]->v == l[s]->v){
++                                e++;
+                         }
+-                }
+-
+-                qsort(l,n,  sizeof(n_itm*), cmp_n_itm_idx);
+-
+-                for(int i = 0;i < n;i++){
+-                        /* fprintf(stdout,"%d %d (%f -> %f) \n", l[i]->idx, l[i]->rank,l[i]->v,data_rank[l[i]->idx][0]); */
+-                        data[i][column] = data_rank[l[i]->rank][0];
+-                        /* data_rank[i][column] = l[i]->v; */
+-                        /* LOG_MSG("%d %d %f", column,i, l[i]->v); */
++                        for(int p = s; p <= e; p++){
++                                q += data_rank[p][0];
++                        }
++                        q /= (double) (e - s + 1);
++                        for(int p = s; p <= e; p++){
++                                data[l[p]->idx][column] = q;
++                        }
++                        s = e + 1;
+                 }
+                 /* fprintf(stdout," IDX\n"); */
+         }

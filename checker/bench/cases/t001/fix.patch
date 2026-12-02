@@ -1,0 +1,11 @@
+diff -ruN pre/src/stats/basic.c post/src/stats/basic.c
+--- pre/src/stats/basic.c	2026-11-22 10:26:48
++++ post/src/stats/basic.c	2026-12-01 15:18:32
+@@ -57,6 +57,7 @@
+ int tld_sample_variance(double *vec, int n, double *variance)
+ {
+         ASSERT(vec != NULL, "No vector");
++        ASSERT(n > 1, "Sample variance needs at least two values");
+         double m = 0.0;
+         double v = 0.0;
+         RUN(tld_mean(vec, n, &m));
