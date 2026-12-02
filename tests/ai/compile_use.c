@@ -7,6 +7,9 @@ AI_CHOICE(team, "Which team?", TEAM)
 AI_SCALE(size, "How big?", SIZE)
 #define FIX(X) X(str, title, "Title") X(num, risk, "Risk") X(int, n, "N") X(bool, b, "B")
 AI_STRUCT(fix, FIX)
+#define NOTES(X) X(strs, facts, "Facts", 1, 3) X(nums, xs, "X", 2) X(ints, ns, "N", 0, 4) X(bools, bs, "B") \
+                 X(list(fix), fixes, "Fixes", 0, 2)
+AI_STRUCT(notes, NOTES)
 
 int compile_use(void) {
     float a[3] = {1, 0, 0}, b[6] = {1, 0, 0, 0, 1, 0};
@@ -20,6 +23,11 @@ int compile_use(void) {
     struct team_answer t = ai_choose_with(AI_OPTS(.seed = AI_I(1)), team, "s");
     struct size_answer z = ai_rate(size, "s");
     int r = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &f, fix, "%s", "x");
+    struct notes nt;
+    struct fix_list fl = {0};
+    if (ai_fill(&nt, notes, "%s", "x") == TLD_OK || nt.facts.n || nt.facts.v || nt.xs.v || nt.ns.v ||
+        nt.bs.v || nt.fixes.n || nt.fixes.v || fl.n)
+        return 1;
     const ai_info *li = ai_last();
     if (team_count != 2 || strcmp(team_name(blue), "blue") || team_name(2)[0] || team_name(-1)[0]) return 1;
     if (size_count != 2 || strcmp(size_name(z.level), "small")) return 1;

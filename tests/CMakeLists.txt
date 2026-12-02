@@ -178,7 +178,8 @@ add_test(NAME names
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/names/check.sh ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR} ${NM_PROGRAM})
 
 # The compiler rejects the mistakes the headers are designed to catch (text as a
-# printf format, free() on library memory, writable pointers into a hash, tld_gfree(&p), an unchecked tld_galloc).
+# printf format, free() on library memory, writable pointers into a hash, tld_gfree(&p), an unchecked tld_galloc,
+# list bounds of an AI_STRUCT on a member that is not a list, negative, or with min above max).
 add_test(NAME misuse-rejected
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/misuse/check.sh ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR})
 

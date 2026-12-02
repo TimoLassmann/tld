@@ -3,6 +3,7 @@ caching, replay, ai_defaults). It returns canned answers in the documented shape
 is not a model, and it never talks to a real Ollama.
 
     mock_ollama.py PORT [CONFIDENCE] [--chunked] [--slow S] [--fail-first PATH:N]
+                   [--misfit-first N]
 
 Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
@@ -19,6 +20,9 @@ ap.add_argument("--chunked", action="store_true", help="send bodies chunked")
 ap.add_argument("--slow", type=float, default=0, help="seconds before each model reply")
 ap.add_argument("--gen", type=float, default=0.2, help="seconds a /api/chat reply takes (generation)")
 ap.add_argument("--fail-first", default="", help="PATH:N, first N calls to PATH get 500")
+ap.add_argument("--misfit-first", type=int, default=0,
+                help="the first N /api/chat replies to a schema have every list empty, "
+                     "whatever minItems says")
 args = ap.parse_args()
 
 CLOUD_HOST = "https://ollama.com:443"
@@ -44,6 +48,7 @@ lock = threading.Lock()
 fail_path, _, fail_n = args.fail_first.partition(":")
 fails = {"left": int(fail_n or 0)}
 fills = {"n": 0}
+misfits = {"left": args.misfit_first}
 
 
 def norm(m):
@@ -55,12 +60,21 @@ def log(line):
     sys.stderr.flush()
 
 
-def fake(schema, n):
-    out = {}
-    for k, p in schema.get("properties", {}).items():
-        out[k] = {"string": f"mock {k}", "number": 0.5 if n == 1 else 0.1,
-                  "integer": 1, "boolean": True}[p["type"]]
-    return out
+def fake(schema, n, empty=False):
+    """A canned object for a schema. A list gets two entries, or as many as minItems and
+    maxItems allow (strings are numbered from 1); with empty, every list has none."""
+    def value(k, p):
+        if p["type"] == "array":
+            it = p["items"]
+            m = 0 if empty else min(max(2, p.get("minItems", 0)), p.get("maxItems", 2 ** 31))
+            if it["type"] == "object":
+                return [fake(it, n, empty) for _ in range(m)]
+            if it["type"] == "string":
+                return [f"mock {k} {i + 1}" for i in range(m)]
+            return [value(k, it) for _ in range(m)]
+        return {"string": f"mock {k}", "number": 0.5 if n == 1 else 0.1,
+                "integer": 1, "boolean": True}[p["type"]]
+    return {k: value(k, p) for k, p in schema.get("properties", {}).items()}
 
 
 class H(BaseHTTPRequestHandler):
@@ -129,7 +143,9 @@ class H(BaseHTTPRequestHandler):
                 with lock:
                     fills["n"] += 1
                     k = fills["n"]
-                content = json.dumps(fake(fmt, k))
+                    misfit = misfits["left"] > 0
+                    misfits["left"] -= misfit
+                content = json.dumps(fake(fmt, k, misfit))
             else:
                 content = "Mock reply to: " + req["messages"][-1]["content"]
             self.reply({"model": req["model"],

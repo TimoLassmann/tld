@@ -158,6 +158,11 @@ them as `build/tests/ai-hello`, `ai-triage` and `ai-par`; each takes `-h`, shows
 step (answer, confidence, model, time, tokens) on stderr, and with `-vv` each request
 too.
 
+A struct member can be a list, whose length the model decides: `X(strs, facts, "One
+fact per entry")` is a list of strings (`s.facts.n`, `s.facts.v[i]`), and `X(list(issue),
+issues, "...")` a list of `struct issue`, another `AI_STRUCT`. Two more numbers bound a
+list's length: `X(strs, facts, "...", 1, 5)` is 1 to 5 entries.
+
 A program that learns its records and labels at run time (a workflow file, say) builds
 an `ai_type` or `ai_labels` itself and calls `ai_fill_dyn` (the answer comes back as
 typed JSON text), `ai_choose_dyn` or `ai_rate_dyn`; they send the same requests as the
