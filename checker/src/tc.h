@@ -8,6 +8,18 @@
 #ifndef TC_H
 #define TC_H
 
+/* POSIX.1-2008 and the BSD/XSI extras (realpath, strdup, clock_gettime, ...), asked for as
+ * tld.h asks for them; tc.h comes before any system header in every checker file. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+
 #include "tld.h"
 
 /* ---- project ---------------------------------------------------------------------- */
