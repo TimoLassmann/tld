@@ -2070,6 +2070,7 @@ TLD_API int tld_thread_pool_for(tld_thread_pool *p, int64_t start, int64_t end, 
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <locale.h>
 #include <netdb.h>
 #include <poll.h>
 #include <strings.h>
@@ -3948,6 +3949,58 @@ int tld__jp_string(tld__json_parser *p)
         return TLD_OK;
 }
 
+/* Numbers in JSON are read and written with '.', whatever LC_NUMERIC the program set: the
+ * conversions run under the "C" numeric locale for the calling thread only (uselocale),
+ * so the program's own locale is never changed. The locale is made on first use and
+ * kept; TLD_FAIL when it cannot be made (out of memory), and the next call tries again. */
+static _Atomic(locale_t) tld__json_c_locale = (locale_t)0;
+
+static locale_t tld__json_c_locale_get(void)
+{
+        locale_t l = atomic_load(&tld__json_c_locale);
+        if(l == (locale_t)0){
+                locale_t had = (locale_t)0;
+                l = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+                if(l != (locale_t)0 && !atomic_compare_exchange_strong(&tld__json_c_locale, &had, l)){
+                        freelocale(l);  /* another thread made it first */
+                        l = had;
+                }
+        }
+        return l;
+}
+
+/* strtod(s, NULL) with '.' as decimal point, into *out. */
+static int tld__json_strtod(const char *s, double *out)
+{
+        locale_t c = tld__json_c_locale_get();
+        if(c == (locale_t)0){
+                return TLD_FAIL;
+        }
+        locale_t old = uselocale(c);
+        *out = strtod(s, NULL);
+        uselocale(old);
+        return TLD_OK;
+}
+
+/* The finite d as the shortest of %.15g .. %.17g that reads back exactly, with '.' as
+ * decimal point, into buf (n bytes). */
+static int tld__json_dtoa(double d, char *buf, size_t n)
+{
+        locale_t c = tld__json_c_locale_get();
+        if(c == (locale_t)0){
+                return TLD_FAIL;
+        }
+        locale_t old = uselocale(c);
+        for(int prec = 15; prec <= 17; prec++){
+                snprintf(buf, n, "%.*g", prec, d);
+                if(strtod(buf, NULL) == d){
+                        break;
+                }
+        }
+        uselocale(old);
+        return TLD_OK;
+}
+
 int tld__jp_number(tld__json_parser *p, tld_json_val *v)
 {
         char tmp[64];
@@ -3956,6 +4009,7 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
         int start = p->pos;
         int is_int = 1;
         int len;
+        int rc = TLD_OK;
 
         if(p->pos < p->len && p->s[p->pos] == '-'){
                 p->pos++;
@@ -4011,16 +4065,19 @@ int tld__jp_number(tld__json_parser *p, tld_json_val *v)
                 x = strtoll(num, NULL, 10);
                 if(errno == ERANGE){
                         v->type = TLD_JSON_DBL;
-                        v->value.d_num = strtod(num, NULL);
+                        rc = tld__json_strtod(num, &v->value.d_num);
                 }else{
                         tld__json_val_set_int64(v, x);
                 }
         }else{
                 v->type = TLD_JSON_DBL;
-                v->value.d_num = strtod(num, NULL);
+                rc = tld__json_strtod(num, &v->value.d_num);
         }
         if(heap){
                 TLD__MFREE(heap);
+        }
+        if(rc != TLD_OK){
+                return tld__jp_fail(p, "out of memory");
         }
         if(v->type == TLD_JSON_DBL && isinf(v->value.d_num)){
                 /* a value a double cannot hold; underflow to 0 is accepted */
@@ -4866,7 +4923,7 @@ int tld__json_add_val(char *buf, int len, tld_json_val *val)
         switch (type) {
         case TLD_JSON_DBL:
                 val->type = TLD_JSON_DBL;
-                val->value.d_num = strtod(buf, NULL);
+                TLD__RUN(tld__json_strtod(buf, &val->value.d_num));
                 break;
         case TLD_JSON_INT:{
                 long long x;
@@ -4874,7 +4931,7 @@ int tld__json_add_val(char *buf, int len, tld_json_val *val)
                 x = strtoll(buf, NULL, 10);
                 if(errno == ERANGE){
                         val->type = TLD_JSON_DBL;
-                        val->value.d_num = strtod(buf, NULL);
+                        TLD__RUN(tld__json_strtod(buf, &val->value.d_num));
                 }else{
                         tld__json_val_set_int64(val, x);
                 }
@@ -5085,13 +5142,7 @@ int tld__json_dump_val(tld_json_val *val, tld_strbuf *b)
                         /* inf / nan are not valid JSON */
                         TLD__RUN(tld_strbuf_append(b, "null"));
                 }else{
-                        /* shortest of %.15g .. %.17g that reads back exactly */
-                        for(int prec = 15; prec <= 17; prec++){
-                                snprintf(buf, sizeof(buf), "%.*g", prec, d);
-                                if(strtod(buf, NULL) == d){
-                                        break;
-                                }
-                        }
+                        TLD__RUN(tld__json_dtoa(d, buf, sizeof(buf)));
                         TLD__RUN(tld_strbuf_append(b, buf));
                 }
         }else if(val->type == TLD_JSON_BOOL_TRUE){
@@ -7757,7 +7808,10 @@ static int ai__choose_impl(const char *name, const char *question, const ai_labe
     *confidence = ai__num(a, "confidence", idx >= 0 ? p[idx] : 0);
     if (!c && !have_p)
         ai__fail(AI_EPARSE, "%s: the answer has neither choice nor probabilities", name);
-    else if (idx < 0)
+    else if (!c && !(p[idx] > 0)) {
+        ai__fail(AI_ESCHEMA, "%s: the probabilities give no label a positive probability", name);
+        idx = -1;
+    } else if (idx < 0)
         ai__fail(AI_ESCHEMA, "%s: model chose unknown label '%s'", name, c);
     tld_json_obj_free(r);
     return idx;

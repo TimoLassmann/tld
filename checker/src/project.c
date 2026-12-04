@@ -1,7 +1,5 @@
 /* project: the C files a project compiles, from compile_commands.json, plus the files they
  * include with #include "..." (headers and, in unity builds, .c files). */
-#define _POSIX_C_SOURCE 200809L
-#define _DARWIN_C_SOURCE
 #include "tc.h"
 
 #include <ctype.h>
@@ -81,6 +79,9 @@ static int ends_with(const char *s, const char *suffix)
 static int under(const char *path, const char *dir)
 {
         size_t n = strlen(dir);
+        if(n > 0 && dir[n - 1] == '/'){
+                n--;    /* "/" (the root) holds every absolute path */
+        }
         return strncmp(path, dir, n) == 0 && (path[n] == '/' || path[n] == '\0');
 }
 
