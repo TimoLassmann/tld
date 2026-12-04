@@ -97,10 +97,9 @@ static int add_includes(tld_json_obj *e, int i, const char *dir, strv *inc)
         snprintf(key, sizeof key, "[%d].arguments", i);
         if(tld_json_get_arr(e, key, &args) == TLD_OK){
                 for(int k = 0; k < args->n; k++){
-                        char p[32];
-                        const char *w = NULL;
-                        snprintf(p, sizeof p, "[%d].arguments[%d]", i, k);
-                        if(tld_json_get_str(e, p, &w) == TLD_OK){
+                        const tld_json_val *a = args->v[k];
+                        if(a->type == TLD_JSON_STR && a->value.str != NULL){
+                                const char *w = TLD_STR(a->value.str);
                                 /* duplicates are fine here: words is only read in order */
                                 if(words.n == words.n_alloc){
                                         int na = words.n_alloc ? words.n_alloc * 2 : 32;

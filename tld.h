@@ -5909,6 +5909,13 @@ static int ai__push(tld_json_arr **a, tld_json_decoration d) {
     return tld_json_arr_add(a, d) == TLD_OK ? 0 : ai__nomem();
 }
 
+/* d into the object *jo, or into the array *ja when jo is NULL. A TLD_JNUM, TLD_JINT or
+ * TLD_JBOOL points at a value that lives only until the end of the block it is written
+ * in, so it is written in the call itself and never kept in a variable. */
+static int ai__add(tld_json_obj **jo, tld_json_arr **ja, tld_json_decoration d) {
+    return jo ? ai__put(jo, d) : ai__push(ja, d);
+}
+
 /* JSON text of o (or {} for NULL) in a new strbuf: compact, or indented when pretty. */
 static int ai__dump(tld_json_obj *o, tld_strbuf **out, int pretty) {
     tld_strbuf *b = NULL;
@@ -7410,7 +7417,6 @@ static int ai__bag_keep(ai__bag *b) {
  * array *ja. 0, 1 when v is not of that kind, -1 on failure. */
 static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *bag,
                       tld_json_obj **jo, tld_json_arr **ja, const char *key) {
-    tld_json_decoration d;
     double x;
     long l;
     int b;
@@ -7423,8 +7429,7 @@ static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *b
             *(const char **)dst = c;
             return 0;
         }
-        d = TLD_JSTR(key, TLD_STR(v->value.str));
-        break;
+        return ai__add(jo, ja, TLD_JSTR(key, TLD_STR(v->value.str)));
     case AI_T_num:
         if (v->type == TLD_JSON_DBL) x = v->value.d_num;
         else if (v->type == TLD_JSON_INT) x = (double)v->value.i_num;
@@ -7433,8 +7438,7 @@ static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *b
             *(double *)dst = x;
             return 0;
         }
-        d = TLD_JNUM(key, x);
-        break;
+        return ai__add(jo, ja, TLD_JNUM(key, x));
     case AI_T_int:
         if (v->type == TLD_JSON_INT) {
             l = (long)v->value.i_num;
@@ -7450,8 +7454,7 @@ static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *b
             *(long *)dst = l;
             return 0;
         }
-        d = TLD_JINT(key, l);
-        break;
+        return ai__add(jo, ja, TLD_JINT(key, l));
     case AI_T_bool:
         if (v->type != TLD_JSON_BOOL_TRUE && v->type != TLD_JSON_BOOL_FALSE) return 1;
         b = v->type == TLD_JSON_BOOL_TRUE;
@@ -7459,30 +7462,57 @@ static int ai__scalar(ai_kind kind, const tld_json_val *v, void *dst, ai__bag *b
             *(int *)dst = b;
             return 0;
         }
-        d = TLD_JBOOL(key, b);
-        break;
+        return ai__add(jo, ja, TLD_JBOOL(key, b));
     default:
         return 1;
     }
-    return jo ? ai__put(jo, d) : ai__push(ja, d);
+}
+
+/* A place in a reply, for messages: the record's name, then one link per member (name)
+ * or list element (idx), each on the stack of the function that looks there. The text,
+ * as notes.issues[1].risk, is written only when a message is. */
+typedef struct ai__at {
+    const struct ai__at *up;
+    const char *name; /* NULL for a list element */
+    int idx;
+} ai__at;
+
+/* Write the place at into buf[n]; the length written, below n. */
+static size_t ai__at_put(const ai__at *at, char *buf, size_t n) {
+    size_t k = at->up ? ai__at_put(at->up, buf, n) : 0;
+    int w = at->name ? snprintf(buf + k, n - k, at->up ? ".%s" : "%s", at->name)
+                     : snprintf(buf + k, n - k, "[%d]", at->idx);
+    if (w > 0) k += (size_t)w;
+    return k < n ? k : n - 1;
+}
+
+/* AI_ESCHEMA, with the place at followed by the message fmt. -1. */
+static int ai__fail_at(const ai__at *at, const char *fmt, ...) {
+    size_t k = ai__at_put(at, ai__t_err, sizeof ai__t_err);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(ai__t_err + k, sizeof ai__t_err - k, fmt, ap);
+    va_end(ap);
+    ai__t_st = AI_ESCHEMA;
+    return -1;
 }
 
 static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
-                          ai__bag *bag, const char *path);
+                          ai__bag *bag, const ai__at *up);
 
-/* The list member f from the JSON value v; path names the member in messages. With dst
+/* The list member f from the JSON value v; at names the member in messages. With dst
  * (the member in a struct), write n and a new array of the elements; without, add the
  * checked array to *jo. 0, 1 when v is not an array, -1 on failure (an element that
  * does not fit, or a number of entries outside f's bounds, is AI_ESCHEMA). */
 static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
-                           tld_json_obj **jo, ai__bag *bag, const char *path) {
+                           tld_json_obj **jo, ai__bag *bag, const ai__at *at) {
     static const size_t size[] = {sizeof(char *), sizeof(double), sizeof(long), sizeof(int)};
     if (v->type != TLD_JSON_ARR || !v->value.arr) return 1;
     const tld_json_arr *a = v->value.arr;
     if (f->min > 0 && a->n < f->min)
-        return ai__fail(AI_ESCHEMA, "%s: %d entries, at least %d needed", path, a->n, f->min);
+        return ai__fail_at(at, ": %d entries, at least %d needed", a->n, f->min);
     if (f->max > 0 && a->n > f->max)
-        return ai__fail(AI_ESCHEMA, "%s: %d entries, at most %d allowed", path, a->n, f->max);
+        return ai__fail_at(at, ": %d entries, at most %d allowed", a->n, f->max);
     const ai_type *sub = f->kind == AI_T_rec ? ai__of(f) : NULL;
     size_t es = sub ? sub->size : size[f->kind];
     tld_json_arr *ja = NULL;
@@ -7492,18 +7522,17 @@ static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
     for (int i = 0; i < a->n && !rc; i++) {
         const tld_json_val *e = a->v[i];
         void *ed = items ? items + (size_t)i * es : NULL;
+        const ai__at el = {.up = at, .idx = i};
         if (!sub) {
             rc = ai__scalar(f->kind, e, ed, bag, NULL, &ja, NULL);
-            if (rc > 0) rc = ai__fail(AI_ESCHEMA, "%s[%d] has the wrong type", path, i);
+            if (rc > 0) rc = ai__fail_at(&el, " has the wrong type");
             continue;
         }
-        char p[256];
-        snprintf(p, sizeof p, "%s[%d]", path, i);
         tld_json_obj *eo = NULL;
         if (e->type != TLD_JSON_OBJ || !e->value.obj)
-            rc = ai__fail(AI_ESCHEMA, "%s is not an object", p);
+            rc = ai__fail_at(&el, " is not an object");
         else
-            rc = ai__unpack_rec(sub, e->value.obj, ed, dst ? NULL : &eo, bag, p);
+            rc = ai__unpack_rec(sub, e->value.obj, ed, dst ? NULL : &eo, bag, &el);
         if (!rc && !dst) rc = ai__push(&ja, TLD_JOBJ(NULL, eo));
     }
     if (!rc && dst) { /* every list type is an int and a pointer, as ai_strs */
@@ -7520,23 +7549,22 @@ static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
     return rc;
 }
 
-/* Check the object j against t; path names it in messages. With out (t->size zeroed
+/* Check the object j against t; up is its place, for messages. With out (t->size zeroed
  * bytes), write the members into it. Without out, set *jo to a new object holding
  * exactly t's members, in t's order (the caller frees it). 0 or -1. */
 static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
-                          ai__bag *bag, const char *path) {
+                          ai__bag *bag, const ai__at *up) {
     tld_json_obj *res = NULL;
     int rc = 0;
     for (int i = 0; i < t->n && !rc; i++) {
         const ai_field *f = &t->f[i];
         void *dst = out ? (char *)out + f->off : NULL;
         tld_json_val *v = NULL;
-        char p[256];
-        snprintf(p, sizeof p, "%s.%s", path, f->name);
+        const ai__at at = {.up = up, .name = f->name};
         if (tld__json_path_resolve(j, f->name, &v) != TLD_OK || !v) rc = 1;
-        else if (f->list) rc = ai__unpack_list(f, v, dst, &res, bag, p);
+        else if (f->list) rc = ai__unpack_list(f, v, dst, &res, bag, &at);
         else rc = ai__scalar(f->kind, v, dst, bag, &res, NULL, f->name);
-        if (rc > 0) rc = ai__fail(AI_ESCHEMA, "%s missing or wrong type", p);
+        if (rc > 0) rc = ai__fail_at(&at, " missing or wrong type");
     }
     if (rc) tld_json_obj_free(res);
     else if (!out) *jo = res;
@@ -7556,7 +7584,8 @@ static int ai__unpack(void *out, tld_json_obj **jo, const ai_type *t, const char
             ai__fail(AI_EPARSE, "%s: reply is not a JSON object", t->name);
         return -1;
     }
-    int rc = ai__unpack_rec(t, j, out, jo, bag, t->name);
+    const ai__at root = {.name = t->name};
+    int rc = ai__unpack_rec(t, j, out, jo, bag, &root);
     tld_json_obj_free(j);
     return rc;
 }
