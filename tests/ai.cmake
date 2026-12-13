@@ -28,6 +28,9 @@ add_test(NAME ai-nearest COMMAND ai-nearest)
 ai_program(ai-list ai/list.c)
 add_test(NAME ai-list COMMAND ai-list)
 ai_program(oom-ai ${CMAKE_CURRENT_SOURCE_DIR}/oom/oom_ai.c)
+# by hand only, never in ctest: one request per model to a real server, to see which
+# models enforce maxLength (ai_field.max_len; see the top of ai/live_max_len.c)
+ai_program(ai-live-max-len ai/live_max_len.c)
 
 set(AI_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/ai/run.sh)
 foreach(group plumbing noserver http json cache defaults oom)

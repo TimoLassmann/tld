@@ -21,8 +21,9 @@ ap.add_argument("--slow", type=float, default=0, help="seconds before each model
 ap.add_argument("--gen", type=float, default=0.2, help="seconds a /api/chat reply takes (generation)")
 ap.add_argument("--fail-first", default="", help="PATH:N, first N calls to PATH get 500")
 ap.add_argument("--misfit-first", type=int, default=0,
-                help="the first N /api/chat replies to a schema have every list empty, "
-                     "whatever minItems says")
+                help="the first N /api/chat replies to a schema do not fit: every list "
+                     "is empty, whatever minItems says, and every string with a "
+                     "maxLength is one character longer")
 args = ap.parse_args()
 
 CLOUD_HOST = "https://ollama.com:443"
@@ -62,7 +63,14 @@ def log(line):
 
 def fake(schema, n, empty=False):
     """A canned object for a schema. A list gets two entries, or as many as minItems and
-    maxItems allow (strings are numbered from 1); with empty, every list has none."""
+    maxItems allow (strings are numbered from 1); a string is cut to its maxLength. With
+    empty (a reply that does not fit), every list has none and a string with a maxLength
+    is "é" repeated maxLength + 1 times, like a model that repeats one character."""
+    def text(t, p):
+        if "maxLength" not in p:
+            return t
+        return "\u00e9" * (p["maxLength"] + 1) if empty else t[:p["maxLength"]]
+
     def value(k, p):
         if p["type"] == "array":
             it = p["items"]
@@ -70,10 +78,11 @@ def fake(schema, n, empty=False):
             if it["type"] == "object":
                 return [fake(it, n, empty) for _ in range(m)]
             if it["type"] == "string":
-                return [f"mock {k} {i + 1}" for i in range(m)]
+                return [text(f"mock {k} {i + 1}", it) for i in range(m)]
             return [value(k, it) for _ in range(m)]
-        return {"string": f"mock {k}", "number": 0.5 if n == 1 else 0.1,
-                "integer": 1, "boolean": True}[p["type"]]
+        if p["type"] == "string":
+            return text(f"mock {k}", p)
+        return {"number": 0.5 if n == 1 else 0.1, "integer": 1, "boolean": True}[p["type"]]
     return {k: value(k, p) for k, p in schema.get("properties", {}).items()}
 
 

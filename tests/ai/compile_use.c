@@ -7,7 +7,7 @@ AI_CHOICE(team, "Which team?", TEAM)
 AI_SCALE(size, "How big?", SIZE)
 #define FIX(X) X(str, title, "Title") X(num, risk, "Risk") X(int, n, "N") X(bool, b, "B")
 AI_STRUCT(fix, FIX)
-#define NOTES(X) X(strs, facts, "Facts", 1, 3) X(nums, xs, "X", 2) X(ints, ns, "N", 0, 4) X(bools, bs, "B") \
+#define NOTES(X) X(strs, facts, "Facts", 1, 3, 100) X(str, t, "T", 0, 0, 20) X(nums, xs, "X", 2) X(ints, ns, "N", 0, 4) X(bools, bs, "B") \
                  X(list(fix), fixes, "Fixes", 0, 2)
 AI_STRUCT(notes, NOTES)
 

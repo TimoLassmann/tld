@@ -1642,6 +1642,7 @@ typedef struct {
     const ai_type *of;                /* AI_T_rec: the record each element is */
     const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
     int min, max;                     /* a list: fewest and most entries, 0 = no bound */
+    int max_len;                      /* a string: most characters, 0 = no bound */
 } ai_field;
 struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
@@ -1659,7 +1660,8 @@ A member with .list set is a list of any length, also empty, of values of its ki
 AI_T_rec, a record, is the kind of a list of records only: .list is set and .of is the
 record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_type
 in a constant; leave it 0. min and max bound the number of entries of a list, 0
-meaning no bound (see AI_STRUCT).
+meaning no bound (see AI_STRUCT). max_len bounds the number of characters of a
+string, or of each string of a list of strings, 0 meaning no bound (see AI_STRUCT).
 
 <a id="ai_strs"></a><a id="ai_nums"></a><a id="ai_ints"></a><a id="ai_bools"></a>
 
@@ -1729,6 +1731,30 @@ AI_STRUCT(top, TOP)      // facts: 1 to 3 entries, people: at most 10, places: a
 struct top s;
 if (ai_fill(&s, top, "Read:\n%s", "Ada Lovelace was born in London.") == TLD_OK)
     printf("%d facts, %d people, %d places\n", s.facts.n, s.people.n, s.places.n);
+```
+
+A string entry, str or strs, takes a third number, X(kind, member, "description",
+min, max, max_len): the most characters (Unicode code points) the string, or each
+string of the list, may have, 0 or left out meaning no bound. It reaches the model in
+the schema (maxLength), and a reply with a longer string does not fit and is retried.
+A string member has no min and max, so it writes 0, 0 before max_len. max_len on a
+member that is not a string, and a negative max_len, do not compile.
+
+max_len is a guard, not a way to ask for short text: some small local models now and
+then write one character over and over until the reply runs out. Most local Ollama
+models obey maxLength while they write, so such a string stops at max_len, and so
+does a long string that is not a runaway: it is cut, mid-word, and still fits. Some
+local models obey it only now and then, cloud models served through Ollama do not,
+and the Anthropic API refuses the schema; there the check after the reply is what
+holds, at the cost of a retry. Set it well above any length a good answer needs.
+
+```c
+#define CARD(X) X(str, title, "A title of a few words", 0, 0, 120) \
+                X(strs, tags, "Short tags", 0, 8, 40)
+AI_STRUCT(card, CARD)    // title: at most 120 characters; tags: at most 8, of 40 each
+struct card c;
+if (ai_fill(&c, card, "Title and tags for:\n%s", "The app crashes on start") == TLD_OK)
+    printf("%s (%d tags)\n", c.title, c.tags.n);
 ```
 
 <a id="mod-ai-decisions-pick-one-label"></a>
@@ -1861,7 +1887,8 @@ Checked before anything is sent (AI_EARG): t->name and every member name are
 non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are
 distinct; every kind is one of ai_kind; an AI_T_rec member is a list with .of set, and
 its record passes the same checks and does not contain itself; min and max are 0 on a
-member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound).
+member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound);
+max_len is 0 on a member that is not AI_T_str, and not negative.
 
 ```c
 ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
