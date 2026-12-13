@@ -5,7 +5,7 @@
 A workaround, not a design choice: small local models now and then write one character
 over and over until the reply runs out. A maximum length stops such a string. When the
 models in use no longer need it, consider removing it again;
-`build/tests/ai-live-max-len [MODEL ...]` (by hand, three short requests per model)
+`build/tests/ai-live-max-len [MODEL ...]` (by hand, six short requests per model)
 shows which models enforce it.
 
 ### Added
@@ -24,12 +24,16 @@ shows which models enforce it.
 
 ### What enforces it (checked 2026-12-13)
 
-- Most local Ollama models (0.40.22) obey `maxLength` while they write: the string
-  stops at the limit, cut mid-word if need be, and still fits. `inkling-2-mini` and
-  `gemma4:26b` did every time, `qwen4` when pushed to write long. `gpt-oss:20b` did only
-  now and then: one request sent five times gave strings of 40, 40, 71, 75 and 196
-  characters against a limit of 40. Set the limit well above any length a good answer
-  needs.
+- Local Ollama (0.40.22) enforces `maxLength` while the model writes: with the limit
+  only in the request's `format`, never in the prompt, `inkling-2-mini`, `gemma4:26b`,
+  `qwen4` and `gpt-oss:20b` stopped at exactly 40 characters, mostly mid-word, in 50 of
+  50 replies (10 seeds each, temperature 1). A long string that is not a runaway is cut
+  too, and still fits: set the limit well above any length a good answer needs.
+- With the schema also in the prompt, as tld sends it, `gpt-oss:20b` now and then
+  writes past the limit (one request sent five times: 40, 40, 71, 75 and 196
+  characters). Those replies follow long reasoning about the limit. Ollama constrains
+  only what follows a thinking model's reasoning (ollama/ollama#18479), which suggests
+  that the end of the reasoning is sometimes not recognised; not confirmed.
 - Cloud models served through Ollama do not (`inkling-2-small:cloud` wrote 1370
   characters against a limit of 40); there tld's check and a retry are what hold.
 - The Anthropic API refuses a schema with `maxLength` (400); OpenAI's structured
@@ -48,8 +52,9 @@ shows which models enforce it.
 - `tests/ai/mock_ollama.py` cuts strings to their `maxLength`; with `--misfit-first N`
   its first N replies also have each such string one character too long.
 - `ai-live-max-len` (new, by hand only, not run by ctest and not part of the library):
-  three short requests per model to a real server, counting how often the server
-  enforced `maxLength`.
+  per model, three requests through `ai_fill_dyn` (the limit in the prompt, as every tld
+  call sends it) and three with the limit only in the request's `format` (the test of
+  the server), counting how often the string stopped at the limit.
 
 ## Lists in structs filled by an LLM (unreleased)
 
