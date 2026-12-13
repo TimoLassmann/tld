@@ -27,13 +27,17 @@ add_test(NAME ai-nearest COMMAND ai-nearest)
 # against the mock too)
 ai_program(ai-list ai/list.c)
 add_test(NAME ai-list COMMAND ai-list)
+# conversations with tools: argument checks and replies without a server (run.sh
+# toolcalls runs it against the mock too)
+ai_program(ai-chat ai/chat.c)
+add_test(NAME ai-chat COMMAND ai-chat)
 ai_program(oom-ai ${CMAKE_CURRENT_SOURCE_DIR}/oom/oom_ai.c)
 # by hand only, never in ctest: one request per model to a real server, to see which
 # models enforce maxLength (ai_field.max_len; see the top of ai/live_max_len.c)
 ai_program(ai-live-max-len ai/live_max_len.c)
 
 set(AI_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/ai/run.sh)
-foreach(group plumbing noserver http json cache defaults oom)
+foreach(group plumbing noserver http json cache defaults oom toolcalls)
   add_test(NAME ai-${group}
     COMMAND ${AI_RUN} ${group} $<TARGET_FILE_DIR:ai-triage>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

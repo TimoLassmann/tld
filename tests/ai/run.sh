@@ -7,7 +7,7 @@
 # Ollama: every program gets TLD_AI_HOST pointing at a mock on a random free port, or at a
 # closed port.
 #
-# GROUP: plumbing noserver http json cache defaults sanitize tsan oom all
+# GROUP: plumbing noserver http json cache defaults toolcalls sanitize tsan oom all
 set -u
 GROUP=${1:-all}
 B=${2:-build/tests}
@@ -461,9 +461,64 @@ group_oom() { # allocation-failure sweep over the ai module (tests/oom/oom_ai.c)
     fi
 }
 
+group_toolcalls() {
+    start_mock tl 0.93
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/tl.cache limit 60 "$B/ai-chat" mock >"$T/tl.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "chat: tool calls, results, a final answer, a second turn, ai_reset between" $? "$(cat "$T/tl.txt")"
+    t1=$(reqs tl)
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/tl.cache limit 60 "$B/ai-chat" mock >"$T/tl2.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(reqs tl)" = "$t1" ]
+    check "chat: a rerun replays the whole conversation from the cache" $? "rc=$rc new requests=$(( $(reqs tl) - t1 ))"
+    "$PY" - "$T/tl.log" <<'EOF'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: /api/chat ")]
+assert len(reqs) == 5, len(reqs)
+r1, r2, r3, r4, plain = reqs
+tools = r1["tools"]
+assert [t["type"] for t in tools] == ["function"] * 3
+assert [t["function"]["name"] for t in tools] == ["weather", "calc", "lookup"]
+assert tools[0]["function"]["parameters"] == {"type": "object", "properties": {"city": {"type": "string",
+        "maxLength": 40, "description": "The city name"}}, "required": ["city"]}, tools[0]
+assert all(r["tools"] == tools for r in (r2, r3, r4)), "tools changed between runs"
+assert "format" not in r1 and r1["stream"] is False and r1["options"]["temperature"] == 0
+assert r1["messages"] == [{"role": "system", "content": "Use the tools."},
+                          {"role": "user", "content": "What is the weather in Perth, and 2 + 3?"}], r1["messages"]
+m = r2["messages"]
+assert m[:2] == r1["messages"]
+a = m[2]
+assert a["role"] == "assistant" and a["content"] == "" and a["thinking"] == "Mock thinking: calling 3 tools", a
+assert [c["function"]["name"] for c in a["tool_calls"]] == ["weather", "calc", "lookup"]
+assert a["tool_calls"][0]["function"]["arguments"] == {"city": "mock city"}
+assert m[3:] == [{"role": "tool", "tool_name": "weather", "content": "Perth: 24 C, sunny"},
+                 {"role": "tool", "tool_name": "calc", "content": "5"},
+                 {"role": "tool", "tool_name": "lookup", "content": "found"}], m[3:]
+assert r3["messages"][:6] == m and r3["messages"][6]["role"] == "assistant" \
+    and r3["messages"][7] == {"role": "user", "content": "And in London?"}
+assert len(r4["messages"]) == len(r3["messages"]) + 4
+assert "tools" not in plain and plain["messages"] == [{"role": "user", "content": "hi"}]
+EOF
+    check "chat: tools, the echoed reply and the tool messages reach the server" $? "logged requests differ"
+
+    start_mock tm 0.93 --tool-misfit 2
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/tm.cache limit 60 "$B/ai-chat" misfit >"$T/tm.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "chat: arguments that do not fit fail, and are retried" $? "$(cat "$T/tm.txt")"
+    "$PY" - "$T/tm.log" <<'EOF'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: /api/chat ")]
+assert len(reqs) == 4, len(reqs)          # A fails, B misfit + retry, A again
+assert reqs[0] == reqs[1] == reqs[2] == reqs[3], "a failed reply changed the conversation or a retry the request"
+EOF
+    check "chat: a failed run leaves the conversation as it was" $? "logged requests differ"
+
+    start_mock tu 0.93 --tool-unknown 1
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/tu.cache limit 60 "$B/ai-chat" unknown >"$T/tu.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(reqs tu)" = 2 ]
+    check "chat: a call of a tool that was not offered is AI_ESCHEMA" $? "rc=$rc $(cat "$T/tu.txt")"
+}
+
 case $GROUP in
-all) for g in plumbing noserver http json cache defaults; do group_$g; done ;;
-plumbing | noserver | http | json | cache | defaults | sanitize | tsan | oom) group_$GROUP ;;
+all) for g in plumbing noserver http json cache defaults toolcalls; do group_$g; done ;;
+plumbing | noserver | http | json | cache | defaults | toolcalls | sanitize | tsan | oom) group_$GROUP ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 

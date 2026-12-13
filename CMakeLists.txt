@@ -60,6 +60,8 @@ target_link_libraries(tld-dev PRIVATE m Threads::Threads)
 if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
   include(CTest)
   add_subdirectory(tests)
+  # example programs that no test runs: built, never installed
+  add_subdirectory(examples)
   # tlddoc and the docs target (the manuals in docs/)
   add_subdirectory(tools)
   # tldcheck, the checker for silent bugs in C projects (checker/PLAN.md)

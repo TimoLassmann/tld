@@ -1,5 +1,62 @@
 # Changelog
 
+## Tool calling in a conversation (unreleased)
+
+A conversation with the LLM in which the model calls tools the program defines, through
+Ollama's native tool calling (`"tools"` in `/api/chat`), and reads their results.
+
+### Added
+
+- `ai_chat`, a conversation the caller owns: `ai_chat_new(o)` and `ai_chat_free(c)`. It
+  keeps its own copies, survives `ai_reset()`, and `o` (model, system prompt, text
+  options, retries) applies to every run.
+- `ai_chat_tool(c, name, desc, T)` offers a tool whose arguments are a struct `T` made by
+  `AI_STRUCT`, sent as its JSON schema (descriptions and bounds included);
+  `ai_chat_tool_dyn` takes an `ai_type` built at run time.
+- `ai_chat_user(c, fmt, ...)` adds a user message; `ai_chat_run(c)` sends the
+  conversation and returns the reply's text; `ai_chat_calls(c)` is the number of tool
+  calls in the reply; `ai_chat_call(c, i)` gives a call's tool and arguments as JSON
+  (`ai_call`); `ai_chat_args(c, i, &s, T)` fills the tool's struct;
+  `ai_chat_result(c, i, fmt, ...)` gives a call its result.
+- A reply that calls a tool that was not offered, or whose arguments do not fit the
+  tool's struct (Ollama does not promise that they do), is `AI_ESCHEMA` and is retried
+  as `ai_fill` retries. After a successful run every call names a tool and has fitting
+  arguments; a failed run leaves the conversation as it was.
+- Each call needs a result before the conversation goes on, given in call order:
+  Ollama pairs results with calls by position (`AI_EARG` otherwise).
+- The reply is sent back as the server returned it (tool calls and thinking included),
+  each result as `{"role": "tool", "tool_name": ..., "content": ...}`. Requests without
+  tools are byte for byte as before, so cached replies still match. A rerun replays a
+  conversation from the cache when the tools give the same results.
+
+### Not supported
+
+- Tools together with `format` (Ollama does not document the combination), and images
+  in a conversation (`ai_chat_new` refuses `.images`).
+
+### Changed
+
+- The `AI_EARG` messages for a bad `ai_type` no longer start with "ai_fill_dyn:" (tools
+  share the check).
+
+### Tests and tools
+
+- `ai-chat` (new, no server): every `AI_EARG` case, the tools sent, and replies that fit
+  or do not (unknown tool, missing member, arguments as a string, a string over
+  `max_len`). `ai-toolcalls` (new `run.sh` group): a whole conversation against the mock
+  (three calls in one reply, results, a final answer, a second turn, `ai_reset()` in
+  between), the requests it sends, its replay from the cache, retries, and a failed run
+  that changes nothing.
+- `tests/ai/mock_ollama.py` answers a request with tools: a user message last makes it
+  call every tool once with canned arguments (and thinking text); results last make it
+  answer with them. `--tool-misfit N` and `--tool-unknown N` make the first N such
+  replies not fit.
+- `ai-noserver`/`ai-http` (`apis.c`), `ai-oom`, `ai-compile`, `misuse-rejected` and
+  `fuzz-compile-ai` cover the new calls.
+- `examples/agent.c`: a chatbot whose LLM calls four dummy tools through `ai_chat_*`
+  (target `agent` in `examples/CMakeLists.txt`: built, never run by the tests or
+  installed).
+
 ## A maximum length for strings filled by an LLM (unreleased)
 
 A workaround, not a design choice: small local models now and then write one character

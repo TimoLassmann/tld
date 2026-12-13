@@ -46,6 +46,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale): 1 symbol
 - [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes): 6 symbols
 - [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time): 8 symbols
+- [ai: conversations with tools](#mod-ai-conversations-with-tools): 12 symbols
 - [ai: asking a person](#mod-ai-asking-a-person): 1 symbol
 - [ai: errors and the last call](#mod-ai-errors-and-the-last-call): 4 symbols
 - [ai: library memory](#mod-ai-library-memory): 2 symbols
@@ -180,6 +181,8 @@ passed to free(). It stays valid until ai_reset() or exit, which means memory gr
 with every call. A program that calls in a loop should call ai_reset() each round,
 once it has used or copied that round's results. When 100000 values are kept
 without an ai_reset(), the library prints a warning to stderr.
+A conversation (ai_chat_new) is the caller's: it survives ai_reset() and is freed with
+ai_chat_free.
 
 <a id="sec-threads"></a>
 
@@ -1394,7 +1397,7 @@ in txt, from {{name}} and {{IF name}}, each mapped to itself.
 
 ## ai
 
-Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, "---- ai: options ----".
+Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed), conversations with tools (ai_chat_new). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, "---- ai: options ----".
 
 <a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a>
 
@@ -1406,7 +1409,7 @@ enum {
     AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
     AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
-    AI_ESCHEMA,   /* valid JSON that does not fit the struct, labels or range   */
+    AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
     AI_ENOMODEL,  /* the model is not installed on the server                   */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
@@ -1462,7 +1465,8 @@ Text calls (ai_text, ai_fill) use all fields except dimensions and no_truncate, 
 unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)
 use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
 fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
-think and keep_alive. retries and max_retries apply to ai_fill.
+think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
+conversation (ai_chat_new) uses the fields of text calls except images.
 
 <a id="AI_OPTS"></a>
 
@@ -1486,7 +1490,7 @@ compound literal that lives until the end of the enclosing block.
 ```c
 typedef struct {
     const char *host;      /* TLD_AI_HOST      e.g. "http://localhost:11434" (http:// only) */
-    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill                  */
+    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill, ai_chat         */
     const char *decider;   /* TLD_AI_DECIDER   decision model: ai_yesno, ai_choose, ai_rate  */
     const char *embedder;  /* TLD_AI_EMBEDDER  embedding model: ai_embed, ai_embed_all       */
     const char *db;        /* TLD_AI_DB        cache file, or "off"                          */
@@ -1958,6 +1962,178 @@ if (a.ok) printf("%s %.2f\n", L[a.value].name, a.confidence);
 ```
 
 The _with forms take options (model, images, fresh), as ai_choose_with.
+
+<a id="mod-ai-conversations-with-tools"></a>
+
+## ai: conversations with tools
+
+<a id="ai_chat"></a>
+
+### `ai_chat`
+
+```c
+typedef struct ai_chat ai_chat;
+```
+
+A conversation with the LLM in which the model may call tools the program defines
+(Ollama's tool calling). The program offers each tool with an AI_STRUCT for its
+arguments, adds a user message and runs the model. A reply either answers in text or
+calls tools, one or several at once; the program reads each call's arguments, runs
+the tool, gives each call a result and runs the model again, until a reply calls no
+tool. Without tools it is a plain conversation of several turns.
+
+```c
+#define PRICE(X) X(str, item, "The product name", 0, 0, 80)
+AI_STRUCT(price, PRICE)
+ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools when they help."));
+ai_chat_tool(c, "price", "The price of a product in dollars", price);
+ai_chat_user(c, "%s", "How much is a kettle?");
+const char *reply;
+while ((reply = ai_chat_run(c)) && ai_chat_calls(c) > 0)
+    for (int i = 0; i < ai_chat_calls(c); i++) {
+        struct price p;
+        if (ai_chat_args(c, i, &p, price) == TLD_OK)
+            ai_chat_result(c, i, "%s: 24 dollars", p.item);
+        else
+            ai_chat_result(c, i, "error: %s", ai_error());
+    }
+if (reply) puts(reply);
+ai_chat_free(c);
+```
+
+With several tools, ai_chat_call(c, i).name says which one a call is for.
+The conversation belongs to the caller: it keeps its own copies of what it holds,
+survives ai_reset() and is freed with ai_chat_free. What the ai_chat_ calls return
+(text, names, arguments, the strings and lists of a filled struct) is library memory
+until ai_reset(), as for every ai_ call. Use a conversation from one thread at a time.
+
+<a id="ai_chat_new"></a>
+
+### `ai_chat_new`
+
+```c
+ai_chat *ai_chat_new(const ai_opts *o);
+```
+
+A new, empty conversation; NULL on failure (AI_ENOMEM, or AI_EARG when o->images is
+set: a conversation sends no images). o may be NULL; it is copied and applies to every
+ai_chat_run: the model (o->model, else TLD_AI_LLM), the system prompt and the text
+options, with unset fields taken from ai_defaults(.opts) at each run (images there are
+not sent either). retries and max_retries bound the attempts at a reply that does not
+fit, as for ai_fill.
+
+<a id="ai_chat_free"></a>
+
+### `ai_chat_free`
+
+```c
+void ai_chat_free(ai_chat *c);
+```
+
+Free c and everything it holds; NULL is ignored. What the ai_chat_ calls returned stays
+valid until ai_reset().
+
+<a id="ai_chat_tool"></a><a id="ai_chat_tool_dyn"></a>
+
+### `ai_chat_tool`, `ai_chat_tool_dyn`
+
+```c
+#define ai_chat_tool(c, name, desc, T) ai_chat_tool_dyn((c), (name), (desc), T##__type())
+int ai_chat_tool_dyn(ai_chat *c, const char *name, const char *desc, const ai_type *t);
+```
+
+ai_chat_tool(c, name, desc, T): offer the model a tool called name, described by desc,
+whose arguments are a struct T made by AI_STRUCT. Its members, descriptions and bounds
+become the tool's parameters, the JSON schema ai_fill sends. Every later ai_chat_run
+sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
+ai_fill_dyn checks it; t is not copied and must stay valid as long as c.
+TLD_OK, or TLD_FAIL with AI_EARG: NULL c or desc, a name that is empty, not made of
+letters, digits, '_' and '-', or already a tool of c, or a bad t.
+
+<a id="ai_chat_user"></a>
+
+### `ai_chat_user`
+
+```c
+int ai_chat_user(ai_chat *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+```
+
+Add a user message, the printf-style fmt, to c; nothing is sent until ai_chat_run.
+TLD_OK, or TLD_FAIL with AI_EARG (NULL c or fmt, or a call of the last reply has no
+result yet).
+
+<a id="ai_chat_run"></a>
+
+### `ai_chat_run`
+
+```c
+const char *ai_chat_run(ai_chat *c);
+```
+
+Send the conversation to the model and add its reply. Returns the reply's text, library
+memory until ai_reset(): the answer, or the text that came with tool calls (often "").
+ai_chat_calls(c) says how many tools the reply calls. NULL on failure, and c is then as
+it was. A reply does not fit when it calls a tool c does not have, or when a call's
+arguments do not fit the tool's struct (a member missing or of the wrong type, a list
+or string outside its bounds). Such a reply is retried as ai_fill retries; when no
+attempt fits the run fails with AI_ESCHEMA and the message names the call
+(price.item missing or wrong type). After a successful run every call names a tool
+of c and has arguments that fit. AI_EARG when the conversation does not end in a user
+message or in results, or when a call of the last reply has no result. ai_last()
+describes the last request sent, its thinking text included.
+
+<a id="ai_chat_calls"></a>
+
+### `ai_chat_calls`
+
+```c
+int ai_chat_calls(const ai_chat *c);
+```
+
+The number of tool calls in the last reply: 0 before the first run, after a reply that
+calls no tool, and for NULL. Does not change ai_status().
+
+<a id="ai_call"></a><a id="ai_chat_call"></a>
+
+### `ai_call`, `ai_chat_call`
+
+```c
+typedef struct { const char *name; const char *args; } ai_call;
+ai_call ai_chat_call(const ai_chat *c, int i);
+```
+
+Call i (0 to ai_chat_calls(c) - 1) of the last reply: .name, the tool, and .args, its
+arguments as compact JSON text holding exactly the tool's members, in order (as
+ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
+on failure (AI_EARG for a bad i).
+
+<a id="ai_chat_args"></a>
+
+### `ai_chat_args`
+
+```c
+#define ai_chat_args(c, i, out, T) ai__chat_args((c), (i), AI__CHECK(out, T), T##__type())
+```
+
+ai_chat_args(c, i, &s, T): fill s, a struct T, with the arguments of call i. T must be
+the struct the call's tool was offered with. TLD_OK, or TLD_FAIL with s zeroed
+(AI_EARG: a bad i, or another struct). Strings and lists in s are library memory until
+ai_reset().
+
+<a id="ai_chat_result"></a>
+
+### `ai_chat_result`
+
+```c
+int ai_chat_result(ai_chat *c, int i, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+```
+
+Give call i of the last reply its result, the printf-style fmt; the model reads it at
+the next ai_chat_run. Each call needs exactly one result before the conversation goes
+on (ai_chat_user, ai_chat_run), in call order: Ollama pairs results with calls by
+position. A tool that failed answers with the reason ("error: no price for
+Atlantis"), so the model can try again. TLD_OK, or TLD_FAIL with AI_EARG (NULL c or
+fmt, a bad i, call i already has a result, or an earlier call has none).
 
 <a id="mod-ai-asking-a-person"></a>
 
@@ -2995,6 +3171,18 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | Symbol | Kind | Module |
 |---|---|---|
 | [`ai_bools`](#ai_bools) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_call`](#ai_call) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat`](#ai_chat) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_args`](#ai_chat_args) | macro | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_call`](#ai_chat_call) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_calls`](#ai_chat_calls) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_free`](#ai_chat_free) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_new`](#ai_chat_new) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_result`](#ai_chat_result) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_run`](#ai_chat_run) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_tool`](#ai_chat_tool) | macro | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_tool_dyn`](#ai_chat_tool_dyn) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_user`](#ai_chat_user) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`AI_CHOICE`](#AI_CHOICE) | macro | [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label) |
 | [`ai_choose`](#ai_choose) | macro | [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes) |
 | [`ai_choose_dyn`](#ai_choose_dyn) | function | [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time) |
