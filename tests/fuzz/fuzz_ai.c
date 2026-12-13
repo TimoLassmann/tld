@@ -18,6 +18,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
                 tld_json_obj *j = NULL;
                 if (ai__parse(s, &j) == 0) {
                         ai__str(j, "message.content"); ai__num(j, "prompt_eval_count", 0); ai__long(j, "eval_count");
+                        /* the tool calls of an untrusted reply */
+                        static ai_chat *chat;
+                        if (!chat) { chat = ai_chat_new(NULL); ai_chat_tool(chat, "fz", "", fz); }
+                        ai__tcall *k = NULL; int nk = 0; tld_json_obj *m = NULL;
+                        if (chat && tld_json_get_obj(j, "message", &m) == TLD_OK && ai__chat_take(chat, m, &k, &nk) == 0)
+                                ai__tcalls_free(k, nk);
                         tld_json_obj_free(j);
                 }
         } else if (mode == 2) {

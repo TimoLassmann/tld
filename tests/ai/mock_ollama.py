@@ -3,7 +3,11 @@ caching, replay, ai_defaults). It returns canned answers in the documented shape
 is not a model, and it never talks to a real Ollama.
 
     mock_ollama.py PORT [CONFIDENCE] [--chunked] [--slow S] [--fail-first PATH:N]
-                   [--misfit-first N]
+                   [--misfit-first N] [--tool-misfit N] [--tool-unknown N]
+
+A /api/chat request with "tools" is answered as a model that uses them: when the last
+message is the user's, it calls every offered tool once, in order, with canned arguments
+(and thinking text); when results follow, it answers in one line that repeats them.
 
 Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
@@ -24,6 +28,10 @@ ap.add_argument("--misfit-first", type=int, default=0,
                 help="the first N /api/chat replies to a schema do not fit: every list "
                      "is empty, whatever minItems says, and every string with a "
                      "maxLength is one character longer")
+ap.add_argument("--tool-misfit", type=int, default=0,
+                help="the first N replies that call tools give every call empty arguments {}")
+ap.add_argument("--tool-unknown", type=int, default=0,
+                help="the first N replies that call tools name a tool that was not offered")
 args = ap.parse_args()
 
 CLOUD_HOST = "https://ollama.com:443"
@@ -50,6 +58,8 @@ fail_path, _, fail_n = args.fail_first.partition(":")
 fails = {"left": int(fail_n or 0)}
 fills = {"n": 0}
 misfits = {"left": args.misfit_first}
+toolmis = {"left": args.tool_misfit}
+toolunk = {"left": args.tool_unknown}
 
 
 def norm(m):
@@ -148,17 +158,45 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/api/chat":
             time.sleep(args.gen)  # stand-in for generation time
             fmt = req.get("format")
-            if isinstance(fmt, dict):
+            tools = req.get("tools")
+            msgs = req["messages"]
+            if tools and msgs[-1]["role"] == "user":
+                # the model calls every offered tool once, in order, with canned arguments
                 with lock:
-                    fills["n"] += 1
-                    k = fills["n"]
-                    misfit = misfits["left"] > 0
-                    misfits["left"] -= misfit
-                content = json.dumps(fake(fmt, k, misfit))
+                    misfit = toolmis["left"] > 0
+                    toolmis["left"] -= misfit
+                    unknown = toolunk["left"] > 0
+                    toolunk["left"] -= unknown
+                calls = []
+                for i, t in enumerate(tools):
+                    f = t["function"]
+                    name = "no_such_tool" if unknown and i == 0 else f["name"]
+                    cargs = {} if misfit else fake(f["parameters"], 1)
+                    calls.append({"type": "function",
+                                  "function": {"name": name, "arguments": cargs, "index": i}})
+                message = {"role": "assistant", "content": "",
+                           "thinking": f"Mock thinking: calling {len(calls)} tools",
+                           "tool_calls": calls}
+            elif tools:
+                # the results that follow the last assistant message, answered in one line
+                res = []
+                for m in reversed(msgs):
+                    if m["role"] != "tool":
+                        break
+                    res.insert(0, f'{m["tool_name"]}={m["content"]}')
+                message = {"role": "assistant", "content": "Mock answer from tools: " + "; ".join(res)}
             else:
-                content = "Mock reply to: " + req["messages"][-1]["content"]
-            self.reply({"model": req["model"],
-                        "message": {"role": "assistant", "content": content},
+                if isinstance(fmt, dict):
+                    with lock:
+                        fills["n"] += 1
+                        k = fills["n"]
+                        misfit = misfits["left"] > 0
+                        misfits["left"] -= misfit
+                    content = json.dumps(fake(fmt, k, misfit))
+                else:
+                    content = "Mock reply to: " + msgs[-1]["content"]
+                message = {"role": "assistant", "content": content}
+            self.reply({"model": req["model"], "message": message,
                         "done": True, "prompt_eval_count": 40, "eval_count": 12,
                         "total_duration": 5043500667})
         elif self.path == "/v1/systemone":

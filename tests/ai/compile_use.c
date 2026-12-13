@@ -20,6 +20,12 @@ int compile_use(void) {
     if (ai_nearest(q, m, 2, idx, sc) != 2 || idx[0] != 0) return 1;
     if (ai_cosine(q, ai_row(m, 1)) != 0) return 1;
     struct fix f;
+    ai_chat *ch = ai_chat_new(AI_OPTS(.max_retries = AI_I(0)));
+    if (ai_chat_tool(ch, "fix", "Propose a fix", fix) != TLD_OK || ai_chat_user(ch, "%s", "x") != TLD_OK ||
+        ai_chat_run(ch) || ai_status() != AI_ENOSERVER || ai_chat_calls(ch) || ai_chat_call(ch, 0).name ||
+        ai_chat_args(ch, 0, &f, fix) == TLD_OK || ai_chat_result(ch, 0, "%s", "r") == TLD_OK)
+        return 1;
+    ai_chat_free(ch);
     struct team_answer t = ai_choose_with(AI_OPTS(.seed = AI_I(1)), team, "s");
     struct size_answer z = ai_rate(size, "s");
     int r = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &f, fix, "%s", "x");

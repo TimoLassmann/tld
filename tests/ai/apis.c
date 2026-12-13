@@ -76,6 +76,11 @@ int main(int argc, char **argv) {
     check("ai_embed_with", ai_embed_with(o, "text").x == NULL);
     check("ai_embed_all", ai_embed_all(texts, 2).x == NULL);
     check("ai_embed_all_with", ai_embed_all_with(o, texts, 2).x == NULL);
+    ai_chat *ch = ai_chat_new(o);
+    ai_chat_tool(ch, "rec", "Make a record", rec);
+    ai_chat_user(ch, "hello");
+    check("ai_chat_run", ai_chat_run(ch) == NULL && ai_chat_calls(ch) == 0);
+    ai_chat_free(ch);
 
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double s = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;

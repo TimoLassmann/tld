@@ -132,6 +132,26 @@ static int sc_review(void)
         return ok ? 0 : 1;
 }
 
+static int sc_chat(void)
+{
+        ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools.", .max_retries = AI_I(0)));
+        int ok = c && ai_chat_tool(c, "fix", "Propose a fix", fix) == TLD_OK &&
+                 ai_chat_tool(c, "issue", "File an issue", issue) == TLD_OK &&
+                 ai_chat_user(c, "Handle: %s", TICKET) == TLD_OK;
+        const char *r = ok ? ai_chat_run(c) : NULL;
+        ok = r && ai_chat_calls(c) == 2;
+        struct fix f;
+        ok = ok && ai_chat_args(c, 0, &f, fix) == TLD_OK && f.title;
+        for (int i = 0; ok && i < 2; i++) {
+                ai_call k = ai_chat_call(c, i);
+                ok = k.name && k.args && ai_chat_result(c, i, "done: %s", k.name) == TLD_OK;
+        }
+        ok = ok && ai_chat_run(c) && ai_chat_calls(c) == 0;
+        ai_chat_free(c);
+        ai_reset();
+        return ok ? 0 : 1;
+}
+
 #define CACHE_WARNING "cannot write a cache entry: out of memory"
 
 static const struct oom_scenario scenarios[] = {
@@ -147,6 +167,7 @@ static const struct oom_scenario scenarios[] = {
         {"choose_dyn", sc_choose_dyn, "ai_choose_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"rate_dyn", sc_rate_dyn, "ai_rate_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"embed", sc_embed, "ai_embed_all", CACHE_WARNING, 0},
+        {"chat", sc_chat, "ai_chat_*: two tools, the calls, results, the final answer", CACHE_WARNING, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
 

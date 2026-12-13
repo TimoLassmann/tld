@@ -1,0 +1,281 @@
+/* tests/ai/chat.c [mock|misfit|unknown] - conversations with tools (ai_chat_*).
+ *
+ * With no argument, no server is needed (TLD_AI_HOST is pointed at a closed port as a
+ * safety net): every AI_EARG case, the tools array a conversation sends, and replies
+ * that fit or do not, given as text to the function that applies a server's reply.
+ *
+ * With "mock", a whole conversation runs against tests/ai/mock_ollama.py (TLD_AI_HOST):
+ * three tool calls in one reply, results, a final answer, a second turn, ai_reset()
+ * between, and a plain conversation. run.sh checks the requests and the replay.
+ *
+ * With "misfit", the mock was started with --tool-misfit 2: calls with empty arguments
+ * fail with AI_ESCHEMA, are retried, and leave the conversation as it was. With
+ * "unknown", it was started with --tool-unknown 1: a call of a tool that was not
+ * offered fails the same way. */
+#define TLD_IMPLEMENTATION
+#include "tld.h"
+#include "test.h"
+#include "show.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WEATHER_ARGS(X) X(str, city, "The city name", 0, 0, 40)
+AI_STRUCT(weather_args, WEATHER_ARGS)
+#define CALC_ARGS(X) X(num, a, "The first number") X(str, op, "One of + - * /") X(num, b, "The second number")
+AI_STRUCT(calc_args, CALC_ARGS)
+
+/* run time: lookup { name: str (max_len 20), tags: list of str, at most 3 } */
+static ai_field lookup_f[] = {{.name = "name", .kind = AI_T_str, .max_len = 20},
+                              {.name = "tags", .kind = AI_T_str, .list = 1, .max = 3, .max_len = 20}};
+static ai_type lookup_t = {.name = "lookup", .f = lookup_f, .n = 2};
+
+static int bad;
+
+static void expect(const char *what, int ok, const char *detail) {
+    if (ok) {
+        tld_success("%s", what);
+    } else {
+        fprintf(stderr, "chat: %s: %s\n", what, detail ? detail : ai_error());
+        bad = 1;
+    }
+}
+
+static void expect_earg(const char *what, int failed) {
+    expect(what, failed && ai_status() == AI_EARG && ai_error()[0], ai_error());
+}
+
+static int has(const char *s, const char *want) { return s && strstr(s, want) != NULL; }
+
+/* Apply the reply text to c, as ai_chat_run does with a server's reply. */
+static const char *take_reply(ai_chat *c, const char *text) {
+    tld_json_obj *r = NULL;
+    ai__begin();
+    if (ai__parse(text, &r)) return NULL;
+    const char *t = ai__chat_accept(c, r);
+    tld_json_obj_free(r);
+    return t;
+}
+
+static int nmsgs(const ai_chat *c) { return c->msgs ? c->msgs->n : 0; }
+
+/* the reply must not fit: NULL, AI_ESCHEMA with want, and c as it was */
+static void expect_misfit(ai_chat *c, const char *what, const char *text, const char *want) {
+    int m = nmsgs(c), k = ai_chat_calls(c);
+    const char *t = take_reply(c, text);
+    expect(what, !t && ai_status() == AI_ESCHEMA && has(ai_error(), want) && nmsgs(c) == m &&
+                     ai_chat_calls(c) == k, ai_error());
+}
+
+#define REPLY(content, calls) "{\"model\":\"m\",\"message\":{\"role\":\"assistant\",\"content\":\"" content "\"" calls "},\"done\":true}"
+#define CALLS(...) ",\"tool_calls\":[" __VA_ARGS__ "]"
+#define CALL(name, args) "{\"type\":\"function\",\"function\":{\"name\":\"" name "\",\"arguments\":" args ",\"index\":0}}"
+
+static int local(void) {
+    tld_section("arguments that are refused");
+    const char *imgs[] = {"a.png", NULL};
+    expect_earg("images in a conversation", ai_chat_new(AI_OPTS(.images = imgs)) == NULL);
+    ai_chat *c = ai_chat_new(NULL);
+    expect("ai_chat_new", c != NULL && ai_status() == AI_OK, NULL);
+    expect_earg("tool of NULL conversation", ai_chat_tool(NULL, "a", "d", weather_args) == TLD_FAIL);
+    expect_earg("tool name empty", ai_chat_tool(c, "", "d", weather_args) == TLD_FAIL);
+    expect_earg("tool name NULL", ai_chat_tool(c, NULL, "d", weather_args) == TLD_FAIL);
+    expect_earg("tool name with a space", ai_chat_tool(c, "a b", "d", weather_args) == TLD_FAIL);
+    expect_earg("tool name with a dot", ai_chat_tool(c, "a.b", "d", weather_args) == TLD_FAIL);
+    expect_earg("tool desc NULL", ai_chat_tool(c, "weather", NULL, weather_args) == TLD_FAIL);
+    expect_earg("tool type NULL", ai_chat_tool_dyn(c, "x", "d", NULL) == TLD_FAIL);
+    ai_type none = {.name = "none", .f = lookup_f, .n = 0};
+    expect_earg("tool type without members", ai_chat_tool_dyn(c, "x", "d", &none) == TLD_FAIL);
+    ai_field kf[] = {{.name = "k", .kind = (ai_kind)99}};
+    ai_type kt = {.name = "kt", .f = kf, .n = 1};
+    expect_earg("tool type with a bad kind", ai_chat_tool_dyn(c, "x", "d", &kt) == TLD_FAIL);
+    expect("a refused tool changes nothing", c->ntool == 0 && c->tools == NULL, NULL);
+    expect("weather tool", ai_chat_tool(c, "weather", "Current weather", weather_args) == TLD_OK, NULL);
+    expect_earg("tool offered twice", ai_chat_tool(c, "weather", "again", calc_args) == TLD_FAIL);
+    expect("calc tool", ai_chat_tool(c, "calc", "Arithmetic", calc_args) == TLD_OK, NULL);
+
+    int (*user)(ai_chat *, const char *, ...) = (ai_chat_user);
+    expect_earg("user of NULL conversation", ai_chat_user(NULL, "%s", "x") == TLD_FAIL);
+    expect_earg("user with NULL format", user(c, NULL) == TLD_FAIL);
+    expect_earg("run of NULL conversation", ai_chat_run(NULL) == NULL);
+    expect_earg("run with no message", ai_chat_run(c) == NULL);
+    expect("ai_chat_calls(NULL)", ai_chat_calls(NULL) == 0, NULL);
+    expect("ai_chat_calls: none yet", ai_chat_calls(c) == 0, NULL);
+    ai_call k0 = ai_chat_call(c, 0), km = ai_chat_call(c, -1);
+    expect("call 0 of no reply", !k0.name && !k0.args && ai_status() == AI_EARG, NULL);
+    expect("call -1", !km.name && !km.args && ai_status() == AI_EARG, NULL);
+    struct weather_args w;
+    memset(&w, 0xAA, sizeof w);
+    expect_earg("args of no reply", ai_chat_args(c, 0, &w, weather_args) == TLD_FAIL && w.city == NULL);
+    expect_earg("result of no reply", ai_chat_result(c, 0, "%s", "x") == TLD_FAIL);
+    ai_chat_free(NULL);
+    expect("ai_chat_free(NULL)", 1, NULL);
+
+    tld_section("the tools a conversation sends");
+    ai_chat *c2 = ai_chat_new(NULL);
+    ai_chat_tool(c2, "weather", "Current weather", weather_args);
+    ai_chat_tool_dyn(c2, "lookup", "Find a record", &lookup_t);
+    tld_json_arr *tc = NULL;
+    tld_json_obj *wrap = NULL;
+    tld_strbuf *txt = NULL;
+    int rc = !c2->tools || tld_json_arr_copy(&tc, c2->tools) != TLD_OK || ai__put(&wrap, TLD_JARR("tools", tc)) ||
+             ai__dump(wrap, &txt, 0);
+    static const char *want_tools =
+        "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"weather\",\"description\":\"Current weather\","
+        "\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"maxLength\":40,"
+        "\"description\":\"The city name\"}},\"required\":[\"city\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\"Find a record\","
+        "\"parameters\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":20,"
+        "\"description\":\"\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"maxLength\":20},"
+        "\"maxItems\":3,\"description\":\"\"}},\"required\":[\"name\",\"tags\"]}}}]}";
+    expect("tools array: type, function, name, description, parameters", !rc && !strcmp(TLD_STR(txt), want_tools),
+           rc ? "no tools" : TLD_STR(txt));
+    tld_strbuf_free(txt);
+    tld_json_obj_free(wrap);
+    ai_chat_free(c2);
+
+    tld_section("replies that fit");
+    expect("user message", ai_chat_user(c, "%s", "Weather in Perth, and 2 + 3?") == TLD_OK && nmsgs(c) == 1, NULL);
+    const char *t = take_reply(c, REPLY("", CALLS(CALL("weather", "{\"city\":\"Perth\",\"extra\":1}") ","
+                                              CALL("calc", "{\"a\":2,\"op\":\"+\",\"b\":3}"))));
+    expect("two calls: empty text", t && !*t && ai_chat_calls(c) == 2 && nmsgs(c) == 2, ai_error());
+    ai_call c0 = ai_chat_call(c, 0), c1 = ai_chat_call(c, 1);
+    expect("call names", c0.name && !strcmp(c0.name, "weather") && c1.name && !strcmp(c1.name, "calc"), NULL);
+    expect("an extra argument member is dropped", c0.args && !strcmp(c0.args, "{\"city\":\"Perth\"}"), c0.args);
+    expect("calc arguments, in order", c1.args && has(c1.args, "\"op\":\"+\""), c1.args);
+    struct calc_args kk;
+    expect("args: weather", ai_chat_args(c, 0, &w, weather_args) == TLD_OK && !strcmp(w.city, "Perth"), NULL);
+    expect("args: calc", ai_chat_args(c, 1, &kk, calc_args) == TLD_OK && kk.a == 2 && kk.b == 3 && !strcmp(kk.op, "+"), NULL);
+    memset(&kk, 0xAA, sizeof kk);
+    expect_earg("args: another struct", ai_chat_args(c, 0, &kk, calc_args) == TLD_FAIL && kk.op == NULL && kk.a == 0);
+    expect_earg("args: call out of range", ai_chat_args(c, 2, &w, weather_args) == TLD_FAIL);
+
+    tld_section("results");
+    expect_earg("run before results", ai_chat_run(c) == NULL);
+    expect_earg("user before results", ai_chat_user(c, "%s", "x") == TLD_FAIL);
+    expect_earg("result 1 before result 0", ai_chat_result(c, 1, "%d", 5) == TLD_FAIL && nmsgs(c) == 2);
+    expect("result 0", ai_chat_result(c, 0, "%s", "Perth: 24 C") == TLD_OK && nmsgs(c) == 3, NULL);
+    expect_earg("result 0 again", ai_chat_result(c, 0, "%s", "twice") == TLD_FAIL);
+    expect_earg("result out of range", ai_chat_result(c, 2, "%s", "x") == TLD_FAIL);
+    expect_earg("user with a call left", ai_chat_user(c, "%s", "x") == TLD_FAIL);
+    expect("result 1", ai_chat_result(c, 1, "%d", 5) == TLD_OK && nmsgs(c) == 4, NULL);
+    expect("user after all results", ai_chat_user(c, "%s", "Thanks") == TLD_OK && nmsgs(c) == 5, NULL);
+
+    tld_section("replies that do not fit");
+    expect_misfit(c, "unknown tool", REPLY("", CALLS(CALL("weather", "{\"city\":\"a\"}") "," CALL("nope", "{}"))),
+                  "unknown tool 'nope'");
+    expect_misfit(c, "member missing", REPLY("", CALLS(CALL("weather", "{}"))), "weather.city missing or wrong type");
+    expect_misfit(c, "arguments as a JSON string", REPLY("", CALLS(CALL("weather", "\"{\\\"city\\\":\\\"a\\\"}\""))),
+                  "arguments are not a JSON object");
+    expect_misfit(c, "string over max_len",
+                  REPLY("", CALLS(CALL("weather", "{\"city\":\"0123456789012345678901234567890123456789X\"}"))),
+                  "weather.city: 41 characters, at most 40 allowed");
+    expect_misfit(c, "tool_calls not an array", "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":{}}}",
+                  "tool_calls is not an array");
+    expect_misfit(c, "call without function", REPLY("", CALLS("{\"type\":\"function\"}")), "no function");
+
+    tld_section("replies without calls");
+    t = take_reply(c, REPLY("It is sunny.", ""));
+    expect("content only", t && !strcmp(t, "It is sunny.") && ai_chat_calls(c) == 0 && nmsgs(c) == 6, ai_error());
+    t = take_reply(c, "{\"message\":{\"role\":\"assistant\"}}");
+    expect("no content and no calls", !t && ai_status() == AI_EPARSE && nmsgs(c) == 6, ai_error());
+    t = take_reply(c, "{\"done\":true}");
+    expect("no message", !t && ai_status() == AI_EPARSE && nmsgs(c) == 6, ai_error());
+    ai_chat_free(c);
+    return bad;
+}
+
+static int mock(void) {
+    ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools.", .temperature = AI_F(0)));
+    expect("ai_chat_new", c != NULL, NULL);
+    expect("tools offered", ai_chat_tool(c, "weather", "Current weather", weather_args) == TLD_OK &&
+                                ai_chat_tool(c, "calc", "Arithmetic", calc_args) == TLD_OK &&
+                                ai_chat_tool_dyn(c, "lookup", "Find a record", &lookup_t) == TLD_OK, NULL);
+    expect("user", ai_chat_user(c, "%s", "What is the weather in Perth, and 2 + 3?") == TLD_OK, NULL);
+    const char *r = ai_chat_run(c);
+    expect("run 1: empty text, 3 calls", r && !*r && ai_chat_calls(c) == 3, ai_error());
+    const ai_info *li = ai_last();
+    expect("run 1: thinking in ai_last", li->thinking && !strcmp(li->thinking, "Mock thinking: calling 3 tools"), NULL);
+    ai_call a0 = ai_chat_call(c, 0), a1 = ai_chat_call(c, 1), a2 = ai_chat_call(c, 2);
+    expect("call names", a0.name && a1.name && a2.name && !strcmp(a0.name, "weather") && !strcmp(a1.name, "calc") &&
+                             !strcmp(a2.name, "lookup"), NULL);
+    expect("lookup arguments", a2.args && !strcmp(a2.args, "{\"name\":\"mock name\",\"tags\":[\"mock tags 1\",\"mock tags 2\"]}"),
+           a2.args);
+    struct weather_args w;
+    struct calc_args k;
+    expect("args", ai_chat_args(c, 0, &w, weather_args) == TLD_OK && !strcmp(w.city, "mock city") &&
+                       ai_chat_args(c, 1, &k, calc_args) == TLD_OK && k.a == 0.5 && !strcmp(k.op, "mock op"), ai_error());
+    expect_earg("run before results", ai_chat_run(c) == NULL);
+    ai_reset(); /* the conversation survives it */
+    expect("results", ai_chat_result(c, 0, "%s", "Perth: 24 C, sunny") == TLD_OK && ai_chat_result(c, 1, "%s", "5") == TLD_OK &&
+                          ai_chat_result(c, 2, "%s", "found") == TLD_OK, ai_error());
+    r = ai_chat_run(c);
+    expect("run 2: the final answer", r && !strcmp(r, "Mock answer from tools: weather=Perth: 24 C, sunny; calc=5; lookup=found") &&
+                                          ai_chat_calls(c) == 0, r ? r : ai_error());
+    expect_earg("run again", ai_chat_run(c) == NULL);
+    expect("second turn", ai_chat_user(c, "%s", "And in London?") == TLD_OK, NULL);
+    r = ai_chat_run(c);
+    expect("run 3: 3 calls", r && ai_chat_calls(c) == 3, ai_error());
+    expect("results", ai_chat_result(c, 0, "%s", "London: 9 C") == TLD_OK && ai_chat_result(c, 1, "%s", "5") == TLD_OK &&
+                          ai_chat_result(c, 2, "%s", "found") == TLD_OK, ai_error());
+    r = ai_chat_run(c);
+    expect("run 4: the final answer", r && has(r, "weather=London: 9 C") && ai_chat_calls(c) == 0, r ? r : ai_error());
+    ai_chat_free(c);
+
+    ai_chat *p = ai_chat_new(NULL);
+    expect("plain conversation", ai_chat_user(p, "hi") == TLD_OK && (r = ai_chat_run(p)) && !strcmp(r, "Mock reply to: hi") &&
+                                     ai_chat_calls(p) == 0, ai_error());
+    ai_chat_free(p);
+    return bad;
+}
+
+/* a chat with one tool, weather, and one user message; the mock answers with a call */
+static ai_chat *one_tool(const ai_opts *o) {
+    ai_chat *c = ai_chat_new(o);
+    if (!c || ai_chat_tool(c, "weather", "Current weather", weather_args) != TLD_OK ||
+        ai_chat_user(c, "%s", "Weather in Perth?") != TLD_OK) {
+        fprintf(stderr, "chat: setup failed: %s\n", ai_error());
+        exit(1);
+    }
+    return c;
+}
+
+static int misfit(void) {
+    ai_chat *a = one_tool(AI_OPTS(.max_retries = AI_I(0)));
+    const char *r = ai_chat_run(a);
+    expect("A: arguments {} fail with AI_ESCHEMA", !r && ai_status() == AI_ESCHEMA &&
+               has(ai_error(), "weather.city missing or wrong type") && ai_chat_calls(a) == 0 && nmsgs(a) == 1, ai_error());
+    ai_chat *b = one_tool(NULL);
+    r = ai_chat_run(b);
+    expect("B: retried, then it fits", r && ai_chat_calls(b) == 1 && nmsgs(b) == 2, ai_error());
+    r = ai_chat_run(a);
+    expect("A again: it fits, the failed run changed nothing", r && ai_chat_calls(a) == 1 && nmsgs(a) == 2, ai_error());
+    ai_chat_free(a);
+    ai_chat_free(b);
+    return bad;
+}
+
+static int unknown(void) {
+    ai_chat *a = one_tool(AI_OPTS(.max_retries = AI_I(0)));
+    const char *r = ai_chat_run(a);
+    expect("A: a tool that was not offered is AI_ESCHEMA", !r && ai_status() == AI_ESCHEMA &&
+               has(ai_error(), "'no_such_tool'") && ai_chat_calls(a) == 0 && nmsgs(a) == 1, ai_error());
+    r = ai_chat_run(a);
+    expect("A again", r && ai_chat_calls(a) == 1 && nmsgs(a) == 2, ai_error());
+    ai_chat_free(a);
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    test_init(&argc, argv, "[mock|misfit|unknown]",
+              "With no argument checks conversations with tools without a server: refused\n"
+              "arguments, the tools sent, replies that fit and replies that do not. With mock,\n"
+              "misfit and unknown, runs against tests/ai/mock_ollama.py (needs TLD_AI_HOST); misfit\n"
+              "expects a mock started with --tool-misfit 2, unknown one with --tool-unknown 1.\n"
+              "Example: ai-chat");
+    const char *m = argc > 1 ? argv[1] : "";
+    if (!*m) setenv("TLD_AI_HOST", "http://127.0.0.1:9", 1);
+    int r = !strcmp(m, "mock") ? mock() : !strcmp(m, "misfit") ? misfit() : !strcmp(m, "unknown") ? unknown() : local();
+    puts(r ? "chat: FAILED" : "chat: ok");
+    return r;
+}

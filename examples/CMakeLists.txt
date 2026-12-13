@@ -1,0 +1,10 @@
+# Example programs that no test runs: built with the same flags as everything else,
+# never installed. triage.c, par.c, hello.c and tld_ask.c are built in tests/, whose
+# tests run them.
+find_package(Threads REQUIRED)
+
+# agent: a chatbot whose LLM calls dummy tools (needs a real Ollama server to run)
+add_executable(agent agent.c)
+target_include_directories(agent PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(agent PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_link_libraries(agent PRIVATE m Threads::Threads)

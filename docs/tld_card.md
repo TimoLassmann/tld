@@ -118,6 +118,8 @@ passed to free(). It stays valid until ai_reset() or exit, which means memory gr
 with every call. A program that calls in a loop should call ai_reset() each round,
 once it has used or copied that round's results. When 100000 values are kept
 without an ai_reset(), the library prints a warning to stderr.
+A conversation (ai_chat_new) is the caller's: it survives ai_reset() and is freed with
+ai_chat_free.
 
 ## Threads
 

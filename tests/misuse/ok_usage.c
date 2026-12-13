@@ -17,6 +17,9 @@ void f(const char *text, int n, tld_hash *h)
         tld_kv(text, "%d", n);
         (void)ai_text("%s", text);
         (void)ai_fmt("%s/%d", text, n);
+        ai_chat *c = NULL;
+        (void)ai_chat_user(c, "%s", text);
+        (void)ai_chat_result(c, 0, "%s", text);
         tld_hash_get(h, "k", &v);
         if (tld_galloc(&d, 10) != TLD_OK) return;
         tld_gfree(d);

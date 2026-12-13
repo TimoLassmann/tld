@@ -110,6 +110,8 @@
  *   with every call. A program that calls in a loop should call ai_reset() each round,
  *   once it has used or copied that round's results. When 100000 values are kept
  *   without an ai_reset(), the library prints a warning to stderr.
+ *   A conversation (ai_chat_new) is the caller's: it survives ai_reset() and is freed with
+ *   ai_chat_free.
  *
  * THREADS
  *   Objects have no locks: use each one from one thread at a time. The tld_thread_pool_*
@@ -1064,8 +1066,9 @@ TLD_API int tld_template_vars(tld_strbuf *txt, tld_hash **hash);
 /* ai: local LLMs, decision models and embeddings through the Ollama server on this
  * machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT,
  * ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and
- * embeddings (ai_embed). Thread-safe. The top of this file says more under LOCAL MODELS.
- * The module comes in parts, each under its own banner, "---- ai: options ----". */
+ * embeddings (ai_embed), conversations with tools (ai_chat_new). Thread-safe. The top of
+ * this file says more under LOCAL MODELS. The module comes in parts, each under its own
+ * banner, "---- ai: options ----". */
 
 /* Prompts and ai_fmt take printf formats. The compiler checks the arguments, and the
  * macros below check that the format is a string literal (AI__LITERAL: "" fmt only
@@ -1081,7 +1084,7 @@ enum {
     AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
     AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
-    AI_ESCHEMA,   /* valid JSON that does not fit the struct, labels or range   */
+    AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
     AI_ENOMODEL,  /* the model is not installed on the server                   */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
@@ -1102,7 +1105,8 @@ typedef struct { int set; long   v; } ai_i;   /* optional integer */
  * unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)
  * use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
  * fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
- * think and keep_alive. retries and max_retries apply to ai_fill. */
+ * think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
+ * conversation (ai_chat_new) uses the fields of text calls except images. */
 typedef struct {
     const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */
     const char *system;           /* system prompt (LLM calls) */
@@ -1131,7 +1135,7 @@ typedef struct {
  * environment is read once, at the first call into tld.h. */
 typedef struct {
     const char *host;      /* TLD_AI_HOST      e.g. "http://localhost:11434" (http:// only) */
-    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill                  */
+    const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill, ai_chat         */
     const char *decider;   /* TLD_AI_DECIDER   decision model: ai_yesno, ai_choose, ai_rate  */
     const char *embedder;  /* TLD_AI_EMBEDDER  embedding model: ai_embed, ai_embed_all       */
     const char *db;        /* TLD_AI_DB        cache file, or "off"                          */
@@ -1519,6 +1523,109 @@ TLD_API ai_pick   ai_choose_dyn_with(const ai_opts *o, const ai_labels *c, const
 TLD_API ai_rating ai_rate_dyn(const ai_labels *c, const char *state);
 TLD_API ai_rating ai_rate_dyn_with(const ai_opts *o, const ai_labels *c, const char *state);
 
+/* ---- ai: conversations with tools -------------------------------------------------- */
+
+/* A conversation with the LLM in which the model may call tools the program defines
+ * (Ollama's tool calling). The program offers each tool with an AI_STRUCT for its
+ * arguments, adds a user message and runs the model. A reply either answers in text or
+ * calls tools, one or several at once; the program reads each call's arguments, runs
+ * the tool, gives each call a result and runs the model again, until a reply calls no
+ * tool. Without tools it is a plain conversation of several turns.
+ *
+ *   #define PRICE(X) X(str, item, "The product name", 0, 0, 80)
+ *   AI_STRUCT(price, PRICE)
+ *   ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools when they help."));
+ *   ai_chat_tool(c, "price", "The price of a product in dollars", price);
+ *   ai_chat_user(c, "%s", "How much is a kettle?");
+ *   const char *reply;
+ *   while ((reply = ai_chat_run(c)) && ai_chat_calls(c) > 0)
+ *       for (int i = 0; i < ai_chat_calls(c); i++) {
+ *           struct price p;
+ *           if (ai_chat_args(c, i, &p, price) == TLD_OK)
+ *               ai_chat_result(c, i, "%s: 24 dollars", p.item);
+ *           else
+ *               ai_chat_result(c, i, "error: %s", ai_error());
+ *       }
+ *   if (reply) puts(reply);
+ *   ai_chat_free(c);
+ *
+ * With several tools, ai_chat_call(c, i).name says which one a call is for.
+ * The conversation belongs to the caller: it keeps its own copies of what it holds,
+ * survives ai_reset() and is freed with ai_chat_free. What the ai_chat_ calls return
+ * (text, names, arguments, the strings and lists of a filled struct) is library memory
+ * until ai_reset(), as for every ai_ call. Use a conversation from one thread at a time. */
+typedef struct ai_chat ai_chat;
+
+/* A new, empty conversation; NULL on failure (AI_ENOMEM, or AI_EARG when o->images is
+ * set: a conversation sends no images). o may be NULL; it is copied and applies to every
+ * ai_chat_run: the model (o->model, else TLD_AI_LLM), the system prompt and the text
+ * options, with unset fields taken from ai_defaults(.opts) at each run (images there are
+ * not sent either). retries and max_retries bound the attempts at a reply that does not
+ * fit, as for ai_fill. */
+TLD_API ai_chat *ai_chat_new(const ai_opts *o);
+
+/* Free c and everything it holds; NULL is ignored. What the ai_chat_ calls returned stays
+ * valid until ai_reset(). */
+TLD_API void ai_chat_free(ai_chat *c);
+
+/* ai_chat_tool(c, name, desc, T): offer the model a tool called name, described by desc,
+ * whose arguments are a struct T made by AI_STRUCT. Its members, descriptions and bounds
+ * become the tool's parameters, the JSON schema ai_fill sends. Every later ai_chat_run
+ * sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
+ * ai_fill_dyn checks it; t is not copied and must stay valid as long as c.
+ * TLD_OK, or TLD_FAIL with AI_EARG: NULL c or desc, a name that is empty, not made of
+ * letters, digits, '_' and '-', or already a tool of c, or a bad t. */
+#define ai_chat_tool(c, name, desc, T) ai_chat_tool_dyn((c), (name), (desc), T##__type())
+TLD_API int ai_chat_tool_dyn(ai_chat *c, const char *name, const char *desc, const ai_type *t);
+
+/* Add a user message, the printf-style fmt, to c; nothing is sent until ai_chat_run.
+ * TLD_OK, or TLD_FAIL with AI_EARG (NULL c or fmt, or a call of the last reply has no
+ * result yet). */
+TLD_API int ai_chat_user(ai_chat *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+/* Send the conversation to the model and add its reply. Returns the reply's text, library
+ * memory until ai_reset(): the answer, or the text that came with tool calls (often "").
+ * ai_chat_calls(c) says how many tools the reply calls. NULL on failure, and c is then as
+ * it was. A reply does not fit when it calls a tool c does not have, or when a call's
+ * arguments do not fit the tool's struct (a member missing or of the wrong type, a list
+ * or string outside its bounds). Such a reply is retried as ai_fill retries; when no
+ * attempt fits the run fails with AI_ESCHEMA and the message names the call
+ * (price.item missing or wrong type). After a successful run every call names a tool
+ * of c and has arguments that fit. AI_EARG when the conversation does not end in a user
+ * message or in results, or when a call of the last reply has no result. ai_last()
+ * describes the last request sent, its thinking text included. */
+TLD_API const char *ai_chat_run(ai_chat *c);
+
+/* The number of tool calls in the last reply: 0 before the first run, after a reply that
+ * calls no tool, and for NULL. Does not change ai_status(). */
+TLD_API int ai_chat_calls(const ai_chat *c);
+
+/* Call i (0 to ai_chat_calls(c) - 1) of the last reply: .name, the tool, and .args, its
+ * arguments as compact JSON text holding exactly the tool's members, in order (as
+ * ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
+ * on failure (AI_EARG for a bad i). */
+typedef struct { const char *name; const char *args; } ai_call;
+TLD_API ai_call ai_chat_call(const ai_chat *c, int i);
+
+/* ai_chat_args(c, i, &s, T): fill s, a struct T, with the arguments of call i. T must be
+ * the struct the call's tool was offered with. TLD_OK, or TLD_FAIL with s zeroed
+ * (AI_EARG: a bad i, or another struct). Strings and lists in s are library memory until
+ * ai_reset(). */
+#define ai_chat_args(c, i, out, T) ai__chat_args((c), (i), AI__CHECK(out, T), T##__type())
+
+/* Give call i of the last reply its result, the printf-style fmt; the model reads it at
+ * the next ai_chat_run. Each call needs exactly one result before the conversation goes
+ * on (ai_chat_user, ai_chat_run), in call order: Ollama pairs results with calls by
+ * position. A tool that failed answers with the reason ("error: no price for
+ * Atlantis"), so the model can try again. TLD_OK, or TLD_FAIL with AI_EARG (NULL c or
+ * fmt, a bad i, call i already has a result, or an earlier call has none). */
+TLD_API int ai_chat_result(ai_chat *c, int i, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+
+/* ai_chat_user and ai_chat_result are also macros that require a literal format (see
+ * AI__LITERAL); (ai_chat_user)(c, fmt, ...) calls the function itself. */
+#define ai_chat_user(c, ...) (AI__LITERAL(__VA_ARGS__), (ai_chat_user)((c), __VA_ARGS__))
+#define ai_chat_result(c, i, ...) (AI__LITERAL(__VA_ARGS__), (ai_chat_result)((c), (i), __VA_ARGS__))
+
 /* ---- ai: asking a person ----------------------------------------------------------- */
 
 /* Ask a person (HUMAN REVIEW at the top of this file). The first call writes
@@ -1583,6 +1690,7 @@ TLD_API int ai__choose(const ai_labels *c, const char *state, const ai_opts *o, 
                double *p);
 TLD_API int ai__rate(const ai_labels *c, const char *state, const ai_opts *o, double *score,
              double *confidence);
+TLD_API int ai__chat_args(const ai_chat *c, int i, void *out, const ai_type *t);
 
 /* ---- rng --------------------------------------------------------------------------- */
 /* rng: the xoshiro256** random number generator (seedable, and splittable for threads)
@@ -7242,6 +7350,39 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
     return rc;
 }
 
+/* One /api/chat request for model: messages msgs (owned), "stream": false, format (owned,
+ * may be NULL), tools (owned, may be NULL), then the options of o (already merged), in
+ * this key order, so a request without tools is byte for byte what it was and cached
+ * replies still match. Returns the reply (caller frees) or NULL with the status set;
+ * sets ai_last()'s tokens and thinking. */
+static tld_json_obj *ai__chat_send(const ai_opts *o, const char *model, tld_json_arr *msgs,
+                                   tld_json_obj *format, tld_json_arr *tools) {
+    tld_json_obj *req = NULL, *r = NULL;
+    int rc = ai__put(&req, TLD_JSTR("model", model));
+    if (!rc) rc = ai__put(&req, TLD_JARR("messages", msgs));
+    else tld_json_arr_free(msgs);
+    if (!rc) rc = ai__put(&req, TLD_JBOOL("stream", 0));
+    if (!rc && format) rc = ai__put(&req, TLD_JOBJ("format", format));
+    else tld_json_obj_free(format);
+    if (!rc && tools) rc = ai__put(&req, TLD_JARR("tools", tools));
+    else tld_json_arr_free(tools);
+    if (!rc) rc = ai__add_options(&req, o);
+    if (!rc) {
+        r = ai__call("/api/chat", model, req, o->fresh);
+        if (r) {
+            const char *th = ai__str(r, "message.thinking");
+            ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
+            ai__t_last.output_tokens = ai__long(r, "eval_count");
+            if (th && *th && !(ai__t_last.thinking = ai__kdup(th))) {
+                tld_json_obj_free(r);
+                r = NULL;
+            }
+        }
+    }
+    tld_json_obj_free(req);
+    return r;
+}
+
 /* One chat turn. format (owned, may be NULL) is a JSON schema. Returns malloc'd
  * content or NULL. */
 static char *ai__chat(const ai_opts *call, const char *prompt, tld_json_obj *format) {
@@ -7249,11 +7390,11 @@ static char *ai__chat(const ai_opts *call, const char *prompt, tld_json_obj *for
     ai__merge(call, ai__c->opts, &merged);
     const ai_opts *o = &merged;
     const char *model = o->model ? o->model : ai__c->str[AI__S_LLM];
-    tld_json_obj *req = NULL, *sys = NULL, *user = NULL;
+    tld_json_obj *sys = NULL, *user = NULL;
     tld_json_arr *msgs = NULL;
     char *out = NULL;
-    int rc = ai__put(&req, TLD_JSTR("model", model));
-    if (!rc && o->system) {
+    int rc = 0;
+    if (o->system) {
         rc = ai__put(&sys, TLD_JSTR("role", "system")) || ai__put(&sys, TLD_JSTR("content", o->system));
         if (rc && sys) tld_json_obj_free(sys);
         if (!rc) rc = ai__push(&msgs, TLD_JOBJ(NULL, sys));
@@ -7264,31 +7405,20 @@ static char *ai__chat(const ai_opts *call, const char *prompt, tld_json_obj *for
         if (rc && user) tld_json_obj_free(user);
         if (!rc) rc = ai__push(&msgs, TLD_JOBJ(NULL, user));
     }
-    if (rc && msgs) tld_json_arr_free(msgs);
-    if (!rc) rc = ai__put(&req, TLD_JARR("messages", msgs));
-    if (!rc) rc = ai__put(&req, TLD_JBOOL("stream", 0));
-    if (!rc && format) {
-        rc = ai__put(&req, TLD_JOBJ("format", format));
-        format = NULL;
+    if (rc) {
+        tld_json_arr_free(msgs);
+        tld_json_obj_free(format);
+        return NULL;
     }
-    if (!rc) rc = ai__add_options(&req, o);
-    tld_json_obj_free(format);
-    if (!rc) {
-        tld_json_obj *r = ai__call("/api/chat", model, req, o->fresh);
-        if (r) {
-            const char *c = ai__str(r, "message.content");
-            const char *th = ai__str(r, "message.thinking");
-            ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
-            ai__t_last.output_tokens = ai__long(r, "eval_count");
-            if (th && *th) ai__t_last.thinking = ai__kdup(th);
-            if (!c)
-                ai__fail(AI_EPARSE, "/api/chat: no message content in the reply");
-            else if (!(out = strdup(c)))
-                ai__nomem();
-            tld_json_obj_free(r);
-        }
+    tld_json_obj *r = ai__chat_send(o, model, msgs, format, NULL);
+    if (r) {
+        const char *c = ai__str(r, "message.content");
+        if (!c)
+            ai__fail(AI_EPARSE, "/api/chat: no message content in the reply");
+        else if (!(out = strdup(c)))
+            ai__nomem();
+        tld_json_obj_free(r);
     }
-    tld_json_obj_free(req);
     return out;
 }
 
@@ -7634,6 +7764,12 @@ static int ai__unpack(void *out, tld_json_obj **jo, const ai_type *t, const char
     return rc;
 }
 
+/* The number of attempts at a reply that fits: one, and the extra attempts of o. */
+static int ai__tries(const ai_opts *o) {
+    return 1 + (o->max_retries.set ? (o->max_retries.v > 0 ? (int)o->max_retries.v : 0)
+                                   : (o->retries > 0 ? o->retries : 2));
+}
+
 /* The work of ai_fill and ai_fill_dyn, between ai__enter and ai__leave: ask for t with
  * the prompt fmt/ap, retrying replies that do not fit. With out, fill the struct at out
  * (zeroed on failure); otherwise set *json to the checked reply as compact JSON text in
@@ -7658,8 +7794,7 @@ static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai
     }
     snprintf(prompt, pn, "%s\n\nRespond with JSON matching this schema:\n%s", task,
              TLD_STR(sch_txt));
-    int tries = 1 + (o->max_retries.set ? (o->max_retries.v > 0 ? (int)o->max_retries.v : 0)
-                                            : (o->retries > 0 ? o->retries : 2));
+    int tries = ai__tries(o);
     for (int k = 0; k < tries && rc; k++) {
         tld_json_obj *fmt_copy = NULL;
         if (tld_json_obj_copy(&fmt_copy, sch) != TLD_OK) {
@@ -7729,9 +7864,9 @@ static int ai__name_ok(const char *s) {
 typedef struct ai__nest { const ai_type *t; const struct ai__nest *up; } ai__nest;
 
 static int ai__check_type(const ai_type *t, const ai__nest *up) {
-    if (!t) return ai__fail(AI_EARG, "ai_fill_dyn: NULL type");
+    if (!t) return ai__fail(AI_EARG, "NULL type");
     if (!ai__name_ok(t->name))
-        return ai__fail(AI_EARG, "ai_fill_dyn: bad type name '%.40s'", t->name ? t->name : "(null)");
+        return ai__fail(AI_EARG, "bad type name '%.40s'", t->name ? t->name : "(null)");
     for (const ai__nest *a = up; a; a = a->up)
         if (a->t == t) return ai__fail(AI_EARG, "%s: a record cannot contain itself", t->name);
     if (t->n < 1 || !t->f) return ai__fail(AI_EARG, "%s: no members", t->name);
@@ -7796,6 +7931,367 @@ const char *(ai_fill_dyn_with)(const ai_opts *o, const ai_type *t, const char *f
     const char *r = ai__fill_dyn_v(o, t, fmt, ap);
     va_end(ap);
     return r;
+}
+
+/* ai: conversations with tools */
+
+typedef struct { char *name; const ai_type *t; } ai__tool;
+typedef struct { int tool; char *args; int answered; } ai__tcall; /* args: checked compact JSON */
+struct ai_chat {
+    ai_opts *o;          /* ai__opts_dup of the options, NULL for none */
+    char *model;         /* o->model copied (ai__opts_dup drops .model) */
+    tld_json_arr *msgs;  /* user, assistant (as returned) and tool messages, in order */
+    tld_json_arr *tools; /* the "tools" array sent with each run; NULL while none */
+    ai__tool *tool;
+    int ntool;
+    ai__tcall *call;     /* the calls of the last reply */
+    int ncall;
+};
+
+static void ai__tcalls_free(ai__tcall *k, int n) {
+    for (int i = 0; i < n; i++) free(k[i].args);
+    free(k);
+}
+
+/* The value of key in o (a direct member, not a path), or NULL. */
+static tld_json_val *ai__jfind(const tld_json_obj *o, const char *key) {
+    for (int i = 0; o && i < o->n; i++)
+        if (!strcmp(TLD_STR(o->key[i]), key)) return o->v[i];
+    return NULL;
+}
+
+static const char *ai__jstr(const tld_json_obj *o, const char *key) {
+    tld_json_val *v = ai__jfind(o, key);
+    return v && v->type == TLD_JSON_STR && v->value.str ? TLD_STR(v->value.str) : NULL;
+}
+
+ai_chat *ai_chat_new(const ai_opts *o) {
+    ai__begin();
+    if (o && o->images) {
+        ai__fail(AI_EARG, "ai_chat_new: a conversation sends no images");
+        return NULL;
+    }
+    ai_chat *c = calloc(1, sizeof *c);
+    if (!c || (o && (!(c->o = ai__opts_dup(o)) || (o->model && !(c->model = strdup(o->model)))))) {
+        ai_chat_free(c);
+        ai__nomem();
+        return NULL;
+    }
+    return c;
+}
+
+void ai_chat_free(ai_chat *c) {
+    if (!c) return;
+    ai__opts_free(c->o);
+    free(c->model);
+    tld_json_arr_free(c->msgs);
+    tld_json_arr_free(c->tools);
+    for (int i = 0; i < c->ntool; i++) free(c->tool[i].name);
+    free(c->tool);
+    ai__tcalls_free(c->call, c->ncall);
+    free(c);
+}
+
+int ai_chat_tool_dyn(ai_chat *c, const char *name, const char *desc, const ai_type *t) {
+    ai__begin();
+    if (!c || !desc) {
+        ai__fail(AI_EARG, "ai_chat_tool: NULL argument");
+        return TLD_FAIL;
+    }
+    if (!ai__name_ok(name)) {
+        ai__fail(AI_EARG, "ai_chat_tool: bad tool name '%.40s'", name ? name : "(null)");
+        return TLD_FAIL;
+    }
+    for (int i = 0; i < c->ntool; i++)
+        if (!strcmp(c->tool[i].name, name)) {
+            ai__fail(AI_EARG, "ai_chat_tool: '%s' is already a tool", name);
+            return TLD_FAIL;
+        }
+    if (ai__check_type(t, NULL)) return TLD_FAIL;
+    tld_json_obj *fn = NULL, *entry = NULL, *sch = ai__schema(t);
+    char *nm = strdup(name);
+    ai__tool *grown = sch && nm ? realloc(c->tool, ((size_t)c->ntool + 1) * sizeof *grown) : NULL;
+    int rc = !grown;
+    if (grown) c->tool = grown;
+    if (!rc) rc = ai__put(&fn, TLD_JSTR("name", name)) || ai__put(&fn, TLD_JSTR("description", desc));
+    if (!rc) {
+        rc = ai__put(&fn, TLD_JOBJ("parameters", sch));
+        sch = NULL;
+    }
+    if (!rc) rc = ai__put(&entry, TLD_JSTR("type", "function"));
+    if (!rc) {
+        rc = ai__put(&entry, TLD_JOBJ("function", fn));
+        fn = NULL;
+    }
+    if (!rc) {
+        rc = ai__push(&c->tools, TLD_JOBJ(NULL, entry));
+        entry = NULL;
+    }
+    tld_json_obj_free(fn);
+    tld_json_obj_free(entry);
+    tld_json_obj_free(sch);
+    if (rc) {
+        free(nm);
+        if (ai__t_st == AI_OK) ai__nomem();
+        return TLD_FAIL;
+    }
+    c->tool[c->ntool++] = (ai__tool){nm, t};
+    return TLD_OK;
+}
+
+/* 0, or -1 (AI_EARG) when a call of the last reply has no result yet. */
+static int ai__chat_ready(const ai_chat *c) {
+    for (int i = 0; i < c->ncall; i++)
+        if (!c->call[i].answered)
+            return ai__fail(AI_EARG, "call %d (%s) has no result", i, c->tool[c->call[i].tool].name);
+    return 0;
+}
+
+/* Add {"role": role, "content": text} (and "tool_name" when not NULL) to c's messages. */
+static int ai__chat_add(ai_chat *c, const char *role, const char *tool_name, const char *text) {
+    tld_json_obj *m = NULL;
+    int rc = ai__put(&m, TLD_JSTR("role", role));
+    if (!rc && tool_name) rc = ai__put(&m, TLD_JSTR("tool_name", tool_name));
+    if (!rc) rc = ai__put(&m, TLD_JSTR("content", text));
+    if (rc) {
+        tld_json_obj_free(m);
+        return -1;
+    }
+    return ai__push(&c->msgs, TLD_JOBJ(NULL, m));
+}
+
+int (ai_chat_user)(ai_chat *c, const char *fmt, ...) {
+    ai__begin();
+    if (!c || !fmt) {
+        ai__fail(AI_EARG, "ai_chat_user: NULL argument");
+        return TLD_FAIL;
+    }
+    if (ai__chat_ready(c)) return TLD_FAIL;
+    va_list ap;
+    va_start(ap, fmt);
+    char *text = ai__vfmt(fmt, ap);
+    va_end(ap);
+    if (!text) return TLD_FAIL;
+    int rc = ai__chat_add(c, "user", NULL, text);
+    free(text);
+    return rc ? TLD_FAIL : TLD_OK;
+}
+
+int (ai_chat_result)(ai_chat *c, int i, const char *fmt, ...) {
+    ai__begin();
+    if (!c || !fmt) {
+        ai__fail(AI_EARG, "ai_chat_result: NULL argument");
+        return TLD_FAIL;
+    }
+    if (i < 0 || i >= c->ncall) {
+        ai__fail(AI_EARG, "ai_chat_result: no call %d (the reply has %d)", i, c->ncall);
+        return TLD_FAIL;
+    }
+    if (c->call[i].answered) {
+        ai__fail(AI_EARG, "call %d already has a result", i);
+        return TLD_FAIL;
+    }
+    for (int j = 0; j < i; j++) /* Ollama pairs results with calls by position */
+        if (!c->call[j].answered) {
+            ai__fail(AI_EARG, "call %d has no result yet: give results in call order", j);
+            return TLD_FAIL;
+        }
+    va_list ap;
+    va_start(ap, fmt);
+    char *text = ai__vfmt(fmt, ap);
+    va_end(ap);
+    if (!text) return TLD_FAIL;
+    int rc = ai__chat_add(c, "tool", c->tool[c->call[i].tool].name, text);
+    free(text);
+    if (rc) return TLD_FAIL;
+    c->call[i].answered = 1;
+    return TLD_OK;
+}
+
+/* Check the tool calls of a reply message against c's tools: *out gets *n calls (new,
+ * free with ai__tcalls_free), each naming a tool of c with arguments checked against
+ * its struct and stored as compact JSON. No "tool_calls" is no calls. 0, or -1 with
+ * AI_ESCHEMA (AI_ENOMEM) and nothing allocated. Extra argument members are dropped;
+ * "index" is ignored, array order is the call order. */
+static int ai__chat_take(const ai_chat *c, tld_json_obj *msg, ai__tcall **out, int *n) {
+    *out = NULL;
+    *n = 0;
+    tld_json_val *tc = ai__jfind(msg, "tool_calls");
+    if (!tc || tc->type == TLD_JSON_NULL) return 0;
+    if (tc->type != TLD_JSON_ARR || !tc->value.arr)
+        return ai__fail(AI_ESCHEMA, "tool_calls is not an array");
+    const tld_json_arr *a = tc->value.arr;
+    if (a->n == 0) return 0;
+    ai__tcall *k = calloc((size_t)a->n, sizeof *k);
+    if (!k) return ai__nomem();
+    for (int i = 0; i < a->n; i++) {
+        const tld_json_val *e = a->v[i];
+        tld_json_val *fv = e->type == TLD_JSON_OBJ ? ai__jfind(e->value.obj, "function") : NULL;
+        const tld_json_obj *fn = fv && fv->type == TLD_JSON_OBJ ? fv->value.obj : NULL;
+        const char *name = ai__jstr(fn, "name");
+        int rc = 0;
+        if (!fn) rc = ai__fail(AI_ESCHEMA, "tool_calls[%d]: no function", i);
+        else if (!name) rc = ai__fail(AI_ESCHEMA, "tool_calls[%d]: the function name is not a string", i);
+        else {
+            int t = 0;
+            while (t < c->ntool && strcmp(c->tool[t].name, name)) t++;
+            tld_json_val *av = ai__jfind(fn, "arguments");
+            tld_json_obj *jo = NULL;
+            tld_strbuf *b = NULL;
+            if (t == c->ntool) {
+                rc = ai__fail(AI_ESCHEMA, "tool_calls[%d]: unknown tool '%.60s'", i, name);
+            } else if (!av || av->type != TLD_JSON_OBJ || !av->value.obj) {
+                rc = ai__fail(AI_ESCHEMA, "%s: arguments are not a JSON object", name);
+            } else {
+                const ai__at at = {.name = name};
+                rc = ai__unpack_rec(c->tool[t].t, av->value.obj, NULL, &jo, NULL, &at);
+                if (!rc) rc = ai__dump(jo, &b, 0);
+                if (!rc && !(k[i].args = strdup(TLD_STR(b)))) rc = ai__nomem();
+                k[i].tool = t;
+            }
+            tld_json_obj_free(jo);
+            tld_strbuf_free(b);
+        }
+        if (rc) {
+            ai__tcalls_free(k, a->n);
+            return -1;
+        }
+    }
+    *out = k;
+    *n = a->n;
+    return 0;
+}
+
+/* Apply one reply r of /api/chat to c: its calls are checked, the message is added as
+ * returned, and the calls replace the last reply's. Returns the reply's text (library
+ * memory) or NULL with the status set, and then c is as it was. */
+static const char *ai__chat_accept(ai_chat *c, tld_json_obj *r) {
+    tld_json_val *mv = ai__jfind(r, "message");
+    if (!mv || mv->type != TLD_JSON_OBJ || !mv->value.obj) {
+        ai__fail(AI_EPARSE, "/api/chat: no message in the reply");
+        return NULL;
+    }
+    tld_json_obj *msg = mv->value.obj, *copy = NULL;
+    ai__tcall *k = NULL;
+    int nk = 0;
+    if (ai__chat_take(c, msg, &k, &nk)) return NULL;
+    const char *content = ai__jstr(msg, "content");
+    if (!content && nk == 0) {
+        ai__fail(AI_EPARSE, "/api/chat: no message content in the reply");
+        return NULL;
+    }
+    char *text = ai__kdup(content ? content : "");
+    if (!text || tld_json_obj_copy(&copy, msg) != TLD_OK) {
+        if (text) ai__nomem();
+        ai__tcalls_free(k, nk);
+        return NULL;
+    }
+    if (ai__push(&c->msgs, TLD_JOBJ(NULL, copy))) {
+        ai__tcalls_free(k, nk);
+        return NULL;
+    }
+    ai__tcalls_free(c->call, c->ncall);
+    c->call = k;
+    c->ncall = nk;
+    return text;
+}
+
+const char *ai_chat_run(ai_chat *c) {
+    ai__begin();
+    if (!c) {
+        ai__fail(AI_EARG, "ai_chat_run: NULL conversation");
+        return NULL;
+    }
+    if (ai__chat_ready(c)) return NULL;
+    const char *role = c->msgs && c->msgs->n > 0 && c->msgs->v[c->msgs->n - 1]->type == TLD_JSON_OBJ
+                           ? ai__jstr(c->msgs->v[c->msgs->n - 1]->value.obj, "role")
+                           : NULL;
+    if (!role || (strcmp(role, "user") && strcmp(role, "tool"))) {
+        ai__fail(AI_EARG, "ai_chat_run: the conversation must end in a user message or results");
+        return NULL;
+    }
+    if (ai__enter()) return NULL;
+    ai_opts m; /* images are never added: only ai__chat adds them */
+    ai__merge(c->o, ai__c->opts, &m);
+    const char *model = c->model ? c->model : ai__c->str[AI__S_LLM];
+    const char *out = NULL;
+    int tries = ai__tries(&m);
+    for (int k = 0; k < tries && !out; k++) {
+        ai__begin();
+        tld_json_arr *msgs = NULL, *tools = NULL;
+        int rc = 0;
+        if (m.system) {
+            tld_json_obj *sys = NULL;
+            rc = ai__put(&sys, TLD_JSTR("role", "system")) || ai__put(&sys, TLD_JSTR("content", m.system));
+            if (!rc) rc = ai__push(&msgs, TLD_JOBJ(NULL, sys));
+            else tld_json_obj_free(sys);
+        }
+        for (int i = 0; !rc && i < c->msgs->n; i++) {
+            tld_json_obj *cp = NULL;
+            if (tld_json_obj_copy(&cp, c->msgs->v[i]->value.obj) != TLD_OK) rc = ai__nomem();
+            else rc = ai__push(&msgs, TLD_JOBJ(NULL, cp));
+        }
+        if (!rc && c->tools && tld_json_arr_copy(&tools, c->tools) != TLD_OK) rc = ai__nomem();
+        if (rc) {
+            tld_json_arr_free(msgs);
+            tld_json_arr_free(tools);
+            break;
+        }
+        tld_json_obj *r = ai__chat_send(&m, model, msgs, NULL, tools);
+        if (r) {
+            out = ai__chat_accept(c, r);
+            tld_json_obj_free(r);
+        }
+        if (ai__t_st == AI_ENOMEM) break;
+    }
+    ai__leave();
+    return out;
+}
+
+int ai_chat_calls(const ai_chat *c) { return c ? c->ncall : 0; }
+
+ai_call ai_chat_call(const ai_chat *c, int i) {
+    ai__begin();
+    ai_call none = {NULL, NULL};
+    if (!c || i < 0 || i >= c->ncall) {
+        ai__fail(AI_EARG, "ai_chat_call: no call %d", i);
+        return none;
+    }
+    const char *name = ai__kdup(c->tool[c->call[i].tool].name);
+    const char *args = name ? ai__kdup(c->call[i].args) : NULL;
+    return args ? (ai_call){name, args} : none;
+}
+
+int ai__chat_args(const ai_chat *c, int i, void *out, const ai_type *t) {
+    ai__begin();
+    if (!c || !out || !t) {
+        ai__fail(AI_EARG, "ai_chat_args: NULL argument");
+        return TLD_FAIL;
+    }
+    memset(out, 0, t->size);
+    if (i < 0 || i >= c->ncall) {
+        ai__fail(AI_EARG, "ai_chat_args: no call %d (the reply has %d)", i, c->ncall);
+        return TLD_FAIL;
+    }
+    const ai__tool *tool = &c->tool[c->call[i].tool];
+    /* each translation unit has its own ai_type for a struct: compare what they describe */
+    if (strcmp(tool->t->name, t->name) || tool->t->size != t->size || tool->t->n != t->n) {
+        ai__fail(AI_EARG, "call %d is %s, whose arguments are not struct %s", i, tool->name, t->name);
+        return TLD_FAIL;
+    }
+    void *tmp = calloc(1, t->size);
+    ai__bag bag = {0};
+    int rc = -1;
+    if (!tmp) {
+        ai__nomem();
+    } else {
+        rc = ai__unpack(tmp, NULL, t, c->call[i].args, &bag);
+        if (rc) ai__bag_free(&bag);
+        else rc = ai__bag_keep(&bag);
+        if (!rc) memcpy(out, tmp, t->size);
+    }
+    free(tmp);
+    return rc ? TLD_FAIL : TLD_OK;
 }
 
 /* ai: decisions */
