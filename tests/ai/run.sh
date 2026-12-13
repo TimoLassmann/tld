@@ -288,6 +288,21 @@ assert (p["tags"]["minItems"], p["tags"]["maxItems"]) == (1, 2), p["tags"]
 assert "minItems" not in p["any"] and "maxItems" not in p["any"], p["any"]
 EOF4
     check "list bounds: minItems and maxItems reach the server, a retry repeats the request" $? "logged requests differ"
+
+    start_mock rl 0.93 --misfit-first 2
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/rl.cache limit 60 "$B/ai-list" retry-len >"$T/rl.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "max_len: a string over it fails, and is retried" $? "$(cat "$T/rl.txt")"
+    "$PY" - "$T/rl.log" <<'EOF5'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: ")]
+assert len(reqs) == 3, len(reqs)
+assert reqs[0] == reqs[1] == reqs[2], "a retry changed the request"
+p = reqs[0]["format"]["properties"]
+assert p["title"]["maxLength"] == 5, p["title"]
+assert p["tags"]["items"]["maxLength"] == 3 and "maxLength" not in p["tags"], p["tags"]
+assert "maxLength" not in p["x"], p["x"]
+EOF5
+    check "max_len: maxLength reaches the server, a retry repeats the request" $? "logged requests differ"
 }
 
 group_cache() {

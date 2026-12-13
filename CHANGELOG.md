@@ -1,5 +1,56 @@
 # Changelog
 
+## A maximum length for strings filled by an LLM (unreleased)
+
+A workaround, not a design choice: small local models now and then write one character
+over and over until the reply runs out. A maximum length stops such a string. When the
+models in use no longer need it, consider removing it again;
+`build/tests/ai-live-max-len [MODEL ...]` (by hand, three short requests per model)
+shows which models enforce it.
+
+### Added
+
+- `ai_field` has a new last member, `.max_len`: the most characters (Unicode code
+  points) a string, or each string of a list of strings, may have, 0 meaning no bound.
+  In `AI_STRUCT` it is the third number of a `str` or `strs` entry:
+  `X(str, title, "A title", 0, 0, 120)`, `X(strs, tags, "Short tags", 0, 8, 40)`.
+- It reaches the model as `maxLength`, written only when set (on the string, or in the
+  `items` of a list of strings), so a schema without it is as before, and so are the
+  cached replies to it.
+- A reply with a longer string is `AI_ESCHEMA` and is retried, e.g.
+  `card.title: 523 characters, at most 120 allowed`.
+- `max_len` on a member that is not a string, and a negative `max_len`, are compile
+  errors in `AI_STRUCT`; `ai_fill_dyn` refuses them with `AI_EARG`.
+
+### What enforces it (checked 2026-12-13)
+
+- Most local Ollama models (0.40.22) obey `maxLength` while they write: the string
+  stops at the limit, cut mid-word if need be, and still fits. `inkling-2-mini` and
+  `gemma4:26b` did every time, `qwen4` when pushed to write long. `gpt-oss:20b` did only
+  now and then: one request sent five times gave strings of 40, 40, 71, 75 and 196
+  characters against a limit of 40. Set the limit well above any length a good answer
+  needs.
+- Cloud models served through Ollama do not (`inkling-2-small:cloud` wrote 1370
+  characters against a limit of 40); there tld's check and a retry are what hold.
+- The Anthropic API refuses a schema with `maxLength` (400); OpenAI's structured
+  outputs support it except on fine-tuned models. tld talks to neither today.
+- llama.cpp has been reported to reject its own grammar for large limits (about 2000
+  and up, ggml-org/llama.cpp#25923); not seen with Ollama's MLX runner up to 20000.
+
+### Tests and tools
+
+- `ai-list`: the schemas with `maxLength`, strings at, over and under the limit
+  (counted in characters, not bytes; an escape is one character), and 5 refused
+  descriptions. `ai-json` runs it against the mock: a string over the limit fails
+  without retries and succeeds with them, sending the same request each time.
+- `misuse-rejected` has two more programs that must not compile.
+- `ai-oom`, `ai-compile` and `fuzz-ai` use `max_len`.
+- `tests/ai/mock_ollama.py` cuts strings to their `maxLength`; with `--misfit-first N`
+  its first N replies also have each such string one character too long.
+- `ai-live-max-len` (new, by hand only, not run by ctest and not part of the library):
+  three short requests per model to a real server, counting how often the server
+  enforced `maxLength`.
+
 ## Lists in structs filled by an LLM (unreleased)
 
 `ai_fill` and `ai_fill_dyn` can ask for lists: the model decides how many entries a

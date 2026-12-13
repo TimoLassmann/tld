@@ -3,7 +3,8 @@
  * With no argument, no server is needed: the schema sent for lists, replies unpacked
  * into a struct and into JSON (lists of each kind, empty lists, records with lists of
  * their own), every way a reply can fail to fit (AI_ESCHEMA with the member named), and
- * descriptions that are refused (AI_EARG), and the bounds on a list's length (min, max).
+ * descriptions that are refused (AI_EARG), the bounds on a list's length (min, max) and
+ * on a string's (max_len).
  * The replies are given as text to the function that checks a server's reply.
  *
  * With "mock", ai_fill and ai_fill_dyn run against tests/ai/mock_ollama.py (TLD_AI_HOST)
@@ -11,7 +12,8 @@
  * when the cache must answer.
  *
  * With "retry", the mock was started with --misfit-first 2: its first two replies have
- * empty lists. A list with a minimum then fails without retries and succeeds with them. */
+ * empty lists and strings one character over their maxLength. A list with a minimum, and
+ * a string with a maximum length, then fail without retries and succeed with them. */
 #define TLD_IMPLEMENTATION
 #include "tld.h"
 #include "test.h"
@@ -36,6 +38,9 @@ AI_STRUCT(notes, NOTES)
                    X(list(tag), tags, "T", 1, 2) X(bools, any, "A")
 AI_STRUCT(bounded, BOUNDED)
 
+#define CARD(X) X(str, title, "T", 0, 0, 5) X(strs, tags, "G", 0, 2, 3) X(num, x, "X")
+AI_STRUCT(card, CARD)
+
 static int bad;
 
 static void expect(const char *what, int ok, const char *detail) {
@@ -50,7 +55,7 @@ static void expect(const char *what, int ok, const char *detail) {
 /* text must not fit the record t, as a struct or as JSON: AI_ESCHEMA and a message
  * with want; the allocations made for the struct are all in the bag */
 static void expect_misfit_of(const ai_type *t, const char *what, const char *text, const char *want) {
-    union { struct notes n; struct bounded b; } u;
+    union { struct notes n; struct bounded b; struct card c; } u;
     ai__bag bag = {0};
     ai__begin();
     int rc = ai__unpack(&u, NULL, t, text, &bag);
@@ -79,6 +84,21 @@ static void expect_fit(const char *what, const char *text, int facts, int ids, i
     ai__begin();
     rc = ai__unpack(NULL, &jo, bounded__type(), text, NULL);
     expect(what, !rc && jo, NULL);
+    tld_json_obj_free(jo);
+}
+
+/* text must fit struct card, as a struct and as JSON, with title */
+static void expect_card(const char *what, const char *text, const char *title) {
+    struct card c;
+    ai__bag bag = {0};
+    ai__begin();
+    int rc = ai__unpack(&c, NULL, card__type(), text, &bag);
+    expect(what, !rc && !strcmp(c.title, title), rc ? ai_error() : c.title);
+    ai__bag_free(&bag);
+    tld_json_obj *jo = NULL;
+    ai__begin();
+    rc = ai__unpack(NULL, &jo, card__type(), text, NULL);
+    expect(what, !rc && jo, ai_error());
     tld_json_obj_free(jo);
 }
 
@@ -286,6 +306,68 @@ static int local(void) {
     ai_type t_eq = {.name = "t", .f = eq, .n = 1};
     ai__begin();
     expect("min equal to max is accepted", ai__check_type(&t_eq, NULL) == 0, NULL);
+
+    tld_section("the length of a string (max_len)");
+    sch = ai__schema(card__type());
+    txt = NULL;
+    rc = !sch || ai__dump(sch, &txt, 0);
+    static const char *want_card =
+        "{\"type\":\"object\",\"properties\":{"
+        "\"title\":{\"type\":\"string\",\"maxLength\":5,\"description\":\"T\"},"
+        "\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"maxLength\":3},"
+        "\"maxItems\":2,\"description\":\"G\"},"
+        "\"x\":{\"type\":\"number\",\"description\":\"X\"}},"
+        "\"required\":[\"title\",\"tags\",\"x\"]}";
+    expect("the schema carries maxLength on a string and in the items of a list of strings",
+           !rc && !strcmp(TLD_STR(txt), want_card), rc ? "no schema" : TLD_STR(txt));
+    ai_field cf[] = {{.name = "title", .kind = AI_T_str, .max_len = 5, .desc = "T"},
+                     {.name = "tags", .kind = AI_T_str, .list = 1, .max = 2, .max_len = 3, .desc = "G"},
+                     {.name = "x", .kind = AI_T_num, .desc = "X"}};
+    ai_type ct = {.name = "card", .f = cf, .n = 3};
+    dsch = ai__schema(&ct);
+    dtxt = NULL;
+    rc = !dsch || ai__dump(dsch, &dtxt, 0);
+    expect("a run-time description with .max_len gives the same schema",
+           !rc && !strcmp(TLD_STR(dtxt), want_card), rc ? "no schema" : TLD_STR(dtxt));
+    ai__begin();
+    expect("the run-time description is accepted", ai__check_type(&ct, NULL) == 0, NULL);
+    tld_json_obj_free(sch);
+    tld_json_obj_free(dsch);
+    tld_strbuf_free(txt);
+    tld_strbuf_free(dtxt);
+
+#define CJ(title, tags) "{\"title\":" title ",\"tags\":" tags ",\"x\":1}"
+#define E5 "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+    expect_card("a string at max_len", CJ("\"abcde\"", "[\"abc\"]"), "abcde");
+    expect_card("characters, not bytes: 5 of two bytes each", CJ("\"" E5 "\"", "[]"), E5);
+    expect_card("an escape is one character: \\u00e9 and \\n",
+                CJ("\"\\u00e9\\u00e9\\n\\u00e9\\u00e9\"", "[]"), "\xc3\xa9\xc3\xa9\n\xc3\xa9\xc3\xa9");
+    expect_card("an empty string", CJ("\"\"", "[\"\"]"), "");
+    expect_misfit_of(card__type(), "one character over max_len", CJ("\"abcdef\"", "[]"),
+                     "card.title: 6 characters, at most 5 allowed");
+    expect_misfit_of(card__type(), "one two-byte character over max_len", CJ("\"" E5 "\xc3\xa9\"", "[]"),
+                     "card.title: 6 characters, at most 5 allowed");
+    expect_misfit_of(card__type(), "an entry of a list of strings over max_len",
+                     CJ("\"a\"", "[\"abc\",\"abcd\"]"), "card.tags[1]: 4 characters, at most 3 allowed");
+    expect_misfit_of(card__type(), "a number where a bounded string belongs", CJ("7", "[]"),
+                     "card.title missing or wrong type");
+#undef E5
+#undef CJ
+
+    ai_field len_neg[] = {{.name = "s", .kind = AI_T_str, .max_len = -1}};
+    ai_field len_num[] = {{.name = "s", .kind = AI_T_num, .max_len = 3}};
+    ai_field len_ints[] = {{.name = "l", .kind = AI_T_int, .list = 1, .max_len = 3}};
+    ai_field len_rec[] = {{.name = "l", .kind = AI_T_rec, .list = 1, .of = &tt, .max_len = 3}};
+    ai_type t_len_neg = {.name = "t", .f = len_neg, .n = 1}, t_len_num = {.name = "t", .f = len_num, .n = 1},
+            t_len_ints = {.name = "t", .f = len_ints, .n = 1}, t_len_rec = {.name = "t", .f = len_rec, .n = 1},
+            t_len_inner = {.name = "inner", .f = len_num, .n = 1};
+    ai_field of_len[] = {{.name = "l", .kind = AI_T_rec, .list = 1, .of = &t_len_inner}};
+    ai_type t_of_len = {.name = "t", .f = of_len, .n = 1};
+    expect_earg("a negative max_len", &t_len_neg, "0 <= max_len");
+    expect_earg("max_len on a number", &t_len_num, "max_len is for strings");
+    expect_earg("max_len on a list of integers", &t_len_ints, "max_len is for strings");
+    expect_earg("max_len on a list of records", &t_len_rec, "max_len is for strings");
+    expect_earg("max_len on a number, in the record of a list", &t_of_len, "max_len is for strings");
     return bad;
 }
 
@@ -346,14 +428,34 @@ static int retry(void) {
     return bad;
 }
 
+/* The mock's first two replies have strings one character over maxLength
+ * (--misfit-first 2), as a model that repeats a character would write them. */
+static int retry_len(void) {
+    tld_section("a string over max_len is retried");
+    struct card c;
+    int rc = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &c, card, "Read: %s", "x");
+    show_call("ai_fill_with, no retries", rc == TLD_OK);
+    expect("without retries the long string fails with AI_ESCHEMA and a zeroed struct",
+           rc == TLD_FAIL && ai_status() == AI_ESCHEMA &&
+               strstr(ai_error(), "card.title: 6 characters, at most 5 allowed") && !c.title,
+           ai_error());
+    rc = ai_fill(&c, card, "Read: %s", "x");
+    show_call("ai_fill", rc == TLD_OK);
+    expect("with retries the second reply fits: strings cut to max_len",
+           rc == TLD_OK && !strcmp(c.title, "mock ") && c.tags.n == 2 && !strcmp(c.tags.v[0], "moc"), NULL);
+    ai_reset();
+    return bad;
+}
+
 int main(int argc, char **argv) {
-    test_init(&argc, argv, "[mock|retry]",
+    test_init(&argc, argv, "[mock|retry|retry-len]",
               "With no argument checks list members without a server: schemas, replies that fit\n"
               "and replies that do not, refused descriptions. With mock, runs ai_fill and\n"
               "ai_fill_dyn with lists against tests/ai/mock_ollama.py (needs TLD_AI_HOST); with\n"
-              "retry, expects a mock started with --misfit-first 2.\n"
+              "retry and retry-len, expects a mock started with --misfit-first 2.\n"
               "Example: ai-list");
-    int r = argc > 1 && !strcmp(argv[1], "mock") ? mock() : argc > 1 && !strcmp(argv[1], "retry") ? retry() : local();
+    const char *m = argc > 1 ? argv[1] : "";
+    int r = !strcmp(m, "mock") ? mock() : !strcmp(m, "retry") ? retry() : !strcmp(m, "retry-len") ? retry_len() : local();
     puts(r ? "list: FAILED" : "list: ok");
     return r;
 }

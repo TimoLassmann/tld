@@ -1211,7 +1211,8 @@ TLD_API int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
  * AI_T_rec, a record, is the kind of a list of records only: .list is set and .of is the
  * record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_type
  * in a constant; leave it 0. min and max bound the number of entries of a list, 0
- * meaning no bound (see AI_STRUCT). */
+ * meaning no bound (see AI_STRUCT). max_len bounds the number of characters of a
+ * string, or of each string of a list of strings, 0 meaning no bound (see AI_STRUCT). */
 typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool, AI_T_rec } ai_kind;
 typedef struct ai_type ai_type;
 typedef struct {
@@ -1220,6 +1221,7 @@ typedef struct {
     const ai_type *of;                /* AI_T_rec: the record each element is */
     const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
     int min, max;                     /* a list: fewest and most entries, 0 = no bound */
+    int max_len;                      /* a string: most characters, 0 = no bound */
 } ai_field;
 struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
@@ -1259,19 +1261,21 @@ typedef struct { int n; const int *v; } ai_bools;
 #define AI__K_bools    AI_T_bool, 1, 0
 #define AI__K_list(T)  AI_T_rec, 1, T##__type
 #define AI__DECL(t, n, ...)  AI__CT_##t n;
-/* An entry's arguments after the member are the description and, optionally, min and
- * max: three zeros are added behind them and the first three taken, so what is not
- * given is 0. AI__FIELD makes the entry's ai_field; AI__BOUND checks its bounds when
- * the program is compiled. */
-#define AI__FIELD(t, n, ...) AI__FIELD1(#n, offsetof(S, n), AI__K_##t, __VA_ARGS__, 0, 0, 0)
+/* An entry's arguments after the member are the description and, optionally, min, max
+ * and max_len: four zeros are added behind them and the first four taken, so what is
+ * not given is 0. AI__FIELD makes the entry's ai_field; AI__BOUND checks its bounds
+ * when the program is compiled. */
+#define AI__FIELD(t, n, ...) AI__FIELD1(#n, offsetof(S, n), AI__K_##t, __VA_ARGS__, 0, 0, 0, 0)
 #define AI__FIELD1(name, off, ...) AI__FIELD2(name, off, __VA_ARGS__)
-#define AI__FIELD2(name, off, k, l, fn, d, mn, mx, ...) { name, k, off, d, l, NULL, fn, mn, mx },
-#define AI__BOUND(t, n, ...) AI__BOUND1(#n, AI__K_##t, __VA_ARGS__, 0, 0, 0)
+#define AI__FIELD2(name, off, k, l, fn, d, mn, mx, ml, ...) { name, k, off, d, l, NULL, fn, mn, mx, ml },
+#define AI__BOUND(t, n, ...) AI__BOUND1(#n, AI__K_##t, __VA_ARGS__, 0, 0, 0, 0)
 #define AI__BOUND1(name, ...) AI__BOUND2(name, __VA_ARGS__)
-#define AI__BOUND2(name, k, l, fn, d, mn, mx, ...)                                        \
+#define AI__BOUND2(name, k, l, fn, d, mn, mx, ml, ...)                                    \
     _Static_assert((l) || (!(mn) && !(mx)), "AI_STRUCT: min and max are for lists: " name); \
     _Static_assert((mn) >= 0 && (mx) >= 0 && (!(mx) || (mn) <= (mx)),                     \
-                   "AI_STRUCT: list bounds need 0 <= min <= max: " name);
+                   "AI_STRUCT: list bounds need 0 <= min <= max: " name);                 \
+    _Static_assert((ml) >= 0, "AI_STRUCT: max_len needs 0 <= max_len: " name);           \
+    _Static_assert((k) == AI_T_str || !(ml), "AI_STRUCT: max_len is for strings: " name);
 
 /* AI_STRUCT(name, FIELDS) defines struct name for ai_fill. FIELDS is an X-macro of
  * X(kind, member, "description") entries; kind is str (const char *), num (double), int
@@ -1314,6 +1318,28 @@ typedef struct { int n; const int *v; } ai_bools;
  *   struct top s;
  *   if (ai_fill(&s, top, "Read:\n%s", "Ada Lovelace was born in London.") == TLD_OK)
  *       printf("%d facts, %d people, %d places\n", s.facts.n, s.people.n, s.places.n);
+ *
+ * A string entry, str or strs, takes a third number, X(kind, member, "description",
+ * min, max, max_len): the most characters (Unicode code points) the string, or each
+ * string of the list, may have, 0 or left out meaning no bound. It reaches the model in
+ * the schema (maxLength), and a reply with a longer string does not fit and is retried.
+ * A string member has no min and max, so it writes 0, 0 before max_len. max_len on a
+ * member that is not a string, and a negative max_len, do not compile.
+ *
+ * max_len is a guard, not a way to ask for short text: some small local models now and
+ * then write one character over and over until the reply runs out. Most local Ollama
+ * models obey maxLength while they write, so such a string stops at max_len, and so
+ * does a long string that is not a runaway: it is cut, mid-word, and still fits. Some
+ * local models obey it only now and then, cloud models served through Ollama do not,
+ * and the Anthropic API refuses the schema; there the check after the reply is what
+ * holds, at the cost of a retry. Set it well above any length a good answer needs.
+ *
+ *   #define CARD(X) X(str, title, "A title of a few words", 0, 0, 120) \
+ *                   X(strs, tags, "Short tags", 0, 8, 40)
+ *   AI_STRUCT(card, CARD)    // title: at most 120 characters; tags: at most 8, of 40 each
+ *   struct card c;
+ *   if (ai_fill(&c, card, "Title and tags for:\n%s", "The app crashes on start") == TLD_OK)
+ *       printf("%s (%d tags)\n", c.title, c.tags.n);
  */
 #define AI_STRUCT(name, FIELDS)                                               \
     struct name { FIELDS(AI__DECL) };                                         \
@@ -1444,7 +1470,8 @@ typedef struct { int n; const int *v; } ai_bools;
  * non-empty and made of letters, digits, '_' and '-'; t->n >= 1; member names are
  * distinct; every kind is one of ai_kind; an AI_T_rec member is a list with .of set, and
  * its record passes the same checks and does not contain itself; min and max are 0 on a
- * member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound).
+ * member that is not a list, and 0 <= min <= max on a list (max 0: no upper bound);
+ * max_len is 0 on a member that is not AI_T_str, and not negative.
  *
  *   ai_field f[] = { {.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
  *                    {.name = "risk",  .kind = AI_T_num, .desc = "Risk 0 to 1"} };
@@ -7311,19 +7338,22 @@ static const ai_type *ai__of(const ai_field *f) {
 static tld_json_obj *ai__schema(const ai_type *t);
 
 /* The schema of one member: {"type", "description"}; for a list also "items" and, when
- * they are set, "minItems" and "maxItems". */
+ * they are set, "minItems" and "maxItems"; for a string, or in the items of a list of
+ * strings, "maxLength" when max_len is set. */
 static tld_json_obj *ai__schema_field(const ai_field *f) {
     static const char *js[] = {"string", "number", "integer", "boolean"};
     tld_json_obj *p = NULL, *items = NULL;
     int rc;
     if (!f->list) {
         rc = ai__put(&p, TLD_JSTR("type", js[f->kind]));
+        if (!rc && f->max_len > 0) rc = ai__put(&p, TLD_JINT("maxLength", f->max_len));
     } else {
         if (f->kind == AI_T_rec) {
             if (!(items = ai__schema(ai__of(f)))) return NULL;
             rc = 0;
         } else {
             rc = ai__put(&items, TLD_JSTR("type", js[f->kind]));
+            if (!rc && f->max_len > 0) rc = ai__put(&items, TLD_JINT("maxLength", f->max_len));
         }
         if (!rc) rc = ai__put(&p, TLD_JSTR("type", "array"));
         if (!rc) {
@@ -7500,6 +7530,18 @@ static int ai__fail_at(const ai__at *at, const char *fmt, ...) {
 static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
                           ai__bag *bag, const ai__at *up);
 
+/* 0, or -1 (AI_ESCHEMA, naming at) when v is a string with more characters than f's
+ * max_len. Characters are Unicode code points, as JSON Schema counts maxLength; the
+ * parser has decoded the string to well-formed UTF-8, so they are the bytes that do not
+ * continue a sequence. */
+static int ai__too_long(const ai_field *f, const tld_json_val *v, const ai__at *at) {
+    if (f->max_len <= 0 || v->type != TLD_JSON_STR || !v->value.str) return 0;
+    const tld_strbuf *s = v->value.str;
+    long n = 0;
+    for (int32_t i = 0; i < s->len; i++) n += (s->str[i] & 0xC0) != 0x80;
+    return n > f->max_len ? ai__fail_at(at, ": %ld characters, at most %d allowed", n, f->max_len) : 0;
+}
+
 /* The list member f from the JSON value v; at names the member in messages. With dst
  * (the member in a struct), write n and a new array of the elements; without, add the
  * checked array to *jo. 0, 1 when v is not an array, -1 on failure (an element that
@@ -7526,6 +7568,7 @@ static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
         if (!sub) {
             rc = ai__scalar(f->kind, e, ed, bag, NULL, &ja, NULL);
             if (rc > 0) rc = ai__fail_at(&el, " has the wrong type");
+            if (!rc) rc = ai__too_long(f, e, &el);
             continue;
         }
         tld_json_obj *eo = NULL;
@@ -7563,7 +7606,8 @@ static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json
         const ai__at at = {.up = up, .name = f->name};
         if (tld__json_path_resolve(j, f->name, &v) != TLD_OK || !v) rc = 1;
         else if (f->list) rc = ai__unpack_list(f, v, dst, &res, bag, &at);
-        else rc = ai__scalar(f->kind, v, dst, bag, &res, NULL, f->name);
+        else if (!(rc = ai__scalar(f->kind, v, dst, bag, &res, NULL, f->name)))
+            rc = ai__too_long(f, v, &at);
         if (rc > 0) rc = ai__fail_at(&at, " missing or wrong type");
     }
     if (rc) tld_json_obj_free(res);
@@ -7707,6 +7751,11 @@ static int ai__check_type(const ai_type *t, const ai__nest *up) {
         if (f->min < 0 || f->max < 0 || (f->max && f->min > f->max))
             return ai__fail(AI_EARG, "%s.%s: list bounds need 0 <= min <= max, not %d and %d",
                             t->name, f->name, f->min, f->max);
+        if (f->max_len && f->kind != AI_T_str)
+            return ai__fail(AI_EARG, "%s.%s: max_len is for strings", t->name, f->name);
+        if (f->max_len < 0)
+            return ai__fail(AI_EARG, "%s.%s: max_len needs 0 <= max_len, not %d", t->name,
+                            f->name, f->max_len);
         if (f->kind == AI_T_rec) {
             if (!f->list || !ai__of(f))
                 return ai__fail(AI_EARG, "%s.%s: a record member needs .list = 1 and .of",

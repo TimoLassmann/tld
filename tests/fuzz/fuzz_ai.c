@@ -3,8 +3,8 @@
 #include "tld.h"
 #define E(X) X(str, name, "") X(ints, ids, "", 0, 3)
 AI_STRUCT(el, E)
-#define F(X) X(str, name, "") X(num, score, "") X(int, count, "") X(bool, ok, "") \
-             X(strs, tags, "", 1) X(nums, xs, "") X(bools, flags, "", 0, 2) X(list(el), els, "", 1, 4)
+#define F(X) X(str, name, "", 0, 0, 40) X(num, score, "") X(int, count, "") X(bool, ok, "") \
+             X(strs, tags, "", 1, 0, 8) X(nums, xs, "") X(bools, flags, "", 0, 2) X(list(el), els, "", 1, 4)
 AI_STRUCT(fz, F)
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         if (n < 1 || n > 1 << 16) return 0;

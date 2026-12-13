@@ -12,7 +12,7 @@ AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
 AI_SCALE(urg, "How urgent is this ticket?", URG)
 #define FIX(X) X(str, title, "One-line summary") X(str, steps, "What to change") X(num, risk, "Risk 0 to 1") X(bool, needs_db_change, "Schema change")
 AI_STRUCT(fix, FIX)
-#define ISSUE(X) X(str, title, "One-line summary") X(strs, tags, "Short tags")
+#define ISSUE(X) X(str, title, "One-line summary", 0, 0, 60) X(strs, tags, "Short tags", 0, 0, 20)
 AI_STRUCT(issue, ISSUE)
 #define NOTES(X) X(strs, facts, "One fact per entry", 2, 2) X(nums, scores, "Scores", 1) X(list(issue), issues, "One entry per problem", 0, 2)
 AI_STRUCT(notes, NOTES)
@@ -87,8 +87,8 @@ static int sc_fill_list(void)
 }
 static int sc_fill_list_dyn(void)
 {
-        ai_field isf[] = {{.name = "title", .kind = AI_T_str, .desc = "One-line summary"},
-                          {.name = "tags", .kind = AI_T_str, .list = 1, .desc = "Short tags"}};
+        ai_field isf[] = {{.name = "title", .kind = AI_T_str, .max_len = 60, .desc = "One-line summary"},
+                          {.name = "tags", .kind = AI_T_str, .list = 1, .max_len = 20, .desc = "Short tags"}};
         ai_type ist = {.name = "issue", .f = isf, .n = 2};
         ai_field f[] = {{.name = "facts", .kind = AI_T_str, .list = 1, .min = 2, .max = 2, .desc = "One fact per entry"},
                         {.name = "scores", .kind = AI_T_num, .list = 1, .min = 1, .desc = "Scores"},
