@@ -23,7 +23,9 @@ int compile_use(void) {
     ai_chat *ch = ai_chat_new(AI_OPTS(.max_retries = AI_I(0)));
     if (ai_chat_tool(ch, "fix", "Propose a fix", fix) != TLD_OK || ai_chat_user(ch, "%s", "x") != TLD_OK ||
         ai_chat_run(ch) || ai_status() != AI_ENOSERVER || ai_chat_calls(ch) || ai_chat_call(ch, 0).name ||
-        ai_chat_args(ch, 0, &f, fix) == TLD_OK || ai_chat_result(ch, 0, "%s", "r") == TLD_OK)
+        ai_chat_args(ch, 0, &f, fix) == TLD_OK || ai_chat_result(ch, 0, "%s", "r") == TLD_OK ||
+        ai_chat_assistant(ch, NULL, "%s", "a") != TLD_OK || ai_chat_len(ch) != 2 || !ai_chat_msg(ch, 1).role ||
+        ai_chat_msg(ch, 1).calls)
         return 1;
     ai_chat_free(ch);
     struct team_answer t = ai_choose_with(AI_OPTS(.seed = AI_I(1)), team, "s");

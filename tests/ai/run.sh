@@ -472,8 +472,8 @@ group_toolcalls() {
     "$PY" - "$T/tl.log" <<'EOF'
 import json, sys
 reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: /api/chat ")]
-assert len(reqs) == 5, len(reqs)
-r1, r2, r3, r4, plain = reqs
+assert len(reqs) == 6, len(reqs)
+r1, r2, r3, r4, plain, restored = reqs
 tools = r1["tools"]
 assert [t["type"] for t in tools] == ["function"] * 3
 assert [t["function"]["name"] for t in tools] == ["weather", "calc", "lookup"]
@@ -496,6 +496,19 @@ assert r3["messages"][:6] == m and r3["messages"][6]["role"] == "assistant" \
     and r3["messages"][7] == {"role": "user", "content": "And in London?"}
 assert len(r4["messages"]) == len(r3["messages"]) + 4
 assert "tools" not in plain and plain["messages"] == [{"role": "user", "content": "hi"}]
+# the conversation restored with ai_chat_msg, ai_chat_assistant, ai_chat_user and
+# ai_chat_result: the same turns as the model's (its thinking and the calls' type and
+# index are not kept), then the new user message
+def turn(m):
+    t = {k: m[k] for k in ("role", "content", "tool_name") if k in m}
+    if m.get("tool_calls"):
+        t["calls"] = [(c["function"]["name"], c["function"]["arguments"]) for c in m["tool_calls"]]
+    return t
+rm = restored["messages"]
+assert restored["tools"] == tools
+assert [turn(m) for m in rm[:len(r4["messages"])]] == [turn(m) for m in r4["messages"]], rm
+assert rm[len(r4["messages"])]["role"] == "assistant" and "weather=London: 9 C" in rm[len(r4["messages"])]["content"]
+assert rm[-1] == {"role": "user", "content": "And in Tokyo?"} and len(rm) == len(r4["messages"]) + 2, rm[-2:]
 EOF
     check "chat: tools, the echoed reply and the tool messages reach the server" $? "logged requests differ"
 

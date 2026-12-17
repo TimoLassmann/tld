@@ -151,6 +151,29 @@ static int sc_chat(void)
         ai_reset();
         return ok ? 0 : 1;
 }
+/* a conversation built by the program, read back and restored into another (no server) */
+static int sc_chat_history(void)
+{
+        ai_chat *a = ai_chat_new(NULL), *b = ai_chat_new(NULL);
+        int ok = a && b && ai_chat_tool(a, "issue", "File an issue", issue) == TLD_OK &&
+                 ai_chat_tool(b, "issue", "File an issue", issue) == TLD_OK &&
+                 ai_chat_user(a, "Handle: %s", TICKET) == TLD_OK &&
+                 ai_chat_assistant(a, "[{\"name\":\"issue\",\"args\":{\"title\":\"Crash\",\"tags\":[\"app\"]}}]", "%s", "") ==
+                         TLD_OK &&
+                 ai_chat_result(a, 0, "%s", "filed") == TLD_OK && ai_chat_assistant(a, NULL, "%s", "Filed.") == TLD_OK;
+        int next = 0;
+        for (int i = 0; ok && i < ai_chat_len(a); i++) {
+                ai_msg m = ai_chat_msg(a, i);
+                ok = m.role && (!strcmp(m.role, "user")        ? ai_chat_user(b, "%s", m.text)
+                                : !strcmp(m.role, "assistant") ? (next = 0, ai_chat_assistant(b, m.calls, "%s", m.text))
+                                                               : ai_chat_result(b, next++, "%s", m.text)) == TLD_OK;
+        }
+        ok = ok && ai_chat_len(b) == 4;
+        ai_chat_free(a);
+        ai_chat_free(b);
+        ai_reset();
+        return ok ? 0 : 1;
+}
 
 #define CACHE_WARNING "cannot write a cache entry: out of memory"
 
@@ -168,6 +191,7 @@ static const struct oom_scenario scenarios[] = {
         {"rate_dyn", sc_rate_dyn, "ai_rate_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"embed", sc_embed, "ai_embed_all", CACHE_WARNING, 0},
         {"chat", sc_chat, "ai_chat_*: two tools, the calls, results, the final answer", CACHE_WARNING, 0},
+        {"chat_history", sc_chat_history, "ai_chat_assistant, ai_chat_msg: build, read back, restore", NULL, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
 

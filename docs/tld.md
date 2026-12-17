@@ -46,7 +46,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale): 1 symbol
 - [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes): 6 symbols
 - [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time): 8 symbols
-- [ai: conversations with tools](#mod-ai-conversations-with-tools): 12 symbols
+- [ai: conversations with tools](#mod-ai-conversations-with-tools): 16 symbols
 - [ai: asking a person](#mod-ai-asking-a-person): 1 symbol
 - [ai: errors and the last call](#mod-ai-errors-and-the-last-call): 4 symbols
 - [ai: library memory](#mod-ai-library-memory): 2 symbols
@@ -2002,6 +2002,8 @@ ai_chat_free(c);
 ```
 
 With several tools, ai_chat_call(c, i).name says which one a call is for.
+ai_chat_msg reads the messages back, and ai_chat_assistant adds a reply the program
+writes, so a program can save a conversation, restore it, or build one from parts.
 The conversation belongs to the caller: it keeps its own copies of what it holds,
 survives ai_reset() and is freed with ai_chat_free. What the ai_chat_ calls return
 (text, names, arguments, the strings and lists of a filled struct) is library memory
@@ -2134,6 +2136,71 @@ on (ai_chat_user, ai_chat_run), in call order: Ollama pairs results with calls b
 position. A tool that failed answers with the reason ("error: no price for
 Atlantis"), so the model can try again. TLD_OK, or TLD_FAIL with AI_EARG (NULL c or
 fmt, a bad i, call i already has a result, or an earlier call has none).
+
+<a id="ai_chat_assistant"></a>
+
+### `ai_chat_assistant`
+
+```c
+int ai_chat_assistant(ai_chat *c, const char *calls, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+```
+
+Add a reply of the model that the program writes, the printf-style fmt, to c: to
+restore a saved conversation, or to build one from chosen parts. calls is NULL for a
+reply that calls no tool, or the reply's tool calls as JSON text, an array of
+{"name": tool, "args": {...}} in call order, as ai_chat_msg gives them:
+
+```c
+#define PRICE(X) X(str, item, "The product name", 0, 0, 80)
+AI_STRUCT(price, PRICE)
+ai_chat *c = ai_chat_new(NULL);
+ai_chat_tool(c, "price", "The price of a product in dollars", price);
+ai_chat_user(c, "%s", "How much is a kettle?");
+ai_chat_assistant(c, "[{\"name\":\"price\",\"args\":{\"item\":\"kettle\"}}]", "%s", "");
+ai_chat_result(c, 0, "%s", "kettle: 24 dollars");
+if (ai_chat_assistant(c, NULL, "%s", "A kettle is 24 dollars.") != TLD_OK) return 1;
+ai_chat_free(c);
+```
+
+The calls are checked as ai_chat_run checks the model's: each names a tool of c and
+has arguments that fit its struct; what is kept and sent is the arguments as checked,
+exactly the tool's members (others are dropped), as ai_chat_msg shows them. They
+become the last reply's calls, so each needs a result (ai_chat_result) before the
+conversation goes on. Nothing is sent; to have the model answer, add a user message
+or the results and call ai_chat_run. TLD_OK, or
+TLD_FAIL with AI_EARG (NULL c or fmt, a call of the last reply has no result yet,
+calls is not such an array, or a call does not fit) and c as it was.
+
+<a id="ai_chat_len"></a>
+
+### `ai_chat_len`
+
+```c
+int ai_chat_len(const ai_chat *c);
+```
+
+The number of messages in c: user messages, replies and results, in order, without
+the system prompt. 0 for NULL.
+
+<a id="ai_msg"></a><a id="ai_chat_msg"></a>
+
+### `ai_msg`, `ai_chat_msg`
+
+```c
+typedef struct { const char *role; const char *text; const char *calls; const char *tool; } ai_msg;
+ai_msg ai_chat_msg(const ai_chat *c, int i);
+```
+
+Message i (0 to ai_chat_len(c) - 1) of c: .role, "user", "assistant" (a reply of the
+model, or one added by ai_chat_assistant) or "tool" (a result); .text, its text ("" for
+none); .calls, for a reply that calls tools, the calls as JSON text, an array of
+{"name": tool, "args": {...}} with exactly the tool's members, in order (what
+ai_chat_assistant takes), else NULL; .tool, for a result, the tool whose call it
+answers, else NULL. With ai_chat_assistant, ai_chat_user and ai_chat_result a program
+saves a conversation and restores it, or copies the messages it chooses into a new
+one. Library memory until ai_reset(); .role and .text are NULL on failure (AI_EARG for
+NULL c or a bad i).
 
 <a id="mod-ai-asking-a-person"></a>
 
@@ -3174,9 +3241,12 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_call`](#ai_call) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat`](#ai_chat) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_args`](#ai_chat_args) | macro | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_assistant`](#ai_chat_assistant) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_call`](#ai_chat_call) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_calls`](#ai_chat_calls) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_free`](#ai_chat_free) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_len`](#ai_chat_len) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
+| [`ai_chat_msg`](#ai_chat_msg) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_new`](#ai_chat_new) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_result`](#ai_chat_result) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat_run`](#ai_chat_run) | function | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
@@ -3221,6 +3291,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_label`](#ai_label) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_labels`](#ai_labels) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_last`](#ai_last) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_msg`](#ai_msg) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_nearest`](#ai_nearest) | function | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_nums`](#ai_nums) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_OK`](#AI_OK) | constant | [ai](#mod-ai) |

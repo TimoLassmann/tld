@@ -1,5 +1,26 @@
 # Changelog
 
+## Reading and building a conversation (unreleased)
+
+A program can read the messages of a conversation back and add replies of the model
+itself, so it can save a conversation, restore it, or build one from chosen parts.
+
+### Added
+
+- `ai_chat_len(c)` and `ai_chat_msg(c, i)`: message `i` as an `ai_msg`, its role
+  ("user", "assistant" or "tool"), its text, for a reply that calls tools the calls as
+  JSON text, `[{"name": tool, "args": {...}}]` with exactly the tool's members, and for
+  a result the tool whose call it answers.
+- `ai_chat_assistant(c, calls, fmt, ...)` adds a reply the program writes, with tool
+  calls in the form `ai_chat_msg` gives (or `NULL` for none). The calls are checked as
+  the model's are (a tool of `c`, arguments that fit its struct; `AI_EARG` otherwise)
+  and become the last reply's calls, so `ai_chat_call`, `ai_chat_args` and
+  `ai_chat_result` work on them as on the model's. The arguments are kept and sent as
+  checked, so what is sent is what `ai_chat_msg` shows.
+- A restored reply is sent as `role`, `content` and `tool_calls` (`function.name`,
+  `function.arguments`); the model's own thinking text and the calls' `type` and
+  `index` are not kept.
+
 ## Tool calling in a conversation (unreleased)
 
 A conversation with the LLM in which the model calls tools the program defines, through

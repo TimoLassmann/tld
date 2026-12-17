@@ -49,6 +49,7 @@ c41	covered	get a person to check the answer before using it	ai_review
 c42	covered	how many tokens did the last request use	ai_last,ai_info	
 c43	covered	what does AI_ENOSERVER mean	AI_ENOSERVER	
 c44	covered	let the model call functions of my program as tools	ai_chat_tool,ai_chat_run,ai_chat_new	
+c45	covered	save a conversation with the model and restore it later	ai_chat_msg,ai_chat_assistant	
 p01	partial	parse the JSON a weather web API returns	tld_json_parse	
 p02	partial	read a CSV file and compute the mean of each column	tld_path_read,tld_mean	
 p03	partial	fill an email template with the customer's name and send it	tld_template_apply	

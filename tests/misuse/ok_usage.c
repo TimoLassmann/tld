@@ -20,6 +20,7 @@ void f(const char *text, int n, tld_hash *h)
         ai_chat *c = NULL;
         (void)ai_chat_user(c, "%s", text);
         (void)ai_chat_result(c, 0, "%s", text);
+        (void)ai_chat_assistant(c, NULL, "%s", text);
         tld_hash_get(h, "k", &v);
         if (tld_galloc(&d, 10) != TLD_OK) return;
         tld_gfree(d);
