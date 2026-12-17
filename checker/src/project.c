@@ -53,15 +53,20 @@ static void strv_free(strv *s)
         memset(s, 0, sizeof *s);
 }
 
-/* dir/path, or path when it is absolute; then the real path. NULL if it does not exist. */
+/* dir/path, or path when it is absolute; then the real path. NULL if it does not exist
+ * or is longer than PATH_MAX. */
 static char *resolve(const char *dir, const char *path)
 {
         char buf[PATH_MAX];
         char real[PATH_MAX];
+        int n;
         if(path[0] == '/'){
-                snprintf(buf, sizeof buf, "%s", path);
+                n = snprintf(buf, sizeof buf, "%s", path);
         }else{
-                snprintf(buf, sizeof buf, "%s/%s", dir, path);
+                n = snprintf(buf, sizeof buf, "%s/%s", dir, path);
+        }
+        if(n < 0 || (size_t)n >= sizeof buf){
+                return NULL;
         }
         if(realpath(buf, real) == NULL){
                 return NULL;
@@ -237,7 +242,7 @@ static int follow(const char *file, const strv *inc, const char *base, strv *fil
                                 }
                                 if(s < end && *s == '"'){
                                         const char *q = memchr(s + 1, '"', (size_t)(end - s - 1));
-                                        if(q != NULL){
+                                        if(q != NULL && (size_t)(q - s - 1) < PATH_MAX){
                                                 char name[PATH_MAX];
                                                 char *r;
                                                 snprintf(name, sizeof name, "%.*s", (int)(q - s - 1), s + 1);
