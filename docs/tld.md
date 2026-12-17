@@ -2164,9 +2164,11 @@ ai_chat_free(c);
 ```
 
 The calls are checked as ai_chat_run checks the model's: each names a tool of c and
-has arguments that fit its struct. They become the last reply's calls, so each needs
-a result (ai_chat_result) before the conversation goes on. Nothing is sent; to have
-the model answer, add a user message or the results and call ai_chat_run. TLD_OK, or
+has arguments that fit its struct; what is kept and sent is the arguments as checked,
+exactly the tool's members (others are dropped), as ai_chat_msg shows them. They
+become the last reply's calls, so each needs a result (ai_chat_result) before the
+conversation goes on. Nothing is sent; to have the model answer, add a user message
+or the results and call ai_chat_run. TLD_OK, or
 TLD_FAIL with AI_EARG (NULL c or fmt, a call of the last reply has no result yet,
 calls is not such an array, or a call does not fit) and c as it was.
 
@@ -2186,7 +2188,7 @@ the system prompt. 0 for NULL.
 ### `ai_msg`, `ai_chat_msg`
 
 ```c
-typedef struct { const char *role; const char *text; const char *calls; } ai_msg;
+typedef struct { const char *role; const char *text; const char *calls; const char *tool; } ai_msg;
 ai_msg ai_chat_msg(const ai_chat *c, int i);
 ```
 
@@ -2194,10 +2196,11 @@ Message i (0 to ai_chat_len(c) - 1) of c: .role, "user", "assistant" (a reply of
 model, or one added by ai_chat_assistant) or "tool" (a result); .text, its text ("" for
 none); .calls, for a reply that calls tools, the calls as JSON text, an array of
 {"name": tool, "args": {...}} with exactly the tool's members, in order (what
-ai_chat_assistant takes), else NULL. With ai_chat_assistant, ai_chat_user and
-ai_chat_result a program saves a conversation and restores it, or copies the messages
-it chooses into a new one. Library memory until ai_reset(); .role and .text are NULL
-on failure (AI_EARG for NULL c or a bad i).
+ai_chat_assistant takes), else NULL; .tool, for a result, the tool whose call it
+answers, else NULL. With ai_chat_assistant, ai_chat_user and ai_chat_result a program
+saves a conversation and restores it, or copies the messages it chooses into a new
+one. Library memory until ai_reset(); .role and .text are NULL on failure (AI_EARG for
+NULL c or a bad i).
 
 <a id="mod-ai-asking-a-person"></a>
 

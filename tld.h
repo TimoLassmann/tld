@@ -1639,9 +1639,11 @@ TLD_API int ai_chat_result(ai_chat *c, int i, const char *fmt, ...) __attribute_
  *   ai_chat_free(c);
  *
  * The calls are checked as ai_chat_run checks the model's: each names a tool of c and
- * has arguments that fit its struct. They become the last reply's calls, so each needs
- * a result (ai_chat_result) before the conversation goes on. Nothing is sent; to have
- * the model answer, add a user message or the results and call ai_chat_run. TLD_OK, or
+ * has arguments that fit its struct; what is kept and sent is the arguments as checked,
+ * exactly the tool's members (others are dropped), as ai_chat_msg shows them. They
+ * become the last reply's calls, so each needs a result (ai_chat_result) before the
+ * conversation goes on. Nothing is sent; to have the model answer, add a user message
+ * or the results and call ai_chat_run. TLD_OK, or
  * TLD_FAIL with AI_EARG (NULL c or fmt, a call of the last reply has no result yet,
  * calls is not such an array, or a call does not fit) and c as it was. */
 TLD_API int ai_chat_assistant(ai_chat *c, const char *calls, const char *fmt, ...)
@@ -1655,11 +1657,12 @@ TLD_API int ai_chat_len(const ai_chat *c);
  * model, or one added by ai_chat_assistant) or "tool" (a result); .text, its text ("" for
  * none); .calls, for a reply that calls tools, the calls as JSON text, an array of
  * {"name": tool, "args": {...}} with exactly the tool's members, in order (what
- * ai_chat_assistant takes), else NULL. With ai_chat_assistant, ai_chat_user and
- * ai_chat_result a program saves a conversation and restores it, or copies the messages
- * it chooses into a new one. Library memory until ai_reset(); .role and .text are NULL
- * on failure (AI_EARG for NULL c or a bad i). */
-typedef struct { const char *role; const char *text; const char *calls; } ai_msg;
+ * ai_chat_assistant takes), else NULL; .tool, for a result, the tool whose call it
+ * answers, else NULL. With ai_chat_assistant, ai_chat_user and ai_chat_result a program
+ * saves a conversation and restores it, or copies the messages it chooses into a new
+ * one. Library memory until ai_reset(); .role and .text are NULL on failure (AI_EARG for
+ * NULL c or a bad i). */
+typedef struct { const char *role; const char *text; const char *calls; const char *tool; } ai_msg;
 TLD_API ai_msg ai_chat_msg(const ai_chat *c, int i);
 
 /* ai_chat_user, ai_chat_result and ai_chat_assistant are also macros that require a
@@ -8417,6 +8420,18 @@ int (ai_chat_assistant)(ai_chat *c, const char *calls, const char *fmt, ...) {
             ai__fail(AI_EARG, "ai_chat_assistant: %s", why);
         }
     }
+    /* keep and send the arguments as checked: exactly the tool's members */
+    tld_json_val *tv = rc ? NULL : ai__jfind(m, "tool_calls");
+    for (int i = 0; tv && !rc && i < nk; i++) {
+        tld_json_val *av = ai__jfind(ai__jfind(tv->value.arr->v[i]->value.obj, "function")->value.obj, "arguments");
+        tld_json_obj *checked = NULL;
+        if (ai__parse(k[i].args, &checked)) {
+            rc = ai__t_st == AI_ENOMEM ? -1 : ai__fail(AI_EPARSE, "ai_chat_assistant: checked arguments do not parse");
+        } else {
+            tld_json_obj_free(av->value.obj);
+            av->value.obj = checked;
+        }
+    }
     if (!rc) {
         rc = ai__push(&c->msgs, TLD_JOBJ(NULL, m)); /* takes m, also on failure */
         m = NULL;
@@ -8460,15 +8475,17 @@ static int ai__chat_calls_text(const ai_chat *c, tld_json_obj *m, const char **o
 
 ai_msg ai_chat_msg(const ai_chat *c, int i) {
     ai__begin();
-    ai_msg none = {NULL, NULL, NULL};
+    ai_msg none = {NULL, NULL, NULL, NULL};
     if (!c || i < 0 || i >= ai_chat_len(c)) {
         ai__fail(AI_EARG, "ai_chat_msg: no message %d (the conversation has %d)", i, ai_chat_len(c));
         return none;
     }
     tld_json_obj *m = c->msgs->v[i]->value.obj;
     const char *role = ai__jstr(m, "role"), *content = ai__jstr(m, "content");
-    ai_msg r = {ai__kdup(role ? role : ""), NULL, NULL};
+    const char *tool = role && !strcmp(role, "tool") ? ai__jstr(m, "tool_name") : NULL;
+    ai_msg r = {ai__kdup(role ? role : ""), NULL, NULL, NULL};
     if (!r.role || !(r.text = ai__kdup(content ? content : ""))) return none;
+    if (tool && !(r.tool = ai__kdup(tool))) return none;
     if (role && !strcmp(role, "assistant") && ai__chat_calls_text(c, m, &r.calls)) return none;
     return r;
 }

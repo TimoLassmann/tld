@@ -69,13 +69,27 @@ static void expect_misfit(ai_chat *c, const char *what, const char *text, const 
 
 static int same(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
 
-/* message i of c is role, text and calls */
-static void expect_msg(const ai_chat *c, int i, const char *role, const char *text, const char *calls) {
+/* message i of c is role, text, calls and tool */
+static void expect_msg(const ai_chat *c, int i, const char *role, const char *text, const char *calls, const char *tool) {
     ai_msg m = ai_chat_msg(c, i);
     char what[64];
     snprintf(what, sizeof what, "message %d: %s", i, role);
-    expect(what, same(m.role, role) && same(m.text, text) && same(m.calls, calls),
-           m.role ? ai_fmt("%s | %s | %s", m.role, m.text, m.calls ? m.calls : "(no calls)") : ai_error());
+    expect(what, same(m.role, role) && same(m.text, text) && same(m.calls, calls) && same(m.tool, tool),
+           m.role ? ai_fmt("%s | %s | %s | %s", m.role, m.text, m.calls ? m.calls : "(no calls)",
+                           m.tool ? m.tool : "(no tool)")
+                  : ai_error());
+}
+
+/* the arguments message i of c sends for its call j, as compact JSON */
+static const char *sent_args(const ai_chat *c, int i, int j) {
+    tld_json_val *tc = ai__jfind(c->msgs->v[i]->value.obj, "tool_calls");
+    tld_json_val *fn = ai__jfind(tc->value.arr->v[j]->value.obj, "function");
+    tld_json_val *av = ai__jfind(fn->value.obj, "arguments");
+    tld_strbuf *b = NULL;
+    if (ai__dump(av->value.obj, &b, 0)) return NULL;
+    const char *s = ai_fmt("%s", TLD_STR(b));
+    tld_strbuf_free(b);
+    return s;
 }
 
 /* Add the messages of src to dst, as a program restores a saved conversation: replies
@@ -99,12 +113,12 @@ static void history(ai_chat *c) {
     static const char *calls2 = "[{\"name\":\"weather\",\"args\":{\"city\":\"Perth\"}},"
                                 "{\"name\":\"calc\",\"args\":{\"a\":2,\"op\":\"+\",\"b\":3}}]";
     expect("ai_chat_len", ai_chat_len(c) == 6 && ai_chat_len(NULL) == 0, NULL);
-    expect_msg(c, 0, "user", "Weather in Perth, and 2 + 3?", NULL);
-    expect_msg(c, 1, "assistant", "", calls2);
-    expect_msg(c, 2, "tool", "Perth: 24 C", NULL);
-    expect_msg(c, 3, "tool", "5", NULL);
-    expect_msg(c, 4, "user", "Thanks", NULL);
-    expect_msg(c, 5, "assistant", "It is sunny.", NULL);
+    expect_msg(c, 0, "user", "Weather in Perth, and 2 + 3?", NULL, NULL);
+    expect_msg(c, 1, "assistant", "", calls2, NULL);
+    expect_msg(c, 2, "tool", "Perth: 24 C", NULL, "weather");
+    expect_msg(c, 3, "tool", "5", NULL, "calc");
+    expect_msg(c, 4, "user", "Thanks", NULL, NULL);
+    expect_msg(c, 5, "assistant", "It is sunny.", NULL, NULL);
     ai_msg none = ai_chat_msg(c, 6);
     expect_earg("message past the end", !none.role && !none.text && !none.calls);
     expect_earg("message -1", !ai_chat_msg(c, -1).role);
@@ -138,10 +152,10 @@ static void history(ai_chat *c) {
     expect_earg("run after a reply", ai_chat_run(c) == NULL);
     expect("an empty array is no calls", ai_chat_assistant(c, "[]", "%s", "Also noted.") == TLD_OK &&
                                              ai_chat_calls(c) == 0, ai_error());
-    expect_msg(c, 7, "assistant", "Also noted.", NULL);
+    expect_msg(c, 7, "assistant", "Also noted.", NULL, NULL);
     expect("a reply with two calls", ai_chat_assistant(c, calls2, "%s", "") == TLD_OK && ai_chat_len(c) == 9 &&
                                          ai_chat_calls(c) == 2, ai_error());
-    expect_msg(c, 8, "assistant", "", calls2);
+    expect_msg(c, 8, "assistant", "", calls2, NULL);
     ai_call k1 = ai_chat_call(c, 1);
     expect("its calls are the last reply's", k1.name && !strcmp(k1.name, "calc") && same(k1.args, "{\"a\":2,\"op\":\"+\",\"b\":3}"),
            k1.args);
@@ -152,14 +166,19 @@ static void history(ai_chat *c) {
     expect_earg("run while a call has no result", ai_chat_run(c) == NULL);
     expect("results", ai_chat_result(c, 0, "%s", "Perth: 25 C") == TLD_OK && ai_chat_result(c, 1, "%s", "5") == TLD_OK,
            ai_error());
-    expect_msg(c, 9, "tool", "Perth: 25 C", NULL);
+    expect_msg(c, 9, "tool", "Perth: 25 C", NULL, "weather");
+    expect_msg(c, 10, "tool", "5", NULL, "calc");
     expect("extra members are dropped, as for the model's calls",
            ai_chat_assistant(c, "[{\"name\":\"weather\",\"args\":{\"city\":\"Oslo\",\"unit\":\"C\"}}]", "%s", "") == TLD_OK &&
                ai_chat_result(c, 0, "%s", "Oslo: 2 C") == TLD_OK,
            ai_error());
-    expect_msg(c, 11, "assistant", "", "[{\"name\":\"weather\",\"args\":{\"city\":\"Oslo\"}}]");
+    expect_msg(c, 11, "assistant", "", "[{\"name\":\"weather\",\"args\":{\"city\":\"Oslo\"}}]", NULL);
+    const char *sent = sent_args(c, 11, 0);
+    expect("what is sent is what ai_chat_msg shows", same(sent, "{\"city\":\"Oslo\"}"), sent);
+    sent = sent_args(c, 1, 0);
+    expect("a reply of the model is sent as it came", same(sent, "{\"city\":\"Perth\",\"extra\":1}"), sent);
     expect("printf-style text", ai_chat_assistant(c, NULL, "%d C in %s", 2, "Oslo") == TLD_OK, ai_error());
-    expect_msg(c, 13, "assistant", "2 C in Oslo", NULL);
+    expect_msg(c, 13, "assistant", "2 C in Oslo", NULL, NULL);
 
     tld_section("a saved conversation restored");
     ai_chat *r = ai_chat_new(NULL);
@@ -169,7 +188,7 @@ static void history(ai_chat *c) {
     int differ = -1;
     for (int i = 0; i < ai_chat_len(c) && differ < 0; i++) {
         ai_msg a = ai_chat_msg(c, i), b = ai_chat_msg(r, i);
-        if (!same(a.role, b.role) || !same(a.text, b.text) || !same(a.calls, b.calls)) differ = i;
+        if (!same(a.role, b.role) || !same(a.text, b.text) || !same(a.calls, b.calls) || !same(a.tool, b.tool)) differ = i;
     }
     expect("every message the same", differ < 0, ai_fmt("message %d differs", differ));
     expect("the restored conversation goes on", ai_chat_user(r, "%s", "And Tokyo?") == TLD_OK, ai_error());
