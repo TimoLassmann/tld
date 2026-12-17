@@ -54,11 +54,13 @@ static long chars(const char *s) {
 
 enum { ENFORCED, WITHIN, NOT_ENFORCED, ERROR };
 
-/* What a reply's essay says: its length against LIMIT. */
+/* What a reply's essay says: its length against LIMIT. ERROR for no reply (NULL), with
+ * msg left empty for the caller to fill from ai_error(). */
 static int judge(const char *reply, char *msg, size_t cap) {
     tld_json_obj *p = NULL;
     const char *e = NULL;
     int r = ERROR;
+    if (!reply) return ERROR;
     if (tld_json_parse(reply, &p) == TLD_OK && tld_json_get_str(p, "essay", &e) == TLD_OK && e) {
         long n = chars(e);
         r = n == LIMIT ? ENFORCED : n < LIMIT ? WITHIN : NOT_ENFORCED;
@@ -82,8 +84,8 @@ static int once(const char *model, int hidden, long *tokens, char *msg, size_t c
     int r = ERROR;
     if (!hidden) {
         const char *j = ai_fill_dyn_with(o, &t, "Write an essay of about 150 words on the history of Rome.");
-        if (j) r = judge(j, msg, cap);
-        else if (ai_status() == AI_ESCHEMA && strstr(ai_error(), "characters, at most")) r = NOT_ENFORCED;
+        r = judge(j, msg, cap);
+        if (!j && ai_status() == AI_ESCHEMA && strstr(ai_error(), "characters, at most")) r = NOT_ENFORCED;
     } else {
         ai__begin();
         if (!ai__enter()) {
@@ -92,7 +94,7 @@ static int once(const char *model, int hidden, long *tokens, char *msg, size_t c
                                            "Answer as JSON: {\"essay\": \"<the essay>\"}", format)
                              : NULL;
             ai__leave();
-            if (c) r = judge(c, msg, cap);
+            r = judge(c, msg, cap);
             free(c);
         }
     }
@@ -107,7 +109,7 @@ static void probe(const char *model) {
     for (int hidden = 0; hidden < 2; hidden++) {
         int n[4] = {0};
         long tokens = 0;
-        char msg[300] = "";
+        char msg[1024] = ""; /* room for a status name and all of ai_error() (511) */
         for (int i = 0; i < TRIES; i++) n[once(model, hidden, &tokens, msg, sizeof msg)]++;
         printf("%-24s %-25s enforced %d, within %d, NOT enforced %d, error %d (%ld tokens)\n",
                model ? model : "(default LLM)", how[hidden], n[ENFORCED], n[WITHIN],
