@@ -17,6 +17,10 @@ of a tool.
 - The schema's `"required"` lists only the other members and is not sent when there are
   none. A `null` for an optional member counts as left out.
 
+- `examples/agent.c` has a tool with an optional argument, `forecast(city, days)`.
+- `docs/tld_card.md` covers the member kinds and bounds of `AI_STRUCT`, `opt(kind)`, tools
+  in a conversation and the calls for descriptions built at run time.
+
 Requests for structs without optional members are byte for byte as before, so cached
 replies still match.
 

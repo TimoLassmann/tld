@@ -249,6 +249,7 @@ POSIX only (macOS, Linux, other Unix); not Windows except through WSL.
 The ai module calls LLMs, decision models and embedding models through the Ollama
 server on this machine, as ordinary C functions:
 
+```c
 #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
 #define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
@@ -260,10 +261,68 @@ struct team_answer t = ai_choose(team, ticket);
 struct fix f;
 int rc = ai_fill(&f, fix, "Propose a fix for:\n%s", ticket);
 ai_vec v = ai_embed(ticket);
+```
 
 Every call that needs the server probes GET /api/version first; with no server
 every such call fails fast with AI_ENOSERVER, and the probe is retried at most
 every 5 s.
+
+The members of an AI_STRUCT are X(kind, member, "description") entries. The kinds:
+
+```text
+str num int bool        const char *, double, long, int
+strs nums ints bools    a list of them: s.m.n values at s.m.v[i], maybe none
+list(T)                 a list of struct T, an AI_STRUCT defined earlier
+opt(kind)               any kind above, which the model may leave out: s.m.set is 1
+                        when it gave a value, s.m.v is the value (else 0)
+```
+
+Up to three numbers may follow the description, min, max, max_len, 0 for no bound:
+the fewest and the most entries of a list, and the most characters of a string or of
+each string of a list (a plain string writes 0, 0 first). A reply that does not fit
+the struct is retried. A single struct inside another is not supported.
+
+```c
+#define ISSUE(X) X(str, title, "One-line summary", 0, 0, 120) \
+                 X(opt(int), line, "Line number, left out when unknown")
+AI_STRUCT(issue, ISSUE)
+#define NOTES(X) X(strs, facts, "One fact per entry", 0, 10) \
+                 X(list(issue), issues, "One entry per problem")
+AI_STRUCT(notes, NOTES)
+struct notes s;
+if (ai_fill(&s, notes, "Read this report:\n%s", "main.c:12 leaks") != TLD_OK) return 1;
+for (int i = 0; i < s.facts.n; i++) puts(s.facts.v[i]);
+for (int i = 0; i < s.issues.n; i++)
+    if (s.issues.v[i].line.set) printf("line %ld\n", s.issues.v[i].line.v);
+```
+
+In a conversation the model can call tools of the program; an AI_STRUCT holds a
+tool's arguments. Give every call its result, in order, and run the model again until
+a reply calls no tool:
+
+```c
+#define READ(X) X(str, path, "The file to read") \
+                X(opt(int), limit, "Most lines to read, default all")
+AI_STRUCT(read_args, READ)
+ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools when they help."));
+ai_chat_tool(c, "read", "Read a text file", read_args);
+ai_chat_user(c, "%s", "What is in notes.txt?");
+const char *reply;
+while ((reply = ai_chat_run(c)) && ai_chat_calls(c) > 0)
+    for (int i = 0; i < ai_chat_calls(c); i++) {
+        struct read_args a;
+        if (ai_chat_args(c, i, &a, read_args) != TLD_OK)
+            ai_chat_result(c, i, "error: %s", ai_error());
+        else
+            ai_chat_result(c, i, "%s, %ld lines: ...", a.path, a.limit.set ? a.limit.v : 99);
+    }
+if (reply) puts(reply);
+ai_chat_free(c);
+```
+
+With several tools, ai_chat_call(c, i).name says which one a call is for. Records,
+labels and tools known only at run time: ai_fill_dyn, ai_choose_dyn, ai_rate_dyn and
+ai_chat_tool_dyn, with an ai_type or ai_labels the program fills.
 
 <a id="sec-server-memory"></a>
 

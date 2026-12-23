@@ -263,7 +263,7 @@ the retrieval figures on the questions of `tests/doc/questions.tsv`.
 
 The manuals are generated from the header comments by `tools/tlddoc.c`:
 
-- [docs/tld_card.md](docs/tld_card.md): the rules of `tld.h` on one page (150 lines): the
+- [docs/tld_card.md](docs/tld_card.md): the rules of `tld.h` on one page (about 200 lines): the
   text to put in a coding agent's context, or to read first.
 - [docs/tld.md](docs/tld.md): every public function, macro and type of `tld.h`, module by
   module, with an index.
