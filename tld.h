@@ -1621,8 +1621,10 @@ TLD_API void ai_chat_free(ai_chat *c);
 
 /* ai_chat_tool(c, name, desc, T): offer the model a tool called name, described by desc,
  * whose arguments are a struct T made by AI_STRUCT. Its members, descriptions and bounds
- * become the tool's parameters, the JSON schema ai_fill sends. Every later ai_chat_run
- * sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
+ * become the tool's parameters, the JSON schema ai_fill sends. To make an argument of the
+ * tool optional, declare it with opt(kind), X(opt(int), limit, "Most lines to read"): the
+ * model may leave it out, and .set says whether it gave one (see AI_STRUCT). Every later
+ * ai_chat_run sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
  * ai_fill_dyn checks it; t is not copied and must stay valid as long as c.
  * TLD_OK, or TLD_FAIL with AI_EARG: NULL c or desc, a name that is empty, not made of
  * letters, digits, '_' and '-', or already a tool of c, or a bad t. */
@@ -1639,10 +1641,10 @@ TLD_API int ai_chat_user(ai_chat *c, const char *fmt, ...) __attribute__((format
  * ai_chat_calls(c) says how many tools the reply calls. NULL on failure, and c is then as
  * it was. A reply does not fit when it calls a tool c does not have, or when a call's
  * arguments do not fit the tool's struct (a member missing, unless it is optional, or of
- * the wrong type, a list or string outside its bounds). Such a reply is retried as ai_fill retries; when no
- * attempt fits the run fails with AI_ESCHEMA and the message names the call
- * (price.item missing or wrong type). After a successful run every call names a tool
- * of c and has arguments that fit. AI_EARG when the conversation does not end in a user
+ * the wrong type, a list or string outside its bounds). Such a reply is retried as
+ * ai_fill retries; when no attempt fits the run fails with AI_ESCHEMA and the message
+ * names the call (price.item missing or wrong type). After a successful run every call
+ * names a tool of c and has arguments that fit. AI_EARG when the conversation does not end in a user
  * message or in results, or when a call of the last reply has no result. ai_last()
  * describes the last request sent, its thinking text included. */
 TLD_API const char *ai_chat_run(ai_chat *c);
@@ -1653,8 +1655,8 @@ TLD_API int ai_chat_calls(const ai_chat *c);
 
 /* Call i (0 to ai_chat_calls(c) - 1) of the last reply: .name, the tool, and .args, its
  * arguments as compact JSON text holding exactly the tool's members, in order, without
- * the optional ones the model left out (as ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
- * on failure (AI_EARG for a bad i). */
+ * the optional ones the model left out (as ai_fill_dyn returns them). Library memory
+ * until ai_reset(); .name and .args are NULL on failure (AI_EARG for a bad i). */
 typedef struct { const char *name; const char *args; } ai_call;
 TLD_API ai_call ai_chat_call(const ai_chat *c, int i);
 
