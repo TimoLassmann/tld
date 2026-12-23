@@ -17,6 +17,12 @@ AI_STRUCT(issue, ISSUE)
 #define NOTES(X) X(strs, facts, "One fact per entry", 2, 2) X(nums, scores, "Scores", 1) X(list(issue), issues, "One entry per problem", 0, 2)
 AI_STRUCT(notes, NOTES)
 
+#define OPTS(X) X(str, path, "Path") X(opt(str), s, "S") X(opt(int), i, "I") X(opt(strs), ss, "SS", 0, 2) \
+                X(opt(list(issue)), issues, "Issues", 0, 2)
+AI_STRUCT(opts, OPTS)
+#define NOARGS(X) X(opt(str), tag, "Tag") X(opt(ints), ids, "IDs")
+AI_STRUCT(noargs, NOARGS)
+
 static const char *TICKET = "The app crashes on start since the update";
 
 static int sc_text(void)
@@ -96,6 +102,32 @@ static int sc_fill_list_dyn(void)
         ai_type t = {.name = "notes", .f = f, .n = 3};
         const char *j = ai_fill_dyn_with(AI_OPTS(.max_retries = AI_I(0)), &t, "Read: %s", TICKET);
         int ok = j != NULL;
+        ai_reset();
+        return ok ? 0 : 1;
+}
+static int sc_fill_opt(void)
+{
+        struct opts o;
+        int rc = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &o, opts, "Read: %s", TICKET);
+        int ok = rc == TLD_OK && o.path && o.s.set && o.s.v && o.i.set && o.ss.set && o.ss.v.n == 2 && o.issues.set &&
+                 o.issues.v.n == 2 && o.issues.v.v[1].title;
+        if(rc != TLD_OK && (o.path || o.s.set || o.s.v || o.i.set || o.ss.set || o.ss.v.v || o.issues.set || o.issues.v.v)) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* calls that leave optional arguments out: some, and all of them ({}) (no server) */
+static int sc_chat_opt(void)
+{
+        ai_chat *c = ai_chat_new(NULL);
+        int ok = c && ai_chat_tool(c, "read", "Read", opts) == TLD_OK && ai_chat_tool(c, "list", "List", noargs) == TLD_OK &&
+                 ai_chat_assistant(c, "[{\"name\":\"read\",\"args\":{\"path\":\"a\",\"s\":null,\"i\":3}},"
+                                      "{\"name\":\"list\",\"args\":{}}]", "%s", "") == TLD_OK;
+        struct opts o;
+        struct noargs n;
+        ok = ok && ai_chat_args(c, 0, &o, opts) == TLD_OK && ai_chat_args(c, 1, &n, noargs) == TLD_OK;
+        if(ok && (!o.path || o.s.set || o.i.v != 3 || n.tag.set || n.ids.set)) abort();
+        ok = ok && ai_chat_msg(c, 0).calls;
+        ai_chat_free(c);
         ai_reset();
         return ok ? 0 : 1;
 }
@@ -187,6 +219,8 @@ static const struct oom_scenario scenarios[] = {
         {"fill_dyn", sc_fill_dyn, "ai_fill_dyn_with (run-time ai_type)", CACHE_WARNING, 0},
         {"fill_list", sc_fill_list, "ai_fill_with, list members (AI_STRUCT)", CACHE_WARNING, 0},
         {"fill_list_dyn", sc_fill_list_dyn, "ai_fill_dyn_with, list members", CACHE_WARNING, 0},
+        {"fill_opt", sc_fill_opt, "ai_fill_with, optional members (opt)", CACHE_WARNING, 0},
+        {"chat_opt", sc_chat_opt, "tool calls that leave optional arguments out", NULL, 0},
         {"choose_dyn", sc_choose_dyn, "ai_choose_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"rate_dyn", sc_rate_dyn, "ai_rate_dyn (run-time ai_labels)", CACHE_WARNING, 0},
         {"embed", sc_embed, "ai_embed_all", CACHE_WARNING, 0},

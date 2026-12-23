@@ -1,5 +1,29 @@
 # Changelog
 
+## Optional members (unreleased)
+
+A member of an `AI_STRUCT` can be one the model may leave out, mostly for the arguments
+of a tool.
+
+### Added
+
+- `opt(kind)` in `AI_STRUCT`, for every kind, lists and `list(T)` included, with the same
+  bounds: `X(opt(int), offset, "Line to start from")`. The member is a struct of `.set`
+  (1 when the model gave a value) and `.v` (the value, else 0), so a value left out
+  differs from 0, `""` and an empty list. `opt(int)` is an `ai_i`, `opt(num)` an `ai_f`.
+- `ai_s` and `ai_b`, the types of `opt(str)` and `opt(bool)`.
+- `ai_field.opt` for descriptions built at run time. JSON results (`ai_fill_dyn`,
+  `ai_call.args`, `ai_msg.calls`) do not hold a member that was left out.
+- The schema's `"required"` lists only the other members and is not sent when there are
+  none. A `null` for an optional member counts as left out.
+
+- `examples/agent.c` has a tool with an optional argument, `forecast(city, days)`.
+- `docs/tld_card.md` covers the member kinds and bounds of `AI_STRUCT`, `opt(kind)`, tools
+  in a conversation and the calls for descriptions built at run time.
+
+Requests for structs without optional members are byte for byte as before, so cached
+replies still match.
+
 ## Reading and building a conversation (unreleased)
 
 A program can read the messages of a conversation back and add replies of the model

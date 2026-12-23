@@ -10,6 +10,10 @@ AI_STRUCT(fix, FIX)
 #define NOTES(X) X(strs, facts, "Facts", 1, 3, 100) X(str, t, "T", 0, 0, 20) X(nums, xs, "X", 2) X(ints, ns, "N", 0, 4) X(bools, bs, "B") \
                  X(list(fix), fixes, "Fixes", 0, 2)
 AI_STRUCT(notes, NOTES)
+#define OPTS(X) X(opt(str), s, "S", 0, 0, 9) X(opt(num), x, "X") X(opt(int), i, "I") X(opt(bool), b, "B")       \
+                X(opt(strs), ss, "SS", 1, 3, 9) X(opt(nums), xs, "XS") X(opt(ints), is, "IS") X(opt(bools), bs, "BS") \
+                X(opt(list(fix)), fixes, "Fixes", 0, 2)
+AI_STRUCT(opts, OPTS)
 
 int compile_use(void) {
     float a[3] = {1, 0, 0}, b[6] = {1, 0, 0, 0, 1, 0};
@@ -36,6 +40,15 @@ int compile_use(void) {
     if (ai_fill(&nt, notes, "%s", "x") == TLD_OK || nt.facts.n || nt.facts.v || nt.xs.v || nt.ns.v ||
         nt.bs.v || nt.fixes.n || nt.fixes.v || fl.n)
         return 1;
+    struct opts op;
+    if (ai_fill(&op, opts, "%s", "x") == TLD_OK || op.s.set || op.x.set || op.i.set || op.b.set || op.ss.set ||
+        op.xs.set || op.is.set || op.bs.set || op.fixes.set || op.fixes.v.v)
+        return 1;
+    ai_i whole = op.i; /* the types a program can name */
+    ai_f real = op.x;
+    ai_s text = op.s;
+    ai_b flag = op.b;
+    if (whole.set || real.set || text.v || flag.v) return 1;
     const ai_info *li = ai_last();
     if (team_count != 2 || strcmp(team_name(blue), "blue") || team_name(2)[0] || team_name(-1)[0]) return 1;
     if (size_count != 2 || strcmp(size_name(z.level), "small")) return 1;

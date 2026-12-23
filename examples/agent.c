@@ -23,6 +23,13 @@
 #define WEATHER_ARGS(X) X(str, city, "The city name")
 AI_STRUCT(weather, WEATHER_ARGS)
 
+/* days is optional: the model leaves it out when the user names no number, and the
+ * program then uses its default (a.days.set is 0) */
+#define FORECAST_ARGS(X)                                   \
+    X(str,      city, "The city name")                     \
+    X(opt(int), days, "How many days, 1 to 5; leave out when the user names no number")
+AI_STRUCT(forecast, FORECAST_ARGS)
+
 #define CALC_ARGS(X)                                       \
     X(num, a,  "The first number")                         \
     X(str, op, "One of + - * /")                           \
@@ -53,6 +60,26 @@ static void tool_weather(const char *city, char *out, size_t n) {
         }
     snprintf(out, n, "error: no weather data for \"%s\" (known: Perth, London, Tokyo)",
              city ? city : "");
+}
+
+static void tool_forecast(const char *city, long days, char *out, size_t n) {
+    static const struct { const char *city, *day[5]; } F[] = {
+        {"Perth", {"25 C, sunny", "27 C, sunny", "31 C, hot", "29 C, windy", "24 C, cloudy"}},
+        {"London", {"8 C, rain", "9 C, drizzle", "7 C, fog", "10 C, cloudy", "11 C, sunny spells"}},
+        {"Tokyo", {"14 C, clear", "13 C, cloudy", "12 C, rain", "15 C, clear", "16 C, clear"}},
+    };
+    if (days < 1 || days > 5) {
+        snprintf(out, n, "error: days must be 1 to 5, not %ld", days);
+        return;
+    }
+    for (size_t i = 0; i < sizeof F / sizeof F[0]; i++)
+        if (city && !strcmp(city, F[i].city)) {
+            size_t k = 0;
+            for (long d = 0; d < days && k < n; d++)
+                k += (size_t)snprintf(out + k, n - k, "%sday %ld: %s", d ? "; " : "", d + 1, F[i].day[d]);
+            return;
+        }
+    snprintf(out, n, "error: no forecast for \"%s\" (known: Perth, London, Tokyo)", city ? city : "");
 }
 
 static void tool_calc(double a, const char *op, double b, char *out, size_t n) {
@@ -106,6 +133,10 @@ static int run_call(ai_chat *c, int i) {
         struct weather a;
         if (ai_chat_args(c, i, &a, weather)) return ai_chat_result(c, i, "error: %s", ai_error());
         tool_weather(a.city, result, sizeof result);
+    } else if (!strcmp(call.name, "forecast")) {
+        struct forecast a;
+        if (ai_chat_args(c, i, &a, forecast)) return ai_chat_result(c, i, "error: %s", ai_error());
+        tool_forecast(a.city, a.days.set ? a.days.v : 3, result, sizeof result);
     } else if (!strcmp(call.name, "calc")) {
         struct calc a;
         if (ai_chat_args(c, i, &a, calc)) return ai_chat_result(c, i, "error: %s", ai_error());
@@ -159,8 +190,8 @@ done:
 
 static void usage(FILE *f, const char *prog) {
     fprintf(f, "Usage: %s [-h] [-v] [-n STEPS] [MESSAGE...]\n\n"
-               "A chatbot with dummy tools (weather, calc, contact, email). The LLM calls\n"
-               "the tools itself (native tool calling); the results go back to it, and it\n"
+               "A chatbot with dummy tools (weather, forecast, calc, contact, email). The LLM\n"
+               "calls the tools itself (native tool calling); the results go back to it, and it\n"
                "answers or asks you in plain text.\n"
                "With MESSAGE it answers that one message; without, it reads one message\n"
                "per line from stdin until /bye, /exit or end of input.\n\n"
@@ -173,10 +204,12 @@ static void usage(FILE *f, const char *prog) {
 }
 
 /* The tools: what the model is told about each, and what is real behind it. */
-enum { T_WEATHER, T_CALC, T_CONTACT, T_EMAIL, T_COUNT };
+enum { T_WEATHER, T_FORECAST, T_CALC, T_CONTACT, T_EMAIL, T_COUNT };
 static const struct { const char *name, *desc, *behind; } TOOL[T_COUNT] = {
     [T_WEATHER] = {"weather", "Look up the current weather in a city",
                    "mock  canned weather for Perth, London and Tokyo"},
+    [T_FORECAST] = {"forecast", "Look up the weather forecast for a city for the coming days",
+                    "mock  canned forecasts, 3 days unless the model says how many"},
     [T_CALC]    = {"calc", "Do arithmetic on two numbers",
                    "real  + - * / on two numbers"},
     [T_CONTACT] = {"contact", "Look up a person's email address by name",
@@ -188,6 +221,7 @@ static const struct { const char *name, *desc, *behind; } TOOL[T_COUNT] = {
 /* Adds the tools to c. TLD_OK or TLD_FAIL. */
 static int add_tools(ai_chat *c) {
     if (ai_chat_tool(c, TOOL[T_WEATHER].name, TOOL[T_WEATHER].desc, weather) ||
+        ai_chat_tool(c, TOOL[T_FORECAST].name, TOOL[T_FORECAST].desc, forecast) ||
         ai_chat_tool(c, TOOL[T_CALC].name, TOOL[T_CALC].desc, calc) ||
         ai_chat_tool(c, TOOL[T_CONTACT].name, TOOL[T_CONTACT].desc, contact) ||
         ai_chat_tool(c, TOOL[T_EMAIL].name, TOOL[T_EMAIL].desc, email))

@@ -162,21 +162,72 @@
  *   The ai module calls LLMs, decision models and embedding models through the Ollama
  *   server on this machine, as ordinary C functions:
  *
- *   #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
- *   AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
- *   #define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
- *   AI_STRUCT(fix, FIX)
- *   const char *ticket = "The app crashes on start and I want my money back.";
- *   const char *s = ai_text("Summarise:\n%s", ticket);
- *   double p = ai_yesno("Is a refund being requested?", ticket);
- *   struct team_answer t = ai_choose(team, ticket);
- *   struct fix f;
- *   int rc = ai_fill(&f, fix, "Propose a fix for:\n%s", ticket);
- *   ai_vec v = ai_embed(ticket);
+ *     #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
+ *     AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
+ *     #define FIX(X) X(str, title, "One-line summary") X(num, risk, "Risk 0 to 1")
+ *     AI_STRUCT(fix, FIX)
+ *     const char *ticket = "The app crashes on start and I want my money back.";
+ *     const char *s = ai_text("Summarise:\n%s", ticket);
+ *     double p = ai_yesno("Is a refund being requested?", ticket);
+ *     struct team_answer t = ai_choose(team, ticket);
+ *     struct fix f;
+ *     int rc = ai_fill(&f, fix, "Propose a fix for:\n%s", ticket);
+ *     ai_vec v = ai_embed(ticket);
  *
  *   Every call that needs the server probes GET /api/version first; with no server
  *   every such call fails fast with AI_ENOSERVER, and the probe is retried at most
  *   every 5 s.
+ *
+ *   The members of an AI_STRUCT are X(kind, member, "description") entries. The kinds:
+ *
+ *     str num int bool        const char *, double, long, int
+ *     strs nums ints bools    a list of them: s.m.n values at s.m.v[i], maybe none
+ *     list(T)                 a list of struct T, an AI_STRUCT defined earlier
+ *     opt(kind)               any kind above, which the model may leave out: s.m.set is 1
+ *                             when it gave a value, s.m.v is the value (else 0)
+ *
+ *   Up to three numbers may follow the description, min, max, max_len, 0 for no bound:
+ *   the fewest and the most entries of a list, and the most characters of a string or of
+ *   each string of a list (a plain string writes 0, 0 first). A reply that does not fit
+ *   the struct is retried. A single struct inside another is not supported.
+ *
+ *   #define ISSUE(X) X(str, title, "One-line summary", 0, 0, 120) \
+ *                    X(opt(int), line, "Line number, left out when unknown")
+ *   AI_STRUCT(issue, ISSUE)
+ *   #define NOTES(X) X(strs, facts, "One fact per entry", 0, 10) \
+ *                    X(list(issue), issues, "One entry per problem")
+ *   AI_STRUCT(notes, NOTES)
+ *   struct notes s;
+ *   if (ai_fill(&s, notes, "Read this report:\n%s", "main.c:12 leaks") != TLD_OK) return 1;
+ *   for (int i = 0; i < s.facts.n; i++) puts(s.facts.v[i]);
+ *   for (int i = 0; i < s.issues.n; i++)
+ *       if (s.issues.v[i].line.set) printf("line %ld\n", s.issues.v[i].line.v);
+ *
+ *   In a conversation the model can call tools of the program; an AI_STRUCT holds a
+ *   tool's arguments. Give every call its result, in order, and run the model again until
+ *   a reply calls no tool:
+ *
+ *   #define READ(X) X(str, path, "The file to read") \
+ *                   X(opt(int), limit, "Most lines to read, default all")
+ *   AI_STRUCT(read_args, READ)
+ *   ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools when they help."));
+ *   ai_chat_tool(c, "read", "Read a text file", read_args);
+ *   ai_chat_user(c, "%s", "What is in notes.txt?");
+ *   const char *reply;
+ *   while ((reply = ai_chat_run(c)) && ai_chat_calls(c) > 0)
+ *       for (int i = 0; i < ai_chat_calls(c); i++) {
+ *           struct read_args a;
+ *           if (ai_chat_args(c, i, &a, read_args) != TLD_OK)
+ *               ai_chat_result(c, i, "error: %s", ai_error());
+ *           else
+ *               ai_chat_result(c, i, "%s, %ld lines: ...", a.path, a.limit.set ? a.limit.v : 99);
+ *       }
+ *   if (reply) puts(reply);
+ *   ai_chat_free(c);
+ *
+ *   With several tools, ai_chat_call(c, i).name says which one a call is for. Records,
+ *   labels and tools known only at run time: ai_fill_dyn, ai_choose_dyn, ai_rate_dyn and
+ *   ai_chat_tool_dyn, with an ai_type or ai_labels the program fills.
  *
  * SERVER MEMORY
  *   On a machine that can hold only one model, start Ollama with
@@ -1094,7 +1145,8 @@ enum {
 /* ---- ai: options ------------------------------------------------------------------- */
 
 /* Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so an
- * unset field differs from 0. Write AI_F(0.2) and AI_I(7). */
+ * unset field differs from 0. Write AI_F(0.2) and AI_I(7). An optional member of an
+ * AI_STRUCT, opt(num) or opt(int), has these types too. */
 typedef struct { int set; double v; } ai_f;   /* optional double: unset is not 0 */
 typedef struct { int set; long   v; } ai_i;   /* optional integer */
 #define AI_F(x) ((ai_f){1, (x)})
@@ -1216,7 +1268,9 @@ TLD_API int    ai_nearest(ai_vec q, ai_vecs m, int k, int *idx, double *score);
  * record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_type
  * in a constant; leave it 0. min and max bound the number of entries of a list, 0
  * meaning no bound (see AI_STRUCT). max_len bounds the number of characters of a
- * string, or of each string of a list of strings, 0 meaning no bound (see AI_STRUCT). */
+ * string, or of each string of a list of strings, 0 meaning no bound (see AI_STRUCT).
+ * opt set makes a member of any kind, also a list, one the model may leave out: opt(kind)
+ * in an AI_STRUCT. */
 typedef enum { AI_T_str, AI_T_num, AI_T_int, AI_T_bool, AI_T_rec } ai_kind;
 typedef struct ai_type ai_type;
 typedef struct {
@@ -1226,6 +1280,7 @@ typedef struct {
     const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
     int min, max;                     /* a list: fewest and most entries, 0 = no bound */
     int max_len;                      /* a string: most characters, 0 = no bound */
+    int opt;                          /* 1 = the model may leave the member out */
 } ai_field;
 struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
@@ -1246,24 +1301,45 @@ typedef struct { int n; const double *v; } ai_nums;
 typedef struct { int n; const long *v; } ai_ints;
 typedef struct { int n; const int *v; } ai_bools;
 
+/* The optional strings and booleans of an AI_STRUCT, opt(str) and opt(bool), beside ai_f
+ * for opt(num) and ai_i for opt(int): .set is 1 when the model gave a value, .v; else
+ * both are 0 (.v NULL for a string). */
+typedef struct { int set; const char *v; } ai_s;
+typedef struct { int set; int v; } ai_b;
+
 /* The kind of an AI_STRUCT entry is pasted onto AI__CT_ (the member's C type) and
- * AI__K_ (its ai_kind, whether it is a list, and the function that gives the record of
- * a list element). list(T) leaves (T) behind the pasted name, which makes it the call
- * of a macro: AI__CT_list(T) and AI__K_list(T). */
+ * AI__K_ (its ai_kind, whether it is a list, the function that gives the record of a
+ * list element, and whether it is optional). list(T) leaves (T) behind the pasted name,
+ * which makes it the call of a macro: AI__CT_list(T) and AI__K_list(T). opt(K) does the
+ * same: AI__CT_opt(K) is the member's C type, pasted from AI__OT_ and K, and AI__K_opt(K)
+ * is K's AI__K_ with the last value 1. */
 #define AI__CT_strs    ai_strs
 #define AI__CT_nums    ai_nums
 #define AI__CT_ints    ai_ints
 #define AI__CT_bools   ai_bools
 #define AI__CT_list(T) struct T##_list
-#define AI__K_str      AI_T_str, 0, 0
-#define AI__K_num      AI_T_num, 0, 0
-#define AI__K_int      AI_T_int, 0, 0
-#define AI__K_bool     AI_T_bool, 0, 0
-#define AI__K_strs     AI_T_str, 1, 0
-#define AI__K_nums     AI_T_num, 1, 0
-#define AI__K_ints     AI_T_int, 1, 0
-#define AI__K_bools    AI_T_bool, 1, 0
-#define AI__K_list(T)  AI_T_rec, 1, T##__type
+#define AI__CT_opt(K)  AI__OT_##K
+#define AI__OT_str     ai_s
+#define AI__OT_num     ai_f
+#define AI__OT_int     ai_i
+#define AI__OT_bool    ai_b
+#define AI__OT_strs    struct { int set; ai_strs v; }
+#define AI__OT_nums    struct { int set; ai_nums v; }
+#define AI__OT_ints    struct { int set; ai_ints v; }
+#define AI__OT_bools   struct { int set; ai_bools v; }
+#define AI__OT_list(T) struct { int set; struct T##_list v; }
+#define AI__K_str      AI_T_str, 0, 0, 0
+#define AI__K_num      AI_T_num, 0, 0, 0
+#define AI__K_int      AI_T_int, 0, 0, 0
+#define AI__K_bool     AI_T_bool, 0, 0, 0
+#define AI__K_strs     AI_T_str, 1, 0, 0
+#define AI__K_nums     AI_T_num, 1, 0, 0
+#define AI__K_ints     AI_T_int, 1, 0, 0
+#define AI__K_bools    AI_T_bool, 1, 0, 0
+#define AI__K_list(T)  AI_T_rec, 1, T##__type, 0
+#define AI__K_opt(K)   AI__K_OPT(AI__K_##K)
+#define AI__K_OPT(...) AI__K_OPT1(__VA_ARGS__)
+#define AI__K_OPT1(k, l, fn, o) k, l, fn, 1
 #define AI__DECL(t, n, ...)  AI__CT_##t n;
 /* An entry's arguments after the member are the description and, optionally, min, max
  * and max_len: four zeros are added behind them and the first four taken, so what is
@@ -1271,10 +1347,10 @@ typedef struct { int n; const int *v; } ai_bools;
  * when the program is compiled. */
 #define AI__FIELD(t, n, ...) AI__FIELD1(#n, offsetof(S, n), AI__K_##t, __VA_ARGS__, 0, 0, 0, 0)
 #define AI__FIELD1(name, off, ...) AI__FIELD2(name, off, __VA_ARGS__)
-#define AI__FIELD2(name, off, k, l, fn, d, mn, mx, ml, ...) { name, k, off, d, l, NULL, fn, mn, mx, ml },
+#define AI__FIELD2(name, off, k, l, fn, o, d, mn, mx, ml, ...) { name, k, off, d, l, NULL, fn, mn, mx, ml, o },
 #define AI__BOUND(t, n, ...) AI__BOUND1(#n, AI__K_##t, __VA_ARGS__, 0, 0, 0, 0)
 #define AI__BOUND1(name, ...) AI__BOUND2(name, __VA_ARGS__)
-#define AI__BOUND2(name, k, l, fn, d, mn, mx, ml, ...)                                    \
+#define AI__BOUND2(name, k, l, fn, o, d, mn, mx, ml, ...)                                 \
     _Static_assert((l) || (!(mn) && !(mx)), "AI_STRUCT: min and max are for lists: " name); \
     _Static_assert((mn) >= 0 && (mx) >= 0 && (!(mx) || (mn) <= (mx)),                     \
                    "AI_STRUCT: list bounds need 0 <= min <= max: " name);                 \
@@ -1344,6 +1420,29 @@ typedef struct { int n; const int *v; } ai_bools;
  *   struct card c;
  *   if (ai_fill(&c, card, "Title and tags for:\n%s", "The app crashes on start") == TLD_OK)
  *       printf("%s (%d tags)\n", c.title, c.tags.n);
+ *
+ * opt(kind) makes a member optional: the model may leave it out. kind is any kind above,
+ * lists included, with the same bounds, which hold when the member is given. The member
+ * is then a struct of .set, 1 when the model gave a value, and .v, the value, of the type
+ * the kind has without opt; when it was left out both are 0 (NULL, an empty list). So a
+ * value left out differs from 0, "" and an empty list given as the answer. opt(str) is an
+ * ai_s, opt(num) an ai_f, opt(int) an ai_i and opt(bool) an ai_b.
+ *
+ *   #define READ(X) X(str, path, "Path of the file to read")                       \
+ *                   X(opt(int), offset, "Line to start from, the first line is 1") \
+ *                   X(opt(strs), tags, "Tags to filter by", 0, 5)
+ *   AI_STRUCT(read_args, READ)  // struct read_args { const char *path; ai_i offset; ... };
+ *   struct read_args a;
+ *   if (ai_fill(&a, read_args, "Arguments to read %s", "notes.txt") == TLD_OK) {
+ *       long first = a.offset.set ? a.offset.v : 1;
+ *       printf("%s from line %ld\n", a.path, first);
+ *       for (int i = 0; i < a.tags.v.n; i++) puts(a.tags.v.v[i]);
+ *   }
+ *
+ * The schema lists only the other members as "required". A null for an optional member
+ * counts as left out, since models write it to say so; any other value of the wrong type
+ * does not fit and is retried. Mostly useful for the arguments of a tool (ai_chat_tool),
+ * where the program has a default. Say in the description what leaving it out means.
  */
 #define AI_STRUCT(name, FIELDS)                                               \
     struct name { FIELDS(AI__DECL) };                                         \
@@ -1466,7 +1565,8 @@ typedef struct { int n; const int *v; } ai_bools;
  * the program filled (size and each off are ignored); the result is the reply, checked
  * against t, as compact JSON text: one object with exactly t's members, in t's order,
  * typed as declared (str a string, num a number, int an integer, bool true/false; a
- * list member an array of them, or of objects for a list of records).
+ * list member an array of them, or of objects for a list of records). A member with .opt
+ * set that the model left out, or gave as null, is not in the object.
  * Library memory until ai_reset(); NULL on failure. The text can be passed on as the
  * state of a decision, which sends it as JSON. Retries as ai_fill does.
  *
@@ -1572,8 +1672,10 @@ TLD_API void ai_chat_free(ai_chat *c);
 
 /* ai_chat_tool(c, name, desc, T): offer the model a tool called name, described by desc,
  * whose arguments are a struct T made by AI_STRUCT. Its members, descriptions and bounds
- * become the tool's parameters, the JSON schema ai_fill sends. Every later ai_chat_run
- * sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
+ * become the tool's parameters, the JSON schema ai_fill sends. To make an argument of the
+ * tool optional, declare it with opt(kind), X(opt(int), limit, "Most lines to read"): the
+ * model may leave it out, and .set says whether it gave one (see AI_STRUCT). Every later
+ * ai_chat_run sends the tools. ai_chat_tool_dyn takes an ai_type built at run time, checked as
  * ai_fill_dyn checks it; t is not copied and must stay valid as long as c.
  * TLD_OK, or TLD_FAIL with AI_EARG: NULL c or desc, a name that is empty, not made of
  * letters, digits, '_' and '-', or already a tool of c, or a bad t. */
@@ -1589,11 +1691,11 @@ TLD_API int ai_chat_user(ai_chat *c, const char *fmt, ...) __attribute__((format
  * memory until ai_reset(): the answer, or the text that came with tool calls (often "").
  * ai_chat_calls(c) says how many tools the reply calls. NULL on failure, and c is then as
  * it was. A reply does not fit when it calls a tool c does not have, or when a call's
- * arguments do not fit the tool's struct (a member missing or of the wrong type, a list
- * or string outside its bounds). Such a reply is retried as ai_fill retries; when no
- * attempt fits the run fails with AI_ESCHEMA and the message names the call
- * (price.item missing or wrong type). After a successful run every call names a tool
- * of c and has arguments that fit. AI_EARG when the conversation does not end in a user
+ * arguments do not fit the tool's struct (a member missing, unless it is optional, or of
+ * the wrong type, a list or string outside its bounds). Such a reply is retried as
+ * ai_fill retries; when no attempt fits the run fails with AI_ESCHEMA and the message
+ * names the call (price.item missing or wrong type). After a successful run every call
+ * names a tool of c and has arguments that fit. AI_EARG when the conversation does not end in a user
  * message or in results, or when a call of the last reply has no result. ai_last()
  * describes the last request sent, its thinking text included. */
 TLD_API const char *ai_chat_run(ai_chat *c);
@@ -1603,9 +1705,9 @@ TLD_API const char *ai_chat_run(ai_chat *c);
 TLD_API int ai_chat_calls(const ai_chat *c);
 
 /* Call i (0 to ai_chat_calls(c) - 1) of the last reply: .name, the tool, and .args, its
- * arguments as compact JSON text holding exactly the tool's members, in order (as
- * ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
- * on failure (AI_EARG for a bad i). */
+ * arguments as compact JSON text holding exactly the tool's members, in order, without
+ * the optional ones the model left out (as ai_fill_dyn returns them). Library memory
+ * until ai_reset(); .name and .args are NULL on failure (AI_EARG for a bad i). */
 typedef struct { const char *name; const char *args; } ai_call;
 TLD_API ai_call ai_chat_call(const ai_chat *c, int i);
 
@@ -7549,6 +7651,8 @@ static tld_json_obj *ai__schema_field(const ai_field *f) {
     return p;
 }
 
+/* The schema of a record. "required" names the members that are not optional, and is left
+ * out when there are none. */
 static tld_json_obj *ai__schema(const ai_type *t) {
     tld_json_obj *s = NULL, *props = NULL;
     tld_json_arr *req = NULL;
@@ -7558,7 +7662,7 @@ static tld_json_obj *ai__schema(const ai_type *t) {
         tld_json_obj *p = ai__schema_field(&t->f[i]);
         if (!p) rc = -1;
         if (!rc) rc = ai__put(&props, TLD_JOBJ(t->f[i].name, p));
-        if (!rc) rc = ai__push(&req, TLD_JSTR(NULL, t->f[i].name));
+        if (!rc && !t->f[i].opt) rc = ai__push(&req, TLD_JSTR(NULL, t->f[i].name));
     }
     if (!rc) {
         rc = ai__put(&s, TLD_JOBJ("properties", props));
@@ -7769,9 +7873,18 @@ static int ai__unpack_list(const ai_field *f, const tld_json_val *v, void *dst,
     return rc;
 }
 
+/* Where .v is in an optional member, after .set: the member types of opt(kind). */
+static size_t ai__opt_v(const ai_field *f) {
+    typedef struct { int set; ai_strs v; } list; /* every list type is laid out as ai_strs */
+    static const size_t off[] = {offsetof(ai_s, v), offsetof(ai_f, v), offsetof(ai_i, v),
+                                 offsetof(ai_b, v)};
+    return f->list ? offsetof(list, v) : off[f->kind];
+}
+
 /* Check the object j against t; up is its place, for messages. With out (t->size zeroed
  * bytes), write the members into it. Without out, set *jo to a new object holding
- * exactly t's members, in t's order (the caller frees it). 0 or -1. */
+ * exactly t's members, in t's order (the caller frees it). An optional member that is
+ * missing or null stays zeroed, or is not in the new object. 0 or -1. */
 static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json_obj **jo,
                           ai__bag *bag, const ai__at *up) {
     tld_json_obj *res = NULL;
@@ -7781,12 +7894,21 @@ static int ai__unpack_rec(const ai_type *t, tld_json_obj *j, void *out, tld_json
         void *dst = out ? (char *)out + f->off : NULL;
         tld_json_val *v = NULL;
         const ai__at at = {.up = up, .name = f->name};
-        if (tld__json_path_resolve(j, f->name, &v) != TLD_OK || !v) rc = 1;
+        int found = tld__json_path_resolve(j, f->name, &v) == TLD_OK && v;
+        if (f->opt) {
+            if (!found || v->type == TLD_JSON_NULL) continue;
+            if (dst) {
+                *(int *)dst = 1; /* .set */
+                dst = (char *)dst + ai__opt_v(f);
+            }
+        }
+        if (!found) rc = 1;
         else if (f->list) rc = ai__unpack_list(f, v, dst, &res, bag, &at);
         else if (!(rc = ai__scalar(f->kind, v, dst, bag, &res, NULL, f->name)))
             rc = ai__too_long(f, v, &at);
-        if (rc > 0) rc = ai__fail_at(&at, " missing or wrong type");
+        if (rc > 0) rc = ai__fail_at(&at, f->opt ? " has the wrong type" : " missing or wrong type");
     }
+    if (!rc && !out && !res && tld_json_obj_alloc(&res) != TLD_OK) rc = ai__nomem(); /* {} */
     if (rc) tld_json_obj_free(res);
     else if (!out) *jo = res;
     return rc;

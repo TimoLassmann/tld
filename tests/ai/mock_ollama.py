@@ -4,6 +4,7 @@ is not a model, and it never talks to a real Ollama.
 
     mock_ollama.py PORT [CONFIDENCE] [--chunked] [--slow S] [--fail-first PATH:N]
                    [--misfit-first N] [--tool-misfit N] [--tool-unknown N]
+                   [--required-only]
 
 A /api/chat request with "tools" is answered as a model that uses them: when the last
 message is the user's, it calls every offered tool once, in order, with canned arguments
@@ -32,6 +33,8 @@ ap.add_argument("--tool-misfit", type=int, default=0,
                 help="the first N replies that call tools give every call empty arguments {}")
 ap.add_argument("--tool-unknown", type=int, default=0,
                 help="the first N replies that call tools name a tool that was not offered")
+ap.add_argument("--required-only", action="store_true",
+                help="leave out every member that a schema does not list as required")
 args = ap.parse_args()
 
 CLOUD_HOST = "https://ollama.com:443"
@@ -93,7 +96,8 @@ def fake(schema, n, empty=False):
         if p["type"] == "string":
             return text(f"mock {k}", p)
         return {"number": 0.5 if n == 1 else 0.1, "integer": 1, "boolean": True}[p["type"]]
-    return {k: value(k, p) for k, p in schema.get("properties", {}).items()}
+    return {k: value(k, p) for k, p in schema.get("properties", {}).items()
+            if not args.required_only or k in schema.get("required", [])}
 
 
 class H(BaseHTTPRequestHandler):
