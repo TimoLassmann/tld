@@ -41,7 +41,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [ai: program-set defaults](#mod-ai-program-set-defaults): 3 symbols
 - [ai: plain calls](#mod-ai-plain-calls): 4 symbols
 - [ai: embeddings](#mod-ai-embeddings): 9 symbols
-- [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 10 symbols
+- [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 12 symbols
 - [ai: decisions: pick one label](#mod-ai-decisions-pick-one-label): 1 symbol
 - [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale): 1 symbol
 - [ai: the calls a program makes](#mod-ai-the-calls-a-program-makes): 6 symbols
@@ -1435,7 +1435,8 @@ typedef struct { int set; long   v; } ai_i;   /* optional integer */
 ```
 
 Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so an
-unset field differs from 0. Write AI_F(0.2) and AI_I(7).
+unset field differs from 0. Write AI_F(0.2) and AI_I(7). An optional member of an
+AI_STRUCT, opt(num) or opt(int), has these types too.
 
 <a id="ai_opts"></a>
 
@@ -1647,6 +1648,7 @@ typedef struct {
     const ai_type *(*of_fn)(void);    /* set by AI_STRUCT instead of .of */
     int min, max;                     /* a list: fewest and most entries, 0 = no bound */
     int max_len;                      /* a string: most characters, 0 = no bound */
+    int opt;                          /* 1 = the model may leave the member out */
 } ai_field;
 struct ai_type { const char *name; size_t size; const ai_field *f; int n; };
 typedef struct { const char *name; const char *desc; } ai_label;
@@ -1666,6 +1668,8 @@ record's ai_type. of_fn is for AI_STRUCT, which cannot name another record's ai_
 in a constant; leave it 0. min and max bound the number of entries of a list, 0
 meaning no bound (see AI_STRUCT). max_len bounds the number of characters of a
 string, or of each string of a list of strings, 0 meaning no bound (see AI_STRUCT).
+opt set makes a member of any kind, also a list, one the model may leave out: opt(kind)
+in an AI_STRUCT.
 
 <a id="ai_strs"></a><a id="ai_nums"></a><a id="ai_ints"></a><a id="ai_bools"></a>
 
@@ -1680,6 +1684,19 @@ typedef struct { int n; const int *v; } ai_bools;
 
 The list members of an AI_STRUCT: n values at v, v NULL when n is 0. Library memory
 until ai_reset(), like the strings; never free them.
+
+<a id="ai_s"></a><a id="ai_b"></a>
+
+### `ai_s`, `ai_b`
+
+```c
+typedef struct { int set; const char *v; } ai_s;
+typedef struct { int set; int v; } ai_b;
+```
+
+The optional strings and booleans of an AI_STRUCT, opt(str) and opt(bool), beside ai_f
+for opt(num) and ai_i for opt(int): .set is 1 when the model gave a value, .v; else
+both are 0 (.v NULL for a string).
 
 <a id="AI_STRUCT"></a>
 
@@ -1760,6 +1777,31 @@ struct card c;
 if (ai_fill(&c, card, "Title and tags for:\n%s", "The app crashes on start") == TLD_OK)
     printf("%s (%d tags)\n", c.title, c.tags.n);
 ```
+
+opt(kind) makes a member optional: the model may leave it out. kind is any kind above,
+lists included, with the same bounds, which hold when the member is given. The member
+is then a struct of .set, 1 when the model gave a value, and .v, the value, of the type
+the kind has without opt; when it was left out both are 0 (NULL, an empty list). So a
+value left out differs from 0, "" and an empty list given as the answer. opt(str) is an
+ai_s, opt(num) an ai_f, opt(int) an ai_i and opt(bool) an ai_b.
+
+```c
+#define READ(X) X(str, path, "Path of the file to read")                       \
+                X(opt(int), offset, "Line to start from, the first line is 1") \
+                X(opt(strs), tags, "Tags to filter by", 0, 5)
+AI_STRUCT(read_args, READ)  // struct read_args { const char *path; ai_i offset; ... };
+struct read_args a;
+if (ai_fill(&a, read_args, "Arguments to read %s", "notes.txt") == TLD_OK) {
+    long first = a.offset.set ? a.offset.v : 1;
+    printf("%s from line %ld\n", a.path, first);
+    for (int i = 0; i < a.tags.v.n; i++) puts(a.tags.v.v[i]);
+}
+```
+
+The schema lists only the other members as "required". A null for an optional member
+counts as left out, since models write it to say so; any other value of the wrong type
+does not fit and is retried. Mostly useful for the arguments of a tool (ai_chat_tool),
+where the program has a default. Say in the description what leaving it out means.
 
 <a id="mod-ai-decisions-pick-one-label"></a>
 
@@ -1883,7 +1925,8 @@ ai_fill_dyn(t, fmt, ...): ai_fill for a record described at run time. t is an ai
 the program filled (size and each off are ignored); the result is the reply, checked
 against t, as compact JSON text: one object with exactly t's members, in t's order,
 typed as declared (str a string, num a number, int an integer, bool true/false; a
-list member an array of them, or of objects for a list of records).
+list member an array of them, or of objects for a list of records). A member with .opt
+set that the model left out, or gave as null, is not in the object.
 Library memory until ai_reset(); NULL on failure. The text can be passed on as the
 state of a decision, which sends it as JSON. Retries as ai_fill does.
 
@@ -2076,8 +2119,8 @@ Send the conversation to the model and add its reply. Returns the reply's text, 
 memory until ai_reset(): the answer, or the text that came with tool calls (often "").
 ai_chat_calls(c) says how many tools the reply calls. NULL on failure, and c is then as
 it was. A reply does not fit when it calls a tool c does not have, or when a call's
-arguments do not fit the tool's struct (a member missing or of the wrong type, a list
-or string outside its bounds). Such a reply is retried as ai_fill retries; when no
+arguments do not fit the tool's struct (a member missing, unless it is optional, or of
+the wrong type, a list or string outside its bounds). Such a reply is retried as ai_fill retries; when no
 attempt fits the run fails with AI_ESCHEMA and the message names the call
 (price.item missing or wrong type). After a successful run every call names a tool
 of c and has arguments that fit. AI_EARG when the conversation does not end in a user
@@ -2105,8 +2148,8 @@ ai_call ai_chat_call(const ai_chat *c, int i);
 ```
 
 Call i (0 to ai_chat_calls(c) - 1) of the last reply: .name, the tool, and .args, its
-arguments as compact JSON text holding exactly the tool's members, in order (as
-ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
+arguments as compact JSON text holding exactly the tool's members, in order, without
+the optional ones the model left out (as ai_fill_dyn returns them). Library memory until ai_reset(); .name and .args are NULL
 on failure (AI_EARG for a bad i).
 
 <a id="ai_chat_args"></a>
@@ -3237,6 +3280,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 
 | Symbol | Kind | Module |
 |---|---|---|
+| [`ai_b`](#ai_b) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_bools`](#ai_bools) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_call`](#ai_call) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat`](#ai_chat) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
@@ -3307,6 +3351,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_reset`](#ai_reset) | function | [ai: library memory](#mod-ai-library-memory) |
 | [`ai_review`](#ai_review) | function | [ai: asking a person](#mod-ai-asking-a-person) |
 | [`ai_row`](#ai_row) | macro | [ai: embeddings](#mod-ai-embeddings) |
+| [`ai_s`](#ai_s) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_SCALE`](#AI_SCALE) | macro | [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale) |
 | [`ai_status`](#ai_status) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
 | [`ai_strs`](#ai_strs) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |

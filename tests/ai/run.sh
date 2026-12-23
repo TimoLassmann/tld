@@ -7,7 +7,7 @@
 # Ollama: every program gets TLD_AI_HOST pointing at a mock on a random free port, or at a
 # closed port.
 #
-# GROUP: plumbing noserver http json cache defaults toolcalls sanitize tsan oom all
+# GROUP: plumbing noserver http json cache defaults toolcalls optional sanitize tsan oom all
 set -u
 GROUP=${1:-all}
 B=${2:-build/tests}
@@ -529,9 +529,47 @@ EOF
     check "chat: a call of a tool that was not offered is AI_ESCHEMA" $? "rc=$rc $(cat "$T/tu.txt")"
 }
 
+group_optional() { # opt(kind): the model gives every member, then only the required ones
+    start_mock given 0.93
+    optional_run given
+    start_mock left-out 0.93 --required-only
+    optional_run left-out
+}
+optional_run() { # optional_run given|left-out, the mode of ai-optional and the mock's log
+    m=$1
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/$m.cache limit 60 "$B/ai-optional" "$m" >"$T/$m.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "optional members $m: ai_fill, ai_fill_dyn, a tool's arguments" $? "$(cat "$T/$m.txt")"
+    o1=$(reqs "$m")
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/$m.cache limit 60 "$B/ai-optional" "$m" >"$T/$m.2.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(reqs "$m")" = "$o1" ]
+    check "optional members $m: a rerun replays from the cache" $? "rc=$rc new requests=$(( $(reqs "$m") - o1 )) $(cat "$T/$m.2.txt")"
+    "$PY" - "$T/$m.log" "$m" <<'EOF'
+import json, sys
+reqs = [json.loads(l.split(" ", 2)[2]) for l in open(sys.argv[1]) if l.startswith("mock: /api/chat ")]
+# ai_fill, ai_fill_dyn, then the conversation: the calls, the answer; no retries
+assert len(reqs) == 4, len(reqs)
+fill, dyn, run1, run2 = reqs
+assert fill["format"] == dyn["format"] and fill["messages"] == dyn["messages"], "the two forms differ"
+f = fill["format"]
+assert f["required"] == ["path"], f["required"]
+assert list(f["properties"]) == ["path", "s", "x", "i", "b", "ss", "xs", "is", "bs", "recs"], f
+assert f["properties"]["ss"]["maxItems"] == 2 and f["properties"]["s"]["maxLength"] == 9, f
+assert f["properties"]["recs"]["items"]["required"] == ["id"], f
+params = [t["function"]["parameters"] for t in run1["tools"]]
+assert params[0] == f, "a tool's parameters are not the schema ai_fill sends"
+assert "required" not in params[1] and list(params[1]["properties"]) == ["n", "tag"], params[1]
+sent = [c["function"]["arguments"] for c in run2["messages"][1]["tool_calls"]]
+if sys.argv[2] == "given":
+    assert len(sent[0]) == 10 and sent[1] == {"n": 1, "tag": "mock tag"}, sent
+else:
+    assert sent == [{"path": "mock path"}, {}], sent
+EOF
+    check "optional members $m: \"required\" lists only the others" $? "logged requests differ"
+}
+
 case $GROUP in
-all) for g in plumbing noserver http json cache defaults toolcalls; do group_$g; done ;;
-plumbing | noserver | http | json | cache | defaults | toolcalls | sanitize | tsan | oom) group_$GROUP ;;
+all) for g in plumbing noserver http json cache defaults toolcalls optional; do group_$g; done ;;
+plumbing | noserver | http | json | cache | defaults | toolcalls | optional | sanitize | tsan | oom) group_$GROUP ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 

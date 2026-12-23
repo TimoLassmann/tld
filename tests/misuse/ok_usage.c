@@ -6,6 +6,10 @@
 #define NOTES(X) X(str, title, "One-line summary", 0, 0, 80) X(strs, facts, "One fact per entry", 1, 3, 200) \
                  X(nums, scores, "Scores", 2) X(ints, years, "Years", 0, 5) X(bools, flags, "Flags", 2, 2)
 AI_STRUCT(notes, NOTES)
+/* opt(kind) of a plain kind, a list and a list of records, with the bounds of the kind */
+#define ARGS(X) X(opt(str), name, "A name", 0, 0, 80) X(opt(int), first, "First line") \
+                X(opt(strs), tags, "Tags", 1, 3, 20) X(opt(list(notes)), all, "Notes", 0, 2)
+AI_STRUCT(args, ARGS)
 void f(const char *text, int n, tld_hash *h);
 void f(const char *text, int n, tld_hash *h)
 {
