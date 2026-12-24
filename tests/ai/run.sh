@@ -7,7 +7,7 @@
 # Ollama: every program gets TLD_AI_HOST pointing at a mock on a random free port, or at a
 # closed port.
 #
-# GROUP: plumbing noserver http json cache defaults toolcalls optional sanitize tsan oom all
+# GROUP: plumbing noserver http json cache defaults toolcalls optional send sanitize tsan oom all
 set -u
 GROUP=${1:-all}
 B=${2:-build/tests}
@@ -441,10 +441,12 @@ group_tsan() {
     start_mock ts 0.93
     TLD_AI_HOST=$HOST TLD_AI_DB=$T/ts.cache TLD_AI_FRESH=1 limit 300 "$B/ai-par-tsan" 8 >/dev/null 2>"$T/tsan.txt"; r1=$?
     TLD_AI_HOST=$HOST TLD_AI_DB=$T/ts2.cache limit 300 "$B/ai-defaults-tsan" stress "$HOST" >/dev/null 2>"$T/tsan2.txt"; r2=$?
-    n=$(cat "$T/tsan.txt" "$T/tsan2.txt" | grep -c 'WARNING: ThreadSanitizer')
-    [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ]
-    check "ThreadSanitizer: par on 8 threads, defaults stress" $? "rc=$r1/$r2, $n warnings"
-    [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt"
+    TLD_AI_HOST=http://127.0.0.1:$CLOSED TLD_AI_DB=$T/ts3.cache limit 300 "$B/ai-send-tsan" parallel >/dev/null 2>"$T/tsan3.txt"; r3=$?
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/ts4.cache limit 300 "$B/ai-send-tsan" switch >/dev/null 2>"$T/tsan4.txt"; r4=$?
+    n=$(cat "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" | grep -c 'WARNING: ThreadSanitizer')
+    [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ]
+    check "ThreadSanitizer: par on 8 threads, defaults stress, send parallel and switch" $? "rc=$r1/$r2/$r3/$r4, $n warnings"
+    [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt"
 }
 
 group_oom() { # allocation-failure sweep over the ai module (tests/oom/oom_ai.c)
@@ -567,9 +569,42 @@ EOF
     check "optional members $m: \"required\" lists only the others" $? "logged requests differ"
 }
 
+group_send() { # ai_config.send: a C function answers, TLD_AI_HOST must not matter
+    TLD_AI_DB=off limit 60 "$B/ai-send" calls send "$T/fn.raw" >"$T/s1.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "send: every kind of call, with TLD_AI_HOST at a closed port" $? "rc=$rc $(cat "$T/s1.txt")"
+    start_mock sd 0.93 --raw "$T/mock.raw"
+    TLD_AI_HOST=$HOST TLD_AI_DB=off limit 60 "$B/ai-send" calls http >"$T/s2.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(grep -c . "$T/mock.raw")" = 7 ] && cmp "$T/fn.raw" "$T/mock.raw" >>"$T/s2.txt" 2>&1
+    check "send: the function gets the paths and bodies the server gets, byte for byte" $? "rc=$rc $(cat "$T/s2.txt")"
+    for h in "https://127.0.0.1:$CLOSED" ftp://nowhere; do
+        TLD_AI_HOST=$h TLD_AI_DB=off limit 60 "$B/ai-send" calls send >"$T/s3.txt" 2>&1; rc=$?
+        [ $rc = 0 ]; check "send: an unusable TLD_AI_HOST (${h%%:*}://) does not matter" $? "rc=$rc $(cat "$T/s3.txt")"
+    done
+    TLD_AI_DB=off limit 60 "$B/ai-send" errors >"$T/s4.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "send: failures and replies that are no answer" $? "rc=$rc $(cat "$T/s4.txt")"
+    TLD_AI_DB=off limit 60 "$B/ai-send" parallel >"$T/s5.txt" 2>&1; rc=$?
+    [ $rc = 0 ]; check "send: ai_parallel on 8 threads" $? "rc=$rc $(cat "$T/s5.txt")"
+
+    TLD_AI_HOST=$HOST TLD_AI_DB=$T/sw.cache limit 60 "$B/ai-send" switch >"$T/s6.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && "$PY" - "$T/sw.cache" <<'EOF'
+import json, sys
+got = [json.loads(l)["digest"] for l in open(sys.argv[1])]
+s, a, b = "sha256:aaa", "sha256:a", "sha256:b"      # the mock's, the two functions'
+assert got == [s, a, a, b, s, b, s, a, b], got
+EOF
+    check "send: server, function, other function, NULL: each with its own digests" $? "rc=$rc $(cat "$T/s6.txt")"
+
+    r=""
+    for run in "sha256:one 1" "sha256:one 0" "sha256:two 1" "sha256:one 0"; do
+        # shellcheck disable=SC2086
+        TLD_AI_DB=$T/sc.cache limit 60 "$B/ai-send" cache $run >"$T/s7.txt" 2>&1 || r="$r [$run: $(cat "$T/s7.txt")]"
+    done
+    [ -z "$r" ]; check "send: the cache replays an answer, but not for another digest" $? "$r"
+}
+
 case $GROUP in
-all) for g in plumbing noserver http json cache defaults toolcalls optional; do group_$g; done ;;
-plumbing | noserver | http | json | cache | defaults | toolcalls | optional | sanitize | tsan | oom) group_$GROUP ;;
+all) for g in plumbing noserver http json cache defaults toolcalls optional send; do group_$g; done ;;
+plumbing | noserver | http | json | cache | defaults | toolcalls | optional | send | sanitize | tsan | oom) group_$GROUP ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 

@@ -207,6 +207,39 @@ static int sc_chat_history(void)
         return ok ? 0 : 1;
 }
 
+/* a function of the program answers (ai_config.send); its reply is malloc'd here, so a
+ * reply that tld does not free is a leak, also when the call fails */
+static int send_reply(void *arg, const char *method, const char *path, const char *body, double timeout, int *status,
+                      char **reply)
+{
+        const char *s = *method == 'G' ? "{\"models\":[{\"name\":\"inkling-2-mini:latest\",\"digest\":\"sha256:f\"}]}"
+                        : *(int *) arg == 200 ? "{\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}"
+                                              : "{\"error\":\"boom\"}";
+        (void) path, (void) body, (void) timeout;
+        *status = *method == 'G' ? 200 : *(int *) arg;
+        *reply = malloc(strlen(s) + 1);
+        if(!*reply){
+                return 1;
+        }
+        strcpy(*reply, s);
+        return 0;
+}
+static int sc_send(void)
+{
+        int st = 200;
+        int bad = 500;
+        int ok = ai_defaults(AI_CONFIG(.send = send_reply, .send_arg = &st)) == TLD_OK && ai_text("Summarise: %s", TICKET) &&
+                 ai_defaults(AI_CONFIG(.send = send_reply, .send_arg = &bad)) == TLD_OK && !ai_text("Summarise: %s", TICKET) &&
+                 strstr(ai_error(), "HTTP 500: boom");
+        /* one allocation fails per run: the second try puts the server back for the others */
+        if(ai_defaults(NULL) != TLD_OK){
+                ok = 0;
+                if(ai_defaults(NULL) != TLD_OK) abort();
+        }
+        ai_reset();
+        return ok ? 0 : 1;
+}
+
 #define CACHE_WARNING "cannot write a cache entry: out of memory"
 
 static const struct oom_scenario scenarios[] = {
@@ -226,6 +259,7 @@ static const struct oom_scenario scenarios[] = {
         {"embed", sc_embed, "ai_embed_all", CACHE_WARNING, 0},
         {"chat", sc_chat, "ai_chat_*: two tools, the calls, results, the final answer", CACHE_WARNING, 0},
         {"chat_history", sc_chat_history, "ai_chat_assistant, ai_chat_msg: build, read back, restore", NULL, 0},
+        {"send", sc_send, "ai_text answered by a function of the program (ai_config.send)", CACHE_WARNING, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
 

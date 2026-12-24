@@ -4,7 +4,7 @@ is not a model, and it never talks to a real Ollama.
 
     mock_ollama.py PORT [CONFIDENCE] [--chunked] [--slow S] [--fail-first PATH:N]
                    [--misfit-first N] [--tool-misfit N] [--tool-unknown N]
-                   [--required-only]
+                   [--required-only] [--raw FILE]
 
 A /api/chat request with "tools" is answered as a model that uses them: when the last
 message is the user's, it calls every offered tool once, in order, with canned arguments
@@ -14,6 +14,7 @@ Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
     get: PATH              a GET (/api/version, /api/tags)
     fail: PATH             a model call answered with the injected HTTP 500
+With --raw, FILE gets one line "PATH BODY" per model call, the body's bytes as received.
 """
 import argparse, hashlib, json, math, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +36,7 @@ ap.add_argument("--tool-unknown", type=int, default=0,
                 help="the first N replies that call tools name a tool that was not offered")
 ap.add_argument("--required-only", action="store_true",
                 help="leave out every member that a schema does not list as required")
+ap.add_argument("--raw", default="", help="file for the bodies as received")
 args = ap.parse_args()
 
 CLOUD_HOST = "https://ollama.com:443"
@@ -137,7 +139,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
-        req = json.loads(self.rfile.read(n) or b"{}")
+        body = self.rfile.read(n)
+        req = json.loads(body or b"{}")
         model = norm(req.get("model", ""))
         if model not in {t["name"] for t in TAGS}:
             return self.reply({"error": f"model '{req.get('model')}' not found"}, 404)
@@ -147,6 +150,9 @@ class H(BaseHTTPRequestHandler):
                 log(f"fail: {self.path}")
                 return self.reply({"error": "mock transient failure"}, 500)
         log(f"mock: {self.path} {json.dumps(req)}")
+        if args.raw:
+            with lock, open(args.raw, "ab") as f:
+                f.write(self.path.encode() + b" " + body + b"\n")
         if args.slow:
             time.sleep(args.slow)
         if self.path == "/api/embed":

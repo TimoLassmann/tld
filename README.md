@@ -204,6 +204,11 @@ nothing. A review is a file `TLD_AI_REVIEWS/<key>.json`: set its `"status"` to `
 fill in `"answer"` and rerun. Vectors from different embedding models are not comparable;
 store the embedder's name next to any vectors you save.
 
+A program that runs its models itself, without a server, sets
+`ai_defaults(AI_CONFIG(.send = fn, .send_arg = p))`: `fn` then gets each request (method,
+path, JSON body) that would go to Ollama and returns the JSON reply. `TLD_AI_HOST` is not
+used. [`ai_send_fn`](docs/tld.md#ai_send_fn) lists the four requests it has to answer.
+
 On a machine that can hold only one model, start Ollama with
 `OLLAMA_MAX_LOADED_MODELS=1`; the server then swaps models safely between requests.
 

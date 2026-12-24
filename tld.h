@@ -129,7 +129,8 @@
  *   setenv() has no effect:
  *
  *   TLD_AI_HOST      Ollama base URL                      default http://localhost:11434
- *                    (plain http only; https:// fails with AI_EHTTP)
+ *                    (plain http only; https:// fails with AI_EHTTP); not used when
+ *                    ai_defaults(.send = ...) is set
  *   TLD_AI_LLM       default LLM                          default inkling-2-mini:latest
  *   TLD_AI_DECIDER   default decision model               default autotrust-jev:latest
  *   TLD_AI_EMBEDDER  default embedding model              default embeddinggemma-2:latest
@@ -250,6 +251,15 @@
  *   in flight keep the settings they started with. Vectors from different embedders
  *   are not comparable: programs that store vectors should store the embedder's name
  *   next to them.
+ *
+ * WITHOUT A SERVER
+ *   ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)) makes fn answer the requests in place of
+ *   the Ollama server, say from a model loaded in the same process. fn gets the method,
+ *   path and JSON body that would be sent by HTTP and returns the JSON reply; ai_send_fn lists
+ *   the four requests and the rules for fn. No socket is opened and TLD_AI_HOST is not used;
+ *   ai_last()->host is "in-process". Everything else, the cache too, works as with a server.
+ *   .send follows the rules above, but there is no environment variable for it;
+ *   ai_defaults(NULL) goes back to the server.
  *
  * CLOUD MODELS
  *   Opt-in only. A cloud model is one whose /api/tags entry has "remote_host"; it is
@@ -1133,7 +1143,8 @@ TLD_API int tld_template_vars(tld_strbuf *txt, tld_hash **hash);
 enum {
     AI_OK = 0,
     AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
-    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */
+    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status,
+                     or ai_config.send gave no answer                           */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
     AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
     AI_ENOMODEL,  /* the model is not installed on the server                   */
@@ -1182,9 +1193,80 @@ typedef struct {
 
 /* ---- ai: program-set defaults ------------------------------------------------------ */
 
+/* Answers one request in place of the server, in this process; set with
+ * ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)).
+ *
+ * arg is .send_arg. method is "GET" or "POST"; path is e.g. "/api/chat", without the path of
+ * a host; body is the JSON text, NULL for GET; timeout is in seconds. method, path and body
+ * are valid only until it returns. Return 0 with *status = an HTTP status and *reply = the
+ * JSON text, from malloc (tld frees it). Return non-zero when no answer could be made;
+ * *reply may then be NULL or a malloc'd message. On entry *status is 0 and *reply is NULL.
+ *
+ * Any status but 200 is a failure, with the text "error" of the reply as its message:
+ * AI_ENOMODEL for a 404 that says "not found", else AI_EHTTP. A non-zero return, and a 200
+ * with a NULL reply, are AI_EHTTP.
+ *
+ * It must be thread-safe: several threads may enter it at once (tld holds no lock
+ * meanwhile). It must not use the ai_ API, and must keep to the timeout itself. arg must
+ * stay valid until nothing uses it: a request under way while ai_defaults changes the
+ * settings keeps the old .send and arg, and ai_defaults does not wait for it.
+ *
+ * It has to answer four requests, shown here at their smallest with the least reply.
+ *
+ * GET /api/tags: the models there are. It comes before every other request, also one that
+ * the cache then answers. The digest is part of the cache key: change it when the weights
+ * do. A name that is not listed is AI_ENOMODEL; "m" and "m:latest" are one name.
+ *
+ *   {"models":[{"name":"m:latest","digest":"sha256:1"}]}   (reply)
+ *
+ * POST /api/chat, for text, structs and conversations:
+ *
+ *   {"model":"m","messages":[{"role":"user","content":"Hi"}],"stream":false}   (request)
+ *   {"message":{"role":"assistant","content":"Hello"}}   (reply)
+ *
+ * The request also has "format" (a JSON schema; the content is then the JSON text of a value
+ * that fits it), "tools", "options" ("temperature", "seed", "num_ctx", ...), "think" and
+ * "keep_alive" when they are used, and a message may have "images" (a list of base64 texts).
+ * The reply may add "prompt_eval_count" and "eval_count", the token counts, and in "message"
+ * the text "thinking". A reply may ask for "tools" to be run; that message comes back in the
+ * next request, then the results:
+ *
+ *   {"message":{"role":"assistant","content":"","tool_calls":[{"function":
+ *     {"name":"read","arguments":{"path":"notes.txt"}}}]}}   (reply)
+ *   {"role":"tool","tool_name":"read","content":"Buy milk"}   (a result, in "messages")
+ *
+ * POST /api/embed, for embeddings: a vector for each input, in order, all of one length.
+ * "dimensions", "truncate" (false), "options" and "keep_alive" may be there, and the reply
+ * may add "prompt_eval_count".
+ *
+ *   {"model":"m","input":["one","two"]}   (request)
+ *   {"embeddings":[[1,0],[0.6,0.8]]}   (reply)
+ *
+ * POST /v1/systemone, for decisions: yes or no (type "noul", the probability of yes), a
+ * "choice", and a "score" on a scale, 0 for its first level. "state" is a text or a JSON
+ * object, and "images" may be there, as in a message. An answer has the name of its
+ * question. The reply may add "usage":{"input_tokens":9,"output_tokens":1}.
+ *
+ *   {"model":"m","state":"Refund me","questions":{"q":{"type":"noul",
+ *     "instructions":"Is a refund requested?"}}}   (request)
+ *   {"answers":{"q":{"noul":0.9}}}   (reply)
+ *
+ *   {"model":"m","state":"Refund me","questions":{"team":{"type":"choice",
+ *     "instructions":"Which team?","criteria":{"bug":"A defect","billing":"Payments"}}}}   (request)
+ *   {"answers":{"team":{"choice":"billing","confidence":0.9,
+ *     "probabilities":{"bug":0.1,"billing":0.9}}}}   (reply)
+ *
+ *   {"model":"m","state":"Refund me","questions":{"urgency":{"type":"score",
+ *     "instructions":"How urgent?","criteria":["Not at all","Very"]}}}   (request)
+ *   {"answers":{"urgency":{"score":0.8,"confidence":0.7}}}   (reply) */
+typedef int (*ai_send_fn)(void *arg, const char *method, const char *path,
+                          const char *body, double timeout,
+                          int *status, char **reply);
+
 /* Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = "...", ...). Precedence,
  * per setting: per-call options > environment > ai_defaults() > built-in. The
- * environment is read once, at the first call into tld.h. */
+ * environment is read once, at the first call into tld.h. With .send set (see ai_send_fn),
+ * neither .host nor TLD_AI_HOST is used. */
 typedef struct {
     const char *host;      /* TLD_AI_HOST      e.g. "http://localhost:11434" (http:// only) */
     const char *llm;       /* TLD_AI_LLM       text model: ai_text, ai_fill, ai_chat         */
@@ -1199,12 +1281,15 @@ typedef struct {
     const ai_opts *opts;   /* default options for text calls (system, temperature, seed,
                               stop, think, keep_alive, retries, ...); decisions take only
                               .fresh from it, embeddings .dimensions, .no_truncate, .fresh */
+    ai_send_fn send;       /* answers every request in place of the server; NULL: the server
+                              at host. Wins over TLD_AI_HOST; no environment variable */
+    void *send_arg;        /* passed to send, not copied                                    */
 } ai_config;
 #define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})
 
 /* Set program-wide defaults: the fields c sets replace the built-in defaults; NULL resets
  * to the built-ins. Each call replaces the previous call's settings; strings and .opts are
- * copied. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
+ * copied, .send_arg is not. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
  * http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings. */
 TLD_API int ai_defaults(const ai_config *c);
 
@@ -1798,10 +1883,10 @@ TLD_API int         ai_status(void);
 typedef struct {
     const char *thinking;         /* model's thinking text, if requested */
     long   prompt_tokens, output_tokens;
-    double seconds;               /* wall time of the HTTP call, 0 if cached */
+    double seconds;               /* wall time of the request, 0 if cached */
     int    from_cache;
     const char *model;            /* model that answered */
-    const char *host;             /* server that was asked */
+    const char *host;             /* server that was asked, "in-process" with ai_config.send */
 } ai_info;
 
 /* Details of the last request this thread sent (or tried to send) to the server. */
@@ -6281,6 +6366,8 @@ typedef struct {
     char *str[AI__NSTR];
     ai_f num[AI__NNUM]; /* num_ctx, timeout, fresh, embed_dimensions */
     ai_opts *opts;      /* deep copy (defaults layer only) */
+    ai_send_fn send;    /* defaults layer only: there is no environment variable */
+    void *send_arg;     /* the caller's, not copied */
 } ai__layer;
 
 typedef struct ai__conf {
@@ -6291,11 +6378,14 @@ typedef struct ai__conf {
     int fresh;
     long dims;           /* default embedding dimensions, 0 = not sent */
     ai_opts *opts;       /* the defaults' per-call options (deep copy), or NULL */
+    ai_send_fn send;     /* answers in place of the server at host, or NULL */
+    void *send_arg;
     /* TLD_AI_HOST taken apart */
     char name[256], port[16], authority[300], base[256];
     int https, bad_host, cache_on;
 } ai__conf;
 #define AI__HOST(c) ((c)->str[AI__S_HOST])
+#define AI__WHERE(c) ((c)->send ? "in-process" : AI__HOST(c)) /* who answers, for ai_last() */
 
 static pthread_mutex_t ai__cfg_mu = PTHREAD_MUTEX_INITIALIZER;
 static ai__layer ai__env_layer;
@@ -6528,6 +6618,8 @@ static ai__conf *ai__resolve(const ai__layer *env, const ai__layer *def) {
     c->timeout = num[1];
     c->fresh = num[2] != 0;
     c->dims = (long)num[3];
+    c->send = def->send;
+    c->send_arg = def->send_arg;
     if (def->opts && !(c->opts = ai__opts_dup(def->opts))) {
         ai__conf_free(c);
         return NULL;
@@ -6604,6 +6696,8 @@ static int ai__layer_from(const ai_config *c, ai__layer *l) {
         if (s[i] && !(l->str[i] = strdup(s[i]))) goto nomem;
     for (int i = 0; i < AI__NNUM; i++)
         if (n[i]->set) l->num[i] = AI_F((double)n[i]->v);
+    l->send = c->send;
+    l->send_arg = c->send_arg;
     if (c->opts && !(l->opts = ai__opts_dup(c->opts))) goto nomem;
     return 0;
 nomem:
@@ -6905,12 +6999,46 @@ static void ai__http_error(const char *method, const char *path, int status,
     tld_json_obj_free(o);
 }
 
+/* ai__http when the program set .send: its function answers instead of the server. No
+ * lock is held here. */
+static int ai__ask_program(const char *method, const char *path, const char *body, double timeout,
+                       tld_strbuf **out) {
+    ai_send_fn fn = ai__c->send;
+    tld_strbuf *res = NULL;
+    char *reply = NULL;
+    int status = 0, rc = -1;
+    int failed = fn(ai__c->send_arg, method, path, body, timeout, &status, &reply);
+    size_t n = reply ? strlen(reply) : 0;
+    if (failed)
+        ai__fail(AI_EHTTP, "%s %s: %.300s", method, path,
+                 n ? reply : "the program's send function gave no answer");
+    else if (n > (size_t)AI__MAX_BODY)
+        ai__fail(AI_EHTTP, "%s %s: reply larger than %d bytes", method, path, AI__MAX_BODY);
+    else if (!reply && status == 200)
+        ai__fail(AI_EHTTP, "%s %s: HTTP 200 without a reply", method, path);
+    else if (tld_strbuf_alloc(&res, (int)n + 1) != TLD_OK ||
+             (n && tld_strbuf_append_n(res, reply, n) != TLD_OK))
+        ai__nomem();
+    else if (status != 200)
+        ai__http_error(method, path, status, res);
+    else {
+        *out = res;
+        res = NULL;
+        rc = 0;
+    }
+    free(reply);
+    tld_strbuf_free(res);
+    return rc;
+}
+
 /* One HTTP/1.1 request with Connection: close. body NULL = GET. On HTTP 200 returns
  * 0 and the body in *out (caller frees). Otherwise -1 with the status set:
- * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. */
+ * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. With .send set
+ * the program's function answers and no socket is opened. */
 static int ai__http(const char *method, const char *path, const char *body,
                     double timeout, tld_strbuf **out) {
     *out = NULL;
+    if (ai__c->send) return ai__ask_program(method, path, body, timeout, out);
     if (ai__host_ok()) return -1;
     double t0 = ai__now(), deadline = t0 + timeout;
     char why[256];
@@ -7100,7 +7228,7 @@ static int ai__server_up(void) {
 /* ai: models: digests */
 
 static pthread_mutex_t ai__dig_mu = PTHREAD_MUTEX_INITIALIZER;
-static tld_hash *ai__dig; /* host 0x1f "name:tag" -> digest */
+static tld_hash *ai__dig; /* host 0x1f "name:tag" -> digest; not used with .send */
 
 /* "x" and "x:latest" are one model. -1 when the name does not fit in out. */
 static int ai__norm(const char *m, char *out, size_t n) {
@@ -7131,13 +7259,15 @@ static int ai__dig_lookup(const char *norm, char *digest, size_t dn) {
 }
 
 /* Digest of model from /api/tags. A failed /api/tags is not cached, and neither is a
- * model that is not listed, so a later pull is seen. */
+ * model that is not listed, so a later pull is seen. With .send set the list is asked for
+ * at every call and no digest is stored: another function may answer the next one. */
 static int ai__model_info(const char *model, char *digest, size_t dn) {
     char norm[300];
     if (ai__norm(model, norm, sizeof norm))
         return ai__fail(AI_EARG, "model name too long (%zu bytes, at most %zu)", strlen(model),
                         sizeof norm - 8);
-    if (ai__dig_lookup(norm, digest, dn)) return 0;
+    int in_process = ai__c->send != NULL, found = 0;
+    if (!in_process && ai__dig_lookup(norm, digest, dn)) return 0;
     tld_json_obj *r = NULL;
     tld_json_arr *ms = NULL;
     if (ai__get("/api/tags", &r)) return -1;
@@ -7155,12 +7285,22 @@ static int ai__model_info(const char *model, char *digest, size_t dn) {
         if (!name) continue;
         char nm[300], key[900];
         if (ai__norm(name, nm, sizeof nm)) continue; /* longer than any name we can ask for */
+        if (in_process) {
+            if (strcmp(nm, norm)) continue;
+            snprintf(digest, dn, "%s", dg ? dg : "");
+            found = 1;
+            continue;
+        }
         ai__hkey(nm, key, sizeof key);
         if (tld_hash_add(&ai__dig, key, dg ? dg : "") != TLD_OK) rc = ai__nomem();
     }
     pthread_mutex_unlock(&ai__dig_mu);
     tld_json_obj_free(r);
     if (rc) return rc;
+    if (in_process)
+        return found ? 0
+                     : ai__fail(AI_ENOMODEL,
+                                "model %s is not in the program's reply to GET /api/tags", model);
     if (ai__dig_lookup(norm, digest, dn)) return 0;
     return ai__fail(AI_ENOMODEL,
                     "model %s is not installed on the Ollama server at %s "
@@ -7306,11 +7446,11 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
                               int fresh) {
     memset(&ai__t_last, 0, sizeof ai__t_last);
     ai__t_last.model = ai__kdup(model);
-    ai__t_last.host = ai__kdup(ai__c->str[AI__S_HOST]);
-    if ((model && !ai__t_last.model) || (ai__c->str[AI__S_HOST] && !ai__t_last.host))
+    ai__t_last.host = ai__kdup(AI__WHERE(ai__c));
+    if ((model && !ai__t_last.model) || !ai__t_last.host)
         return NULL; /* out of memory, status set */
-    tld_debug("ai: %s %s @ %s", ep, model, ai__c->str[AI__S_HOST]);
-    if (ai__host_ok() || ai__server_up()) return NULL;
+    tld_debug("ai: %s %s @ %s", ep, model, AI__WHERE(ai__c));
+    if (!ai__c->send && (ai__host_ok() || ai__server_up())) return NULL;
     if (ai__c->cache_on && ai__cache_open()) return NULL;
     char dg[200];
     if (ai__model_info(model, dg, sizeof dg)) return NULL;
@@ -9159,6 +9299,7 @@ static void ai__shutdown(void) {
 #undef AI__NNUM
 #undef AI__NSTR
 #undef AI__REPROBE
+#undef AI__WHERE
 
 /* ---- rng --------------------------------------------------------------------------- */
 

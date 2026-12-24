@@ -23,6 +23,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [Local models](#sec-local-models)
 - [Server memory](#sec-server-memory)
 - [Defaults set in code](#sec-defaults-set-in-code)
+- [Without a server](#sec-without-a-server)
 - [Cloud models](#sec-cloud-models)
 - [Cache and replay](#sec-cache-and-replay)
 - [Human review](#sec-human-review)
@@ -38,7 +39,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [template](#mod-template): 2 symbols
 - [ai](#mod-ai): 9 symbols
 - [ai: options](#mod-ai-options): 6 symbols
-- [ai: program-set defaults](#mod-ai-program-set-defaults): 3 symbols
+- [ai: program-set defaults](#mod-ai-program-set-defaults): 4 symbols
 - [ai: plain calls](#mod-ai-plain-calls): 4 symbols
 - [ai: embeddings](#mod-ai-embeddings): 9 symbols
 - [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 12 symbols
@@ -209,7 +210,8 @@ setenv() has no effect:
 
 ```text
 TLD_AI_HOST      Ollama base URL                      default http://localhost:11434
-                 (plain http only; https:// fails with AI_EHTTP)
+                 (plain http only; https:// fails with AI_EHTTP); not used when
+                 ai_defaults(.send = ...) is set
 TLD_AI_LLM       default LLM                          default inkling-2-mini:latest
 TLD_AI_DECIDER   default decision model               default autotrust-jev:latest
 TLD_AI_EMBEDDER  default embedding model              default embeddinggemma-2:latest
@@ -353,6 +355,18 @@ is ignored); embeddings take .embed_dimensions as their default dimensions. Call
 in flight keep the settings they started with. Vectors from different embedders
 are not comparable: programs that store vectors should store the embedder's name
 next to them.
+
+<a id="sec-without-a-server"></a>
+
+## Without a server
+
+ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)) makes fn answer the requests in place of
+the Ollama server, say from a model loaded in the same process. fn gets the method,
+path and JSON body that would be sent by HTTP and returns the JSON reply; ai_send_fn lists
+the four requests and the rules for fn. No socket is opened and TLD_AI_HOST is not used;
+ai_last()->host is "in-process". Everything else, the cache too, works as with a server.
+.send follows the rules above, but there is no environment variable for it;
+ai_defaults(NULL) goes back to the server.
 
 <a id="sec-cloud-models"></a>
 
@@ -1466,7 +1480,8 @@ Local LLMs, decision models and embeddings through the Ollama server on this mac
 enum {
     AI_OK = 0,
     AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
-    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status    */
+    AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status,
+                     or ai_config.send gave no answer                           */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
     AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
     AI_ENOMODEL,  /* the model is not installed on the server                   */
@@ -1543,6 +1558,97 @@ compound literal that lives until the end of the enclosing block.
 
 ## ai: program-set defaults
 
+<a id="ai_send_fn"></a>
+
+### `ai_send_fn`
+
+```c
+typedef int (*ai_send_fn)(void *arg, const char *method, const char *path,
+                          const char *body, double timeout,
+                          int *status, char **reply);
+```
+
+Answers one request in place of the server, in this process; set with
+ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)).
+
+arg is .send_arg. method is "GET" or "POST"; path is e.g. "/api/chat", without the path of
+a host; body is the JSON text, NULL for GET; timeout is in seconds. method, path and body
+are valid only until it returns. Return 0 with *status = an HTTP status and *reply = the
+JSON text, from malloc (tld frees it). Return non-zero when no answer could be made;
+*reply may then be NULL or a malloc'd message. On entry *status is 0 and *reply is NULL.
+
+Any status but 200 is a failure, with the text "error" of the reply as its message:
+AI_ENOMODEL for a 404 that says "not found", else AI_EHTTP. A non-zero return, and a 200
+with a NULL reply, are AI_EHTTP.
+
+It must be thread-safe: several threads may enter it at once (tld holds no lock
+meanwhile). It must not use the ai_ API, and must keep to the timeout itself. arg must
+stay valid until nothing uses it: a request under way while ai_defaults changes the
+settings keeps the old .send and arg, and ai_defaults does not wait for it.
+
+It has to answer four requests, shown here at their smallest with the least reply.
+
+GET /api/tags: the models there are. It comes before every other request, also one that
+the cache then answers. The digest is part of the cache key: change it when the weights
+do. A name that is not listed is AI_ENOMODEL; "m" and "m:latest" are one name.
+
+```text
+{"models":[{"name":"m:latest","digest":"sha256:1"}]}   (reply)
+```
+
+POST /api/chat, for text, structs and conversations:
+
+```text
+{"model":"m","messages":[{"role":"user","content":"Hi"}],"stream":false}   (request)
+{"message":{"role":"assistant","content":"Hello"}}   (reply)
+```
+
+The request also has "format" (a JSON schema; the content is then the JSON text of a value
+that fits it), "tools", "options" ("temperature", "seed", "num_ctx", ...), "think" and
+"keep_alive" when they are used, and a message may have "images" (a list of base64 texts).
+The reply may add "prompt_eval_count" and "eval_count", the token counts, and in "message"
+the text "thinking". A reply may ask for "tools" to be run; that message comes back in the
+next request, then the results:
+
+```text
+{"message":{"role":"assistant","content":"","tool_calls":[{"function":
+  {"name":"read","arguments":{"path":"notes.txt"}}}]}}   (reply)
+{"role":"tool","tool_name":"read","content":"Buy milk"}   (a result, in "messages")
+```
+
+POST /api/embed, for embeddings: a vector for each input, in order, all of one length.
+"dimensions", "truncate" (false), "options" and "keep_alive" may be there, and the reply
+may add "prompt_eval_count".
+
+```text
+{"model":"m","input":["one","two"]}   (request)
+{"embeddings":[[1,0],[0.6,0.8]]}   (reply)
+```
+
+POST /v1/systemone, for decisions: yes or no (type "noul", the probability of yes), a
+"choice", and a "score" on a scale, 0 for its first level. "state" is a text or a JSON
+object, and "images" may be there, as in a message. An answer has the name of its
+question. The reply may add "usage":{"input_tokens":9,"output_tokens":1}.
+
+```text
+{"model":"m","state":"Refund me","questions":{"q":{"type":"noul",
+  "instructions":"Is a refund requested?"}}}   (request)
+{"answers":{"q":{"noul":0.9}}}   (reply)
+```
+
+```text
+{"model":"m","state":"Refund me","questions":{"team":{"type":"choice",
+  "instructions":"Which team?","criteria":{"bug":"A defect","billing":"Payments"}}}}   (request)
+{"answers":{"team":{"choice":"billing","confidence":0.9,
+  "probabilities":{"bug":0.1,"billing":0.9}}}}   (reply)
+```
+
+```text
+{"model":"m","state":"Refund me","questions":{"urgency":{"type":"score",
+  "instructions":"How urgent?","criteria":["Not at all","Very"]}}}   (request)
+{"answers":{"urgency":{"score":0.8,"confidence":0.7}}}   (reply)
+```
+
 <a id="ai_config"></a><a id="AI_CONFIG"></a>
 
 ### `ai_config`, `AI_CONFIG`
@@ -1562,13 +1668,17 @@ typedef struct {
     const ai_opts *opts;   /* default options for text calls (system, temperature, seed,
                               stop, think, keep_alive, retries, ...); decisions take only
                               .fresh from it, embeddings .dimensions, .no_truncate, .fresh */
+    ai_send_fn send;       /* answers every request in place of the server; NULL: the server
+                              at host. Wins over TLD_AI_HOST; no environment variable */
+    void *send_arg;        /* passed to send, not copied                                    */
 } ai_config;
 #define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})
 ```
 
 Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = "...", ...). Precedence,
 per setting: per-call options > environment > ai_defaults() > built-in. The
-environment is read once, at the first call into tld.h.
+environment is read once, at the first call into tld.h. With .send set (see ai_send_fn),
+neither .host nor TLD_AI_HOST is used.
 
 <a id="ai_defaults"></a>
 
@@ -1580,7 +1690,7 @@ int ai_defaults(const ai_config *c);
 
 Set program-wide defaults: the fields c sets replace the built-in defaults; NULL resets
 to the built-ins. Each call replaces the previous call's settings; strings and .opts are
-copied. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
+copied, .send_arg is not. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
 http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings.
 
 <a id="mod-ai-plain-calls"></a>
@@ -2358,10 +2468,10 @@ The status code (AI_OK, AI_ENOSERVER, ...) of this thread's last call.
 typedef struct {
     const char *thinking;         /* model's thinking text, if requested */
     long   prompt_tokens, output_tokens;
-    double seconds;               /* wall time of the HTTP call, 0 if cached */
+    double seconds;               /* wall time of the request, 0 if cached */
     int    from_cache;
     const char *model;            /* model that answered */
-    const char *host;             /* server that was asked */
+    const char *host;             /* server that was asked, "in-process" with ai_config.send */
 } ai_info;
 ```
 
@@ -3414,6 +3524,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_row`](#ai_row) | macro | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_s`](#ai_s) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_SCALE`](#AI_SCALE) | macro | [ai: decisions: place on an ordered scale](#mod-ai-decisions-place-on-an-ordered-scale) |
+| [`ai_send_fn`](#ai_send_fn) | type | [ai: program-set defaults](#mod-ai-program-set-defaults) |
 | [`ai_status`](#ai_status) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
 | [`ai_strs`](#ai_strs) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_STRUCT`](#AI_STRUCT) | macro | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
