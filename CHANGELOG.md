@@ -1,5 +1,25 @@
 # Changelog
 
+## Connections are used again (unreleased)
+
+The `ai_` calls keep their HTTP connections open instead of opening one per request, so
+many quick requests no longer leave thousands of closed connections that use up the ports.
+
+### Changed
+
+- A request goes out with `Connection: keep-alive`, and after a complete reply its
+  connection waits for the next request to the same host. A connection carries one request
+  at a time, so threads that call at once have one each. One idle for more than 5 s is not
+  used again, all are closed at exit, and a child process opens its own.
+- A server may close an idle connection at any moment. When a reused connection fails
+  before any byte of the reply has arrived, the request is sent once more on a new one,
+  within the same timeout. If the server is gone, the status is then `AI_ENOSERVER`.
+  Nothing else is retried.
+- The end of a chunked reply is found by reading its chunks, also when trailers follow, and
+  a malformed chunk fails at once rather than when the server closes the connection.
+
+Request bodies, cache keys, timeouts and error texts are as before.
+
 ## Requests answered by the program (unreleased)
 
 A program can answer the requests of the `ai_` calls itself, for example with a model it

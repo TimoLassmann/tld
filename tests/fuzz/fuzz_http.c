@@ -56,6 +56,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         else ai_yesno("q?", "s");
         atomic_store(&done, 1);
         pthread_join(t, NULL);
+        ai__idle_close(0);                           /* the next input starts without connections */
         ai_reset();
         return 0;
 }
