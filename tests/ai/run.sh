@@ -56,6 +56,7 @@ for _ in range(100):
 sys.exit(1)
 EOF
 }
+conns() { grep -c '^conn:' "$T/$1.log"; }
 reqs() { grep -c '^mock: ' "$T/$1.log"; }
 count() { grep -c "$1" "$T/$2.log"; }
 check() { # check NAME RESULT(0 = pass) DETAIL
@@ -172,6 +173,21 @@ $(cat "$T/ns.txt")"
 }
 
 group_http() {
+    # 7 requests (the probe, the models, 5 calls) after the one of start_mock
+    for how in keep close; do
+        if [ $how = keep ]; then start_mock k$how 0.93; want=1; else start_mock k$how 0.93 --close; want=7; fi
+        n=$(conns k$how)
+        TLD_AI_HOST=$HOST TLD_AI_DB=$T/k$how.cache limit 60 "$B/ai-triage" tests/ai/ticket.txt >"$T/k1.txt"; rc=$?
+        n=$(( $(conns k$how) - n ))
+        [ $rc = 0 ] && [ "$(reqs k$how)" = 5 ] && [ $n = $want ]
+        check "triage, a server that would $how connections: $want" $? "rc=$rc connections=$n"
+        n=$(conns k$how)
+        TLD_AI_HOST=$HOST TLD_AI_DB=$T/k$how.2.cache limit 60 "$B/ai-par" 8 >"$T/k2.txt"; rc=$?
+        n=$(( $(conns k$how) - n ))
+        [ $rc = 0 ] && grep -q '16/16 ok' "$T/k2.txt" && { [ $how = close ] || [ $n -le 8 ]; }
+        check "par on 8 threads, a server that would $how connections" $? "rc=$rc connections=$n $(cat "$T/k2.txt")"
+    done
+
     start_mock ch 0.93 --chunked
     TLD_AI_HOST=$HOST TLD_AI_DB=$T/ch.cache limit 60 "$B/ai-triage" tests/ai/ticket.txt >"$T/ch1.txt"; rc=$?
     [ $rc = 0 ] && [ "$(reqs ch)" = 5 ] && grep -q '^fix: mock title' "$T/ch1.txt"
@@ -443,10 +459,11 @@ group_tsan() {
     TLD_AI_HOST=$HOST TLD_AI_DB=$T/ts2.cache limit 300 "$B/ai-defaults-tsan" stress "$HOST" >/dev/null 2>"$T/tsan2.txt"; r2=$?
     TLD_AI_HOST=http://127.0.0.1:$CLOSED TLD_AI_DB=$T/ts3.cache limit 300 "$B/ai-send-tsan" parallel >/dev/null 2>"$T/tsan3.txt"; r3=$?
     TLD_AI_HOST=$HOST TLD_AI_DB=$T/ts4.cache limit 300 "$B/ai-send-tsan" switch >/dev/null 2>"$T/tsan4.txt"; r4=$?
-    n=$(cat "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" | grep -c 'WARNING: ThreadSanitizer')
-    [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ]
-    check "ThreadSanitizer: par on 8 threads, defaults stress, send parallel and switch" $? "rc=$r1/$r2/$r3/$r4, $n warnings"
-    [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt"
+    limit 300 "$B/ai-conn-tsan" >/dev/null 2>"$T/tsan5.txt"; r5=$?
+    n=$(cat "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt" | grep -c 'WARNING: ThreadSanitizer')
+    [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ] && [ $r5 = 0 ]
+    check "ThreadSanitizer: par on 8 threads, defaults stress, send parallel and switch, connections" $? "rc=$r1/$r2/$r3/$r4/$r5, $n warnings"
+    [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt"
 }
 
 group_oom() { # allocation-failure sweep over the ai module (tests/oom/oom_ai.c)

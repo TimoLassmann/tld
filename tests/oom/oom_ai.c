@@ -6,6 +6,10 @@
 #define TLD_IMPLEMENTATION
 #include "tld.h"
 
+/* a scenario ends with ai_reset(): also close the idle connection, which a failed request
+ * closes too, so that every run starts and ends with the same number of blocks */
+#define ai_reset() (ai_reset(), ai__idle_close(0))
+
 #define TEAM(X) X(bug, "A software defect") X(billing, "Payments and refunds")
 AI_CHOICE(team, "Which team should handle this ticket?", TEAM)
 #define URG(X) X(l0, "none") X(l1, "someday") X(l2, "routine") X(l3, "soon") X(l4, "urgent") X(l5, "critical")

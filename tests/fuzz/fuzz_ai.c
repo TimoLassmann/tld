@@ -20,7 +20,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         ai__begin();
         if (mode == 0) {
                 tld_strbuf *o = NULL; tld_strbuf_alloc(&o, 16);
-                ai__dechunk(s, n, o); tld_strbuf_free(o);
+                size_t at = 0; ai__dechunk(s, n, &at, o); tld_strbuf_free(o);
         } else if (mode == 1) {
                 tld_json_obj *j = NULL;
                 if (ai__parse(s, &j) == 0) {

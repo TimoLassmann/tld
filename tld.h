@@ -149,7 +149,8 @@
  *   TLD_AI_TIMEOUT bounds a whole request: loading the model and generating every token.
  *   On a slow machine, or with a thinking model that writes long answers, raise it (for
  *   example TLD_AI_TIMEOUT=1800). Two waits stay short whatever it says: opening the
- *   connection gives up after 5 s, and listing the server's models after 30 s.
+ *   connection gives up after 5 s, and listing the server's models after 30 s. An open
+ *   connection is used again by the next request that comes within 5 s.
  *
  * LIMITATIONS
  *   JSON integers that fit in 32 bits are stored exactly; larger ones are stored as
@@ -6119,6 +6120,7 @@ ERROR:
 
 #define AI__REPROBE 5.0          /* seconds between probes while the server is down */
 #define AI__CONNECT_MAX 5.0      /* connect timeout cap, seconds */
+#define AI__IDLE_MAX 5.0         /* an idle connection older than this is not used again, seconds */
 #define AI__MAX_BODY (512 << 20) /* largest reply accepted, bytes */
 
 /* ai: status and per-thread results */
@@ -6957,11 +6959,118 @@ static int ai__send_all(int fd, const char *p, size_t n, double deadline) {
     return 0;
 }
 
-/* Decode a chunked body. 1 = complete, 0 = incomplete, -1 = malformed. */
-static int ai__dechunk(const char *s, size_t n, tld_strbuf *out) {
-    size_t i = 0;
-    tld_strbuf_clear(out);
+/* Connections. One carries one request at a time and belongs to the thread that sends it;
+ * after a complete reply it waits in ai__idle for the next request to the same host. The
+ * list is as long as requests ever ran at once. Connections idle for AI__IDLE_MAX seconds
+ * are closed at the next request, all of them at exit. */
+typedef struct ai__conn {
+    int fd;
+    double since;          /* when it became idle */
+    struct ai__conn *next;
+    char to[];             /* host:port, as in TLD_AI_HOST */
+} ai__conn;
+
+static pthread_mutex_t ai__idle_mu = PTHREAD_MUTEX_INITIALIZER;
+static ai__conn *ai__idle;     /* newest first */
+static pid_t ai__idle_pid;     /* the process that opened them */
+static int ai__idle_off;       /* set at exit: keep no more */
+
+static void ai__conn_close(ai__conn *c) {
+    if (!c) return;
+    close(c->fd);
+    free(c);
+}
+
+/* Close the idle connections that no request may use: those idle for too long, and all of
+ * them when all is set or after a fork (closing the child's copies leaves the parent's
+ * open). Caller holds ai__idle_mu. */
+static void ai__idle_drop(int all) {
+    double now = ai__now();
+    if (ai__idle_pid != getpid()) {
+        all = 1;
+        ai__idle_pid = getpid();
+    }
+    for (ai__conn **p = &ai__idle; *p;) {
+        ai__conn *c = *p;
+        if (all || now - c->since > AI__IDLE_MAX) {
+            *p = c->next;
+            ai__conn_close(c);
+        } else {
+            p = &c->next;
+        }
+    }
+}
+
+/* An idle connection to the current host, now the caller's, or NULL. One that is readable
+ * has been closed by the server, or holds bytes that answer no request: it is closed. */
+static ai__conn *ai__idle_take(void) {
+    ai__conn *c = NULL;
+    pthread_mutex_lock(&ai__idle_mu);
+    ai__idle_drop(0);
+    for (ai__conn **p = &ai__idle; *p && !c;) {
+        if (strcmp((*p)->to, ai__c->authority)) {
+            p = &(*p)->next;
+            continue;
+        }
+        c = *p;
+        *p = c->next;
+        struct pollfd pf = {c->fd, POLLIN, 0};
+        if (poll(&pf, 1, 0) != 0) {
+            ai__conn_close(c);
+            c = NULL;
+        }
+    }
+    pthread_mutex_unlock(&ai__idle_mu);
+    return c;
+}
+
+static void ai__idle_put(ai__conn *c) {
+    pthread_mutex_lock(&ai__idle_mu);
+    ai__idle_drop(0);
+    if (ai__idle_off) {
+        ai__conn_close(c);
+    } else {
+        c->since = ai__now();
+        c->next = ai__idle;
+        ai__idle = c;
+    }
+    pthread_mutex_unlock(&ai__idle_mu);
+}
+
+/* Close all idle connections; off (at exit): keep none from now on either. */
+static void ai__idle_close(int off) {
+    pthread_mutex_lock(&ai__idle_mu);
+    ai__idle_drop(1);
+    ai__idle_off = off;
+    pthread_mutex_unlock(&ai__idle_mu);
+}
+
+/* A new connection to the current host, or NULL with the status set. */
+static ai__conn *ai__conn_open(double deadline) {
+    size_t n = strlen(ai__c->authority) + 1;
+    ai__conn *c = malloc(sizeof *c + n);
+    if (!c) {
+        ai__nomem();
+        return NULL;
+    }
+    memcpy(c->to, ai__c->authority, n);
+    char why[256];
+    c->fd = ai__connect(TLD_MIN(deadline, ai__now() + AI__CONNECT_MAX), why, sizeof why);
+    if (c->fd < 0) {
+        free(c);
+        ai__noserver(why);
+        return NULL;
+    }
+    return c;
+}
+
+/* Decode the chunks of a body that begin at s + *at and are complete, append them to out
+ * and move *at past them, so a body can be decoded while it arrives. 2 = the body has
+ * ended, and *at is its length; 1 = the last chunk is there, but not the empty line after
+ * the trailers; 0 = incomplete, -1 = malformed, -2 = out of memory. */
+static int ai__dechunk(const char *s, size_t n, size_t *at, tld_strbuf *out) {
     for (;;) {
+        size_t i = *at;
         size_t sz = 0;
         int digits = 0;
         while (i < n && isxdigit((unsigned char)s[i])) {
@@ -6975,14 +7084,24 @@ static int ai__dechunk(const char *s, size_t n, tld_strbuf *out) {
         while (i < n && s[i] != '\n') i++; /* chunk extensions, CR */
         if (i >= n) return 0;
         i++;
-        if (sz == 0) return 1; /* trailers are ignored */
+        while (sz == 0) { /* trailers are ignored, up to an empty line */
+            const char *nl = memchr(s + i, '\n', n - i);
+            if (!nl) return 1;
+            size_t len = (size_t)(nl - (s + i));
+            int empty = len == 0 || (len == 1 && s[i] == '\r');
+            i += len + 1;
+            if (empty) {
+                *at = i;
+                return 2;
+            }
+        }
         if (sz > n - i || n - i - sz < 2) return 0; /* no sz + 2: it wraps on 32-bit */
-        if (tld_strbuf_append_n(out, s + i, sz) != TLD_OK) return -2;
+        const char *data = s + i;
         i += sz;
         if (s[i] == '\r') i++;
-        if (i >= n) return 0;
         if (s[i] != '\n') return -1;
-        i++;
+        if (tld_strbuf_append_n(out, data, sz) != TLD_OK) return -2;
+        *at = i + 1;
     }
 }
 
@@ -7031,8 +7150,12 @@ static int ai__ask_program(const char *method, const char *path, const char *bod
     return rc;
 }
 
-/* One HTTP/1.1 request with Connection: close. body NULL = GET. On HTTP 200 returns
- * 0 and the body in *out (caller frees). Otherwise -1 with the status set:
+/* One HTTP/1.1 request, on an idle connection or a new one. A server may close an idle
+ * connection at any moment, so when a reused one fails before a byte of the reply has
+ * arrived, the request is sent once more on a new one, within the same timeout; nothing
+ * else is retried. After a complete reply, whatever its status, the connection is kept
+ * unless the server closes it; after a failure it is closed.
+ * body NULL = GET. On HTTP 200 returns 0 and the body in *out (caller frees). Otherwise -1 with the status set:
  * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. With .send set
  * the program's function answers and no socket is opened. */
 static int ai__http(const char *method, const char *path, const char *body,
@@ -7040,10 +7163,10 @@ static int ai__http(const char *method, const char *path, const char *body,
     *out = NULL;
     if (ai__c->send) return ai__ask_program(method, path, body, timeout, out);
     if (ai__host_ok()) return -1;
-    double t0 = ai__now(), deadline = t0 + timeout;
-    char why[256];
-    int fd = ai__connect(TLD_MIN(deadline, t0 + AI__CONNECT_MAX), why, sizeof why);
-    if (fd < 0) return ai__noserver(why);
+    double deadline = ai__now() + timeout;
+    ai__conn *conn = ai__idle_take();
+    int reused = conn != NULL, keep = 0;
+    if (!conn && !(conn = ai__conn_open(deadline))) return -1;
 
     tld_strbuf *req = NULL, *raw = NULL, *res = NULL;
     int rc = -1;
@@ -7051,7 +7174,7 @@ static int ai__http(const char *method, const char *path, const char *body,
     size_t blen = body ? strlen(body) : 0;
     snprintf(line, sizeof line,
              "%s %s%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: tld.h/" TLD_VERSION
-             "\r\nAccept: application/json\r\nConnection: close\r\n",
+             "\r\nAccept: application/json\r\nConnection: keep-alive\r\n",
              method, ai__c->base, path, ai__c->authority);
     if (tld_strbuf_alloc(&req, (int)(blen + 512)) != TLD_OK || tld_strbuf_append(req, line) != TLD_OK)
         goto nomem;
@@ -7062,7 +7185,19 @@ static int ai__http(const char *method, const char *path, const char *body,
     }
     if (tld_strbuf_append(req, "\r\n") != TLD_OK || (body && tld_strbuf_append(req, body) != TLD_OK))
         goto nomem;
+    if (tld_strbuf_alloc(&raw, 16384) != TLD_OK) goto nomem;
+    goto attempt;
+again: /* the reused connection was closed: nothing was read, raw is empty */
+    ai__conn_close(conn);
+    reused = 0;
+    if (!(conn = ai__conn_open(deadline))) goto done;
+attempt:;
+    int fd = conn->fd;
+    char buf[16384];
     if (ai__send_all(fd, TLD_STR(req), (size_t)req->len, deadline)) {
+        int err = errno;
+        if (reused && err != ETIMEDOUT && recv(fd, buf, 1, MSG_PEEK) <= 0) goto again;
+        errno = err;
         if (errno == ETIMEDOUT)
             ai__fail(AI_EHTTP, "%s %s: timed out after %g s (TLD_AI_TIMEOUT)", method, path,
                      timeout);
@@ -7071,10 +7206,9 @@ static int ai__http(const char *method, const char *path, const char *body,
         goto done;
     }
 
-    if (tld_strbuf_alloc(&raw, 16384) != TLD_OK) goto nomem;
-    char buf[16384];
     long hdr = -1, clen = -1;
-    int chunked = 0, status = 0, complete = 0;
+    int chunked = 0, chunks = 0, status = 0, stays = 0; /* stays: the server keeps it open */
+    size_t at = 0;
     for (;;) {
         int w = ai__wait(fd, POLLIN, deadline);
         if (w == 0) {
@@ -7089,10 +7223,14 @@ static int ai__http(const char *method, const char *path, const char *body,
         ssize_t k = recv(fd, buf, sizeof buf - 1, 0);
         if (k < 0) {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            if (reused && raw->len == 0) goto again;
             ai__fail(AI_EHTTP, "%s %s: receive failed: %s", method, path, strerror(errno));
             goto done;
         }
-        if (k == 0) break; /* server closed the connection */
+        if (k == 0) { /* server closed the connection */
+            if (reused && raw->len == 0) goto again;
+            break;
+        }
         if (memchr(buf, 0, (size_t)k)) {
             ai__fail(AI_EHTTP, "%s %s: NUL byte in the reply", method, path);
             goto done;
@@ -7114,6 +7252,7 @@ static int ai__http(const char *method, const char *path, const char *body,
                 ai__fail(AI_EHTTP, "%s %s: not an HTTP reply", method, path);
                 goto done;
             }
+            stays = s[7] == '1';
             for (const char *h = strstr(s, "\r\n") + 2; h < s + hdr - 2;) {
                 const char *eol = strstr(h, "\r\n");
                 size_t hl = (size_t)(eol - h);
@@ -7122,47 +7261,44 @@ static int ai__http(const char *method, const char *path, const char *body,
                 else if (hl > 18 && !strncasecmp(h, "transfer-encoding:", 18)) {
                     for (const char *q = h + 18; q + 7 <= eol; q++)
                         if (!strncasecmp(q, "chunked", 7)) chunked = 1;
+                } else if (hl > 11 && !strncasecmp(h, "connection:", 11)) {
+                    for (const char *q = h + 11; q + 5 <= eol; q++)
+                        if (!strncasecmp(q, "close", 5)) stays = 0;
                 }
                 h = eol + 2;
             }
+            if (status == 204 || status == 304) chunked = 0, clen = 0; /* never a body */
         }
-        if (!chunked && clen >= 0 && raw->len - hdr >= clen) {
-            complete = 1;
-            break;
-        }
-        if (chunked && raw->len >= 5 && !strcmp(TLD_STR(raw) + raw->len - 5, "0\r\n\r\n")) {
+        if (chunked) {
             if (!res && tld_strbuf_alloc(&res, raw->len) != TLD_OK) goto nomem;
-            int d = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), res);
-            if (d == -2) goto nomem;
-            if (d == 1) {
-                complete = 2;
-                break;
-            }
+            chunks = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), &at, res);
+            if (chunks == -2) goto nomem;
+            if (chunks == 2 || chunks < 0) break;
+        } else if (clen >= 0 && raw->len - hdr >= clen) {
+            break;
         }
     }
     if (hdr < 0) {
         ai__fail(AI_EHTTP, "%s %s: connection closed before a reply", method, path);
         goto done;
     }
-    if (complete != 2) {
-        if (!res && tld_strbuf_alloc(&res, raw->len - (int)hdr + 1) != TLD_OK) goto nomem;
-        if (chunked) {
-            int d = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), res);
-            if (d == -2) goto nomem;
-            if (d != 1) {
-                ai__fail(AI_EHTTP, "%s %s: truncated or malformed chunked reply", method,
-                         path);
-                goto done;
-            }
-        } else {
-            if (clen >= 0 && raw->len - hdr < clen) {
-                ai__fail(AI_EHTTP, "%s %s: truncated reply (%ld of %ld bytes)", method,
-                         path, (long)(raw->len - hdr), clen);
-                goto done;
-            }
-            if (clen >= 0) raw->str[hdr + clen] = 0;
-            if (tld_strbuf_append(res, TLD_STR(raw) + hdr) != TLD_OK) goto nomem;
+    if (chunked) {
+        if (chunks < 1) {
+            ai__fail(AI_EHTTP, "%s %s: truncated or malformed chunked reply", method, path);
+            goto done;
         }
+        keep = stays && chunks == 2 && at == (size_t)(raw->len - hdr);
+    } else {
+        if (clen >= 0 && raw->len - hdr < clen) {
+            ai__fail(AI_EHTTP, "%s %s: truncated reply (%ld of %ld bytes)", method, path,
+                     (long)(raw->len - hdr), clen);
+            goto done;
+        }
+        keep = stays && raw->len - hdr == clen; /* more bytes than it said: not kept */
+        if (clen >= 0) raw->str[hdr + clen] = 0;
+        if (tld_strbuf_alloc(&res, raw->len - (int)hdr + 1) != TLD_OK ||
+            tld_strbuf_append(res, TLD_STR(raw) + hdr) != TLD_OK)
+            goto nomem;
     }
     if (status != 200) {
         ai__http_error(method, path, status, res);
@@ -7175,7 +7311,8 @@ static int ai__http(const char *method, const char *path, const char *body,
 nomem:
     ai__nomem();
 done:
-    close(fd);
+    if (keep) ai__idle_put(conn);
+    else ai__conn_close(conn);
     tld_strbuf_free(req);
     tld_strbuf_free(raw);
     tld_strbuf_free(res);
@@ -9268,6 +9405,7 @@ const char *ai_review(const char *what, const char *payload) {
 
 static void ai__shutdown(void) {
     ai_reset();
+    ai__idle_close(1);
     pthread_mutex_lock(&ai__mem_mu);
     free(ai__arena);
     ai__arena = NULL;
@@ -9294,6 +9432,7 @@ static void ai__shutdown(void) {
 #undef AI__CONNECT_MAX
 #undef AI__FNV0
 #undef AI__HOST
+#undef AI__IDLE_MAX
 #undef AI__KEEP_WARN
 #undef AI__MAX_BODY
 #undef AI__NNUM

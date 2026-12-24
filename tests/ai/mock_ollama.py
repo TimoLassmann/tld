@@ -5,6 +5,7 @@ is not a model, and it never talks to a real Ollama.
     mock_ollama.py PORT [CONFIDENCE] [--chunked] [--slow S] [--fail-first PATH:N]
                    [--misfit-first N] [--tool-misfit N] [--tool-unknown N]
                    [--required-only] [--raw FILE]
+                   [--close]
 
 A /api/chat request with "tools" is answered as a model that uses them: when the last
 message is the user's, it calls every offered tool once, in order, with canned arguments
@@ -14,6 +15,9 @@ Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
     get: PATH              a GET (/api/version, /api/tags)
     fail: PATH             a model call answered with the injected HTTP 500
+    conn:                  a client connected
+Connections stay open for further requests; with --close every reply says "Connection:
+close" and ends its connection.
 With --raw, FILE gets one line "PATH BODY" per model call, the body's bytes as received.
 """
 import argparse, hashlib, json, math, sys, threading, time
@@ -36,6 +40,7 @@ ap.add_argument("--tool-unknown", type=int, default=0,
                 help="the first N replies that call tools name a tool that was not offered")
 ap.add_argument("--required-only", action="store_true",
                 help="leave out every member that a schema does not list as required")
+ap.add_argument("--close", action="store_true", help="close the connection after every reply")
 ap.add_argument("--raw", default="", help="file for the bodies as received")
 args = ap.parse_args()
 
@@ -104,6 +109,12 @@ def fake(schema, n, empty=False):
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    wbufsize = -1                       # headers and body leave in one write, and at once:
+    disable_nagle_algorithm = True      # a delayed ACK would cost 40 ms on an open connection
+
+    def setup(self):
+        super().setup()
+        log("conn:")
 
     def log_message(self, *a):
         pass
@@ -112,7 +123,8 @@ class H(BaseHTTPRequestHandler):
         b = json.dumps(obj).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Connection", "close")
+        if args.close:
+            self.send_header("Connection", "close")     # also ends the connection
         if args.chunked:
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
@@ -120,13 +132,13 @@ class H(BaseHTTPRequestHandler):
             for i in range(0, len(b), step):
                 part = b[i:i + step]
                 self.wfile.write(b"%x;ext=1\r\n%s\r\n" % (len(part), part))
+                self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
         else:
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
         self.wfile.flush()
-        self.close_connection = True
 
     def do_GET(self):
         log(f"get: {self.path}")
