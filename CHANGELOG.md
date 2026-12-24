@@ -1,5 +1,28 @@
 # Changelog
 
+## Requests answered by the program (unreleased)
+
+A program can answer the requests of the `ai_` calls itself, for example with a model it
+runs in process, instead of sending them to an Ollama server.
+
+### Added
+
+- `ai_config.send`, an `ai_send_fn`, and `ai_config.send_arg`, at the end of the struct.
+  When `.send` is set, the function gets the method, path and JSON body that would be sent
+  by HTTP and returns a status and the JSON reply. No socket is opened, `GET /api/version`
+  is not asked, and `TLD_AI_HOST` does not matter, even one that is `https://`. There is no
+  environment variable for it; `ai_defaults(NULL)` goes back to the server.
+- The comment of `ai_send_fn` gives the four requests the function has to answer
+  (`GET /api/tags`, `POST /api/chat`, `POST /api/embed`, `POST /v1/systemone`), each with a
+  minimal request and reply, and its rules (thread-safe, no `ai_` calls, keeps to the
+  timeout itself).
+- `GET /api/tags` is asked before every request and its digests are not stored, so those of
+  a server and of different functions never mix. The cache works as with a server.
+- `ai_last()->host` is `"in-process"` for such a call.
+
+Without `.send` nothing changes: requests, cache keys, error texts and statuses are as
+before.
+
 ## Optional members (unreleased)
 
 A member of an `AI_STRUCT` can be one the model may leave out, mostly for the arguments
