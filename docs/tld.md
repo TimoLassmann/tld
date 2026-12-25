@@ -21,6 +21,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [Environment](#sec-environment)
 - [Limitations](#sec-limitations)
 - [Local models](#sec-local-models)
+- [Streaming](#sec-streaming)
 - [Server memory](#sec-server-memory)
 - [Defaults set in code](#sec-defaults-set-in-code)
 - [Without a server](#sec-without-a-server)
@@ -37,8 +38,8 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [hash](#mod-hash): 9 symbols
 - [json](#mod-json): 39 symbols
 - [template](#mod-template): 2 symbols
-- [ai](#mod-ai): 9 symbols
-- [ai: options](#mod-ai-options): 6 symbols
+- [ai](#mod-ai): 10 symbols
+- [ai: options](#mod-ai-options): 7 symbols
 - [ai: program-set defaults](#mod-ai-program-set-defaults): 4 symbols
 - [ai: plain calls](#mod-ai-plain-calls): 4 symbols
 - [ai: embeddings](#mod-ai-embeddings): 9 symbols
@@ -327,6 +328,34 @@ With several tools, ai_chat_call(c, i).name says which one a call is for. Record
 labels and tools known only at run time: ai_fill_dyn, ai_choose_dyn, ai_rate_dyn and
 ai_chat_tool_dyn, with an ai_type or ai_labels the program fills.
 
+<a id="sec-streaming"></a>
+
+## Streaming
+
+With .on_text set, ai_text_with and ai_chat_run hand over the reply's text in pieces
+while the model writes it, and still return the whole text:
+
+```c
+static int show(void *arg, const char *piece) {
+    fputs(piece, arg);
+    fflush(arg);
+    return 0; // non-zero: stop, and the call fails with AI_ECANCEL
+}
+static void tell(void) {
+    const char *story = ai_text_with(AI_OPTS(.on_text = show, .on_text_arg = stdout),
+                                     "Tell a short story");
+    if (!story) fprintf(stderr, "%s\n", ai_error());
+}
+```
+
+on_text runs in the calling thread, in order, before the call returns, and must not call
+the AI functions. Joined, the pieces are the returned string; an empty reply gives none. A
+call can fail after pieces were delivered: NULL still means there is no reply.
+ai_chat_run does not retry an attempt that delivered a piece. Thinking and tool calls
+are not delivered: read ai_last()->thinking and ai_chat_calls afterwards. A reply from
+the cache comes as one piece. TLD_AI_TIMEOUT covers the whole request, the time spent
+in on_text too. ai_fill, decisions and embeddings ignore .on_text.
+
 <a id="sec-server-memory"></a>
 
 ## Server memory
@@ -364,8 +393,9 @@ next to them.
 ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)) makes fn answer the requests in place of
 the Ollama server, say from a model loaded in the same process. fn gets the method,
 path and JSON body that would be sent by HTTP and returns the JSON reply; ai_send_fn lists
-the four requests and the rules for fn. No socket is opened and TLD_AI_HOST is not used;
-ai_last()->host is "in-process". Everything else, the cache too, works as with a server.
+the four requests and the rules for fn, also how it streams a reply. No socket is
+opened and TLD_AI_HOST is not used; ai_last()->host is "in-process". Everything else,
+the cache too, works as with a server.
 .send follows the rules above, but there is no environment variable for it;
 ai_defaults(NULL) goes back to the server.
 
@@ -1473,9 +1503,9 @@ in txt, from {{name}} and {{IF name}}, each mapped to itself.
 
 Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed), conversations with tools (ai_chat_new). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, "---- ai: options ----".
 
-<a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a>
+<a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a><a id="AI_ECANCEL"></a>
 
-### `AI_OK`, `AI_ENOSERVER`, `AI_EHTTP`, `AI_EPARSE`, `AI_ESCHEMA`, `AI_ENOMODEL`, `AI_EIO`, `AI_ENOMEM`, `AI_EARG`
+### `AI_OK`, `AI_ENOSERVER`, `AI_EHTTP`, `AI_EPARSE`, `AI_ESCHEMA`, `AI_ENOMODEL`, `AI_EIO`, `AI_ENOMEM`, `AI_EARG`, `AI_ECANCEL`
 
 ```c
 enum {
@@ -1488,7 +1518,8 @@ enum {
     AI_ENOMODEL,  /* the model is not installed on the server                   */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
-    AI_EARG       /* invalid argument (NULL format, n <= 0, ...)                */
+    AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
+    AI_ECANCEL    /* ai_opts.on_text returned non-zero                          */
 };
 ```
 
@@ -1513,6 +1544,18 @@ Optional numbers for ai_opts and ai_config: .set = 1 marks a value as given, so 
 unset field differs from 0. Write AI_F(0.2) and AI_I(7). An optional member of an
 AI_STRUCT, opt(num) or opt(int), has these types too.
 
+<a id="ai_text_fn"></a>
+
+### `ai_text_fn`
+
+```c
+typedef int (*ai_text_fn)(void *arg, const char *piece);
+```
+
+Gets one piece of a reply's text while the model writes it; set as ai_opts.on_text.
+piece is never NULL or empty and is valid only during the call. Return 0 to go on,
+non-zero to cancel: the call then fails with AI_ECANCEL.
+
 <a id="ai_opts"></a>
 
 ### `ai_opts`
@@ -1533,6 +1576,8 @@ typedef struct {
     int retries;                  /* extra attempts on malformed output (0 = default 2) */
     int fresh;                    /* 1 = bypass the cache for this call */
     ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */
+    ai_text_fn on_text;           /* gets the reply's text in pieces; ignored in ai_defaults */
+    void *on_text_arg;            /* passed to on_text, not copied                 */
 } ai_opts;
 ```
 
@@ -1542,7 +1587,8 @@ unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_r
 use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
 fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
 think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
-conversation (ai_chat_new) uses the fields of text calls except images.
+conversation (ai_chat_new) uses the fields of text calls except images. on_text works in
+ai_text_with and ai_chat_run only (see STREAMING at the top).
 
 <a id="AI_OPTS"></a>
 
@@ -1566,6 +1612,7 @@ compound literal that lives until the end of the enclosing block.
 ```c
 typedef int (*ai_send_fn)(void *arg, const char *method, const char *path,
                           const char *body, double timeout,
+                          ai_text_fn emit, void *emit_arg,
                           int *status, char **reply);
 ```
 
@@ -1577,6 +1624,11 @@ a host; body is the JSON text, NULL for GET; timeout is in seconds. method, path
 are valid only until it returns. Return 0 with *status = an HTTP status and *reply = the
 JSON text, from malloc (tld frees it). Return non-zero when no answer could be made;
 *reply may then be NULL or a malloc'd message. On entry *status is 0 and *reply is NULL.
+
+emit is NULL unless the call streams (ai_opts.on_text). Call emit(emit_arg, piece), from
+the same thread, for each piece of the reply's "content" (whole UTF-8 characters), then
+return the complete reply, which is what counts. Non-zero from emit: cancelled, stop.
+With no piece emitted, tld delivers the reply's text as one.
 
 Any status but 200 is a failure, with the text "error" of the reply as its message:
 AI_ENOMODEL for a 404 that says "not found", else AI_EHTTP. A non-zero return, and a 200
@@ -2297,7 +2349,9 @@ ai_fill retries; when no attempt fits the run fails with AI_ESCHEMA and the mess
 names the call (price.item missing or wrong type). After a successful run every call
 names a tool of c and has arguments that fit. AI_EARG when the conversation does not end in a user
 message or in results, or when a call of the last reply has no result. ai_last()
-describes the last request sent, its thinking text included.
+describes the last request sent, its thinking text included. With .on_text in the
+conversation's options the reply's text is also delivered in pieces; an attempt that
+delivered one is not retried, and a failed or cancelled run leaves c as it was.
 
 <a id="ai_chat_calls"></a>
 
@@ -3479,6 +3533,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_cosine`](#ai_cosine) | function | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_defaults`](#ai_defaults) | function | [ai: program-set defaults](#mod-ai-program-set-defaults) |
 | [`AI_EARG`](#AI_EARG) | constant | [ai](#mod-ai) |
+| [`AI_ECANCEL`](#AI_ECANCEL) | constant | [ai](#mod-ai) |
 | [`AI_EHTTP`](#AI_EHTTP) | constant | [ai](#mod-ai) |
 | [`AI_EIO`](#AI_EIO) | constant | [ai](#mod-ai) |
 | [`ai_embed`](#ai_embed) | function | [ai: embeddings](#mod-ai-embeddings) |
@@ -3535,6 +3590,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`AI_T_rec`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`AI_T_str`](#ai_kind) | constant | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_text`](#ai_text) | function | [ai: plain calls](#mod-ai-plain-calls) |
+| [`ai_text_fn`](#ai_text_fn) | type | [ai: options](#mod-ai-options) |
 | [`ai_text_with`](#ai_text_with) | function | [ai: plain calls](#mod-ai-plain-calls) |
 | [`ai_type`](#ai_type) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_vec`](#ai_vec) | type | [ai: embeddings](#mod-ai-embeddings) |

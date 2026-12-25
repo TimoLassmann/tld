@@ -209,6 +209,13 @@ A program that runs its models itself, without a server, sets
 path, JSON body) that would go to Ollama and returns the JSON reply. `TLD_AI_HOST` is not
 used. [`ai_send_fn`](docs/tld.md#ai_send_fn) lists the four requests it has to answer.
 
+To show a reply while the model writes it, set `.on_text` for `ai_text_with` or
+`ai_chat_new`: `AI_OPTS(.on_text = show, .on_text_arg = stdout)`. `show(arg, piece)` gets
+the text piece by piece and returns non-zero to cancel (`AI_ECANCEL`); the call still
+returns the whole text. It works with a server, with `.send` (the function calls its `emit`
+argument) and with the cache, which gives a replayed reply as one piece. `ai_fill`,
+decisions and embeddings ignore it.
+
 On a machine that can hold only one model, start Ollama with
 `OLLAMA_MAX_LOADED_MODELS=1`; the server then swaps models safely between requests.
 

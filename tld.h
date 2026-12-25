@@ -231,6 +231,29 @@
  *   labels and tools known only at run time: ai_fill_dyn, ai_choose_dyn, ai_rate_dyn and
  *   ai_chat_tool_dyn, with an ai_type or ai_labels the program fills.
  *
+ * STREAMING
+ *   With .on_text set, ai_text_with and ai_chat_run hand over the reply's text in pieces
+ *   while the model writes it, and still return the whole text:
+ *
+ *   static int show(void *arg, const char *piece) {
+ *       fputs(piece, arg);
+ *       fflush(arg);
+ *       return 0; // non-zero: stop, and the call fails with AI_ECANCEL
+ *   }
+ *   static void tell(void) {
+ *       const char *story = ai_text_with(AI_OPTS(.on_text = show, .on_text_arg = stdout),
+ *                                        "Tell a short story");
+ *       if (!story) fprintf(stderr, "%s\n", ai_error());
+ *   }
+ *
+ *   on_text runs in the calling thread, in order, before the call returns, and must not call
+ *   the AI functions. Joined, the pieces are the returned string; an empty reply gives none. A
+ *   call can fail after pieces were delivered: NULL still means there is no reply.
+ *   ai_chat_run does not retry an attempt that delivered a piece. Thinking and tool calls
+ *   are not delivered: read ai_last()->thinking and ai_chat_calls afterwards. A reply from
+ *   the cache comes as one piece. TLD_AI_TIMEOUT covers the whole request, the time spent
+ *   in on_text too. ai_fill, decisions and embeddings ignore .on_text.
+ *
  * SERVER MEMORY
  *   On a machine that can hold only one model, start Ollama with
  *   OLLAMA_MAX_LOADED_MODELS=1; the server then swaps models safely between requests.
@@ -257,8 +280,9 @@
  *   ai_defaults(AI_CONFIG(.send = fn, .send_arg = p)) makes fn answer the requests in place of
  *   the Ollama server, say from a model loaded in the same process. fn gets the method,
  *   path and JSON body that would be sent by HTTP and returns the JSON reply; ai_send_fn lists
- *   the four requests and the rules for fn. No socket is opened and TLD_AI_HOST is not used;
- *   ai_last()->host is "in-process". Everything else, the cache too, works as with a server.
+ *   the four requests and the rules for fn, also how it streams a reply. No socket is
+ *   opened and TLD_AI_HOST is not used; ai_last()->host is "in-process". Everything else,
+ *   the cache too, works as with a server.
  *   .send follows the rules above, but there is no environment variable for it;
  *   ai_defaults(NULL) goes back to the server.
  *
@@ -1151,7 +1175,8 @@ enum {
     AI_ENOMODEL,  /* the model is not installed on the server                   */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
-    AI_EARG       /* invalid argument (NULL format, n <= 0, ...)                */
+    AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
+    AI_ECANCEL    /* ai_opts.on_text returned non-zero                          */
 };
 
 /* ---- ai: options ------------------------------------------------------------------- */
@@ -1164,13 +1189,19 @@ typedef struct { int set; long   v; } ai_i;   /* optional integer */
 #define AI_F(x) ((ai_f){1, (x)})
 #define AI_I(x) ((ai_i){1, (x)})
 
+/* Gets one piece of a reply's text while the model writes it; set as ai_opts.on_text.
+ * piece is never NULL or empty and is valid only during the call. Return 0 to go on,
+ * non-zero to cancel: the call then fails with AI_ECANCEL. */
+typedef int (*ai_text_fn)(void *arg, const char *piece);
+
 /* Per-call options for the *_with calls; every field is optional (0 / NULL / unset).
  * Text calls (ai_text, ai_fill) use all fields except dimensions and no_truncate, with
  * unset fields taken from ai_defaults(.opts). Decisions (ai_yesno, ai_choose, ai_rate)
  * use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
  * fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
  * think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
- * conversation (ai_chat_new) uses the fields of text calls except images. */
+ * conversation (ai_chat_new) uses the fields of text calls except images. on_text works in
+ * ai_text_with and ai_chat_run only (see STREAMING at the top). */
 typedef struct {
     const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */
     const char *system;           /* system prompt (LLM calls) */
@@ -1186,6 +1217,8 @@ typedef struct {
     int retries;                  /* extra attempts on malformed output (0 = default 2) */
     int fresh;                    /* 1 = bypass the cache for this call */
     ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */
+    ai_text_fn on_text;           /* gets the reply's text in pieces; ignored in ai_defaults */
+    void *on_text_arg;            /* passed to on_text, not copied                 */
 } ai_opts;
 
 /* AI_OPTS(.temperature = AI_F(0), .seed = AI_I(7)) -> const ai_opts *, pointing to a
@@ -1202,6 +1235,11 @@ typedef struct {
  * are valid only until it returns. Return 0 with *status = an HTTP status and *reply = the
  * JSON text, from malloc (tld frees it). Return non-zero when no answer could be made;
  * *reply may then be NULL or a malloc'd message. On entry *status is 0 and *reply is NULL.
+ *
+ * emit is NULL unless the call streams (ai_opts.on_text). Call emit(emit_arg, piece), from
+ * the same thread, for each piece of the reply's "content" (whole UTF-8 characters), then
+ * return the complete reply, which is what counts. Non-zero from emit: cancelled, stop.
+ * With no piece emitted, tld delivers the reply's text as one.
  *
  * Any status but 200 is a failure, with the text "error" of the reply as its message:
  * AI_ENOMODEL for a 404 that says "not found", else AI_EHTTP. A non-zero return, and a 200
@@ -1262,6 +1300,7 @@ typedef struct {
  *   {"answers":{"urgency":{"score":0.8,"confidence":0.7}}}   (reply) */
 typedef int (*ai_send_fn)(void *arg, const char *method, const char *path,
                           const char *body, double timeout,
+                          ai_text_fn emit, void *emit_arg,
                           int *status, char **reply);
 
 /* Program-wide defaults for ai_defaults, written AI_CONFIG(.llm = "...", ...). Precedence,
@@ -1783,7 +1822,9 @@ TLD_API int ai_chat_user(ai_chat *c, const char *fmt, ...) __attribute__((format
  * names the call (price.item missing or wrong type). After a successful run every call
  * names a tool of c and has arguments that fit. AI_EARG when the conversation does not end in a user
  * message or in results, or when a call of the last reply has no result. ai_last()
- * describes the last request sent, its thinking text included. */
+ * describes the last request sent, its thinking text included. With .on_text in the
+ * conversation's options the reply's text is also delivered in pieces; an attempt that
+ * delivered one is not retried, and a failed or cancelled run leaves c as it was. */
 TLD_API const char *ai_chat_run(ai_chat *c);
 
 /* The number of tool calls in the last reply: 0 before the first run, after a reply that
@@ -6329,6 +6370,18 @@ static int ai__parse(const char *s, tld_json_obj **out) {
     return ai__parse_n(s, n, out);
 }
 
+/* The value of key in o (a direct member, not a path), or NULL. */
+static tld_json_val *ai__jfind(const tld_json_obj *o, const char *key) {
+    for (int i = 0; o && i < o->n; i++)
+        if (!strcmp(TLD_STR(o->key[i]), key)) return o->v[i];
+    return NULL;
+}
+
+static const char *ai__jstr(const tld_json_obj *o, const char *key) {
+    tld_json_val *v = ai__jfind(o, key);
+    return v && v->type == TLD_JSON_STR && v->value.str ? TLD_STR(v->value.str) : NULL;
+}
+
 static const char *ai__str(tld_json_obj *o, const char *path) {
     const char *s = NULL;
     return tld_json_get_str(o, path, &s) == TLD_OK ? s : NULL;
@@ -7064,26 +7117,181 @@ static ai__conn *ai__conn_open(double deadline) {
     return c;
 }
 
+/* ai: streamed replies. A server sends one JSON object per line while the model writes;
+ * the lines are read as they arrive and joined into the reply a request without streaming
+ * would have got. */
+
+typedef struct {
+    ai_text_fn fn;        /* the call's on_text */
+    void *arg;
+    int sent, cancelled;  /* a piece was delivered; fn returned non-zero */
+    /* reading a server's reply: */
+    size_t fed;           /* bytes of the body taken so far */
+    char role[32];
+    tld_strbuf *line, *content, *thinking;
+    tld_json_arr *calls;  /* the tool calls of all lines */
+    tld_json_obj *reply;  /* the line with "done": true, then the joined reply */
+} ai__stream;
+
+static int ai__cancelled(void) { return ai__fail(AI_ECANCEL, "cancelled by on_text"); }
+
+/* Deliver one piece; non-zero once the caller has cancelled. .send's function gets this
+ * as emit. */
+static int ai__emit(void *arg, const char *piece) {
+    ai__stream *st = arg;
+    if (!st->cancelled && piece && *piece) {
+        st->sent = 1;
+        st->cancelled = st->fn(st->arg, piece) != 0;
+    }
+    return st->cancelled;
+}
+
+/* A reply that was not delivered while it arrived (the cache's, or .send's without emit)
+ * is one piece. 0, or -1 when the caller has cancelled. */
+static int ai__emit_whole(ai__stream *st, tld_json_obj *reply) {
+    if (!st) return 0;
+    if (!st->sent) ai__emit(st, ai__str(reply, "message.content"));
+    return st->cancelled ? ai__cancelled() : 0;
+}
+
+static int ai__stream_open(ai__stream *st) {
+    if (tld_strbuf_alloc(&st->line, 1024) != TLD_OK ||
+        tld_strbuf_alloc(&st->content, 1024) != TLD_OK ||
+        tld_strbuf_alloc(&st->thinking, 64) != TLD_OK ||
+        tld_json_arr_alloc(&st->calls) != TLD_OK)
+        return ai__nomem();
+    return 0;
+}
+
+/* Free what reading needed; .reply stays. */
+static void ai__stream_close(ai__stream *st) {
+    tld_strbuf_free(st->line);
+    tld_strbuf_free(st->content);
+    tld_strbuf_free(st->thinking);
+    tld_json_arr_free(st->calls);
+    st->line = st->content = st->thinking = NULL;
+    st->calls = NULL;
+}
+
+/* Join the message of one line to what has come so far and deliver its text. */
+static int ai__stream_message(ai__stream *st, const tld_json_obj *msg) {
+    const char *role = ai__jstr(msg, "role"), *text = ai__jstr(msg, "content"),
+               *th = ai__jstr(msg, "thinking");
+    tld_json_val *tc = ai__jfind(msg, "tool_calls");
+    if (role) ai__setstr(st->role, sizeof st->role, role);
+    if ((text && tld_strbuf_append(st->content, text) != TLD_OK) ||
+        (th && tld_strbuf_append(st->thinking, th) != TLD_OK))
+        return ai__nomem();
+    if (tc && tc->type != TLD_JSON_NULL) {
+        if (tc->type != TLD_JSON_ARR || !tc->value.arr)
+            return ai__fail(AI_ESCHEMA, "tool_calls is not an array");
+        for (int i = 0; i < tc->value.arr->n; i++) { /* the values are moved, not copied */
+            tld_json_val *to = st->calls->v[st->calls->n], *from = tc->value.arr->v[i];
+            *to = *from;
+            from->type = TLD_JSON_NULL;
+            st->calls->n++;
+            if (tld__json_arr_chk_space(st->calls) != TLD_OK) return ai__nomem();
+        }
+    }
+    ai__emit(st, text);
+    return st->cancelled ? ai__cancelled() : 0;
+}
+
+/* Read the line in st->line and empty it. */
+static int ai__stream_line(ai__stream *st) {
+    const char *s = TLD_STR(st->line);
+    size_t n = (size_t)st->line->len;
+    if (st->reply || strspn(s, " \t\r") == n) { /* after the last line, or blank */
+        tld_strbuf_clear(st->line);
+        return 0;
+    }
+    tld_json_obj *o = NULL;
+    if (ai__parse_n(s, n, &o))
+        return ai__t_st == AI_ENOMEM
+                   ? -1
+                   : ai__fail(AI_EPARSE, "/api/chat: a line of the reply is not a JSON object");
+    tld_strbuf_clear(st->line);
+    const char *err = ai__jstr(o, "error");
+    tld_json_val *mv = ai__jfind(o, "message"), *done = ai__jfind(o, "done");
+    int rc = 0;
+    if (err)
+        rc = ai__fail(AI_EHTTP, "POST /api/chat: %.300s", err);
+    else if (mv && mv->type == TLD_JSON_OBJ && mv->value.obj)
+        rc = ai__stream_message(st, mv->value.obj);
+    if (!rc && done && done->type == TLD_JSON_BOOL_TRUE)
+        st->reply = o;
+    else
+        tld_json_obj_free(o);
+    return rc;
+}
+
+/* Take the next n bytes of the body and read every line they complete. */
+static int ai__stream_feed(ai__stream *st, const char *p, size_t n) {
+    st->fed += n;
+    while (n) {
+        const char *nl = memchr(p, '\n', n);
+        size_t k = nl ? (size_t)(nl - p) : n;
+        if (tld_strbuf_append_n(st->line, p, k) != TLD_OK) return ai__nomem();
+        if (!nl) break;
+        if (ai__stream_line(st)) return -1;
+        p += k + 1;
+        n -= k + 1;
+    }
+    return 0;
+}
+
+/* The body has ended: read a last line without a newline and put the joined message into
+ * the line with "done": true. */
+static int ai__stream_end(ai__stream *st) {
+    if (st->line->len && ai__stream_line(st)) return -1;
+    if (!st->reply)
+        return ai__fail(AI_EHTTP, "POST /api/chat: incomplete reply (no \"done\": true)");
+    tld_json_obj *msg = NULL;
+    int rc = ai__put(&msg, TLD_JSTR("role", *st->role ? st->role : "assistant")) ||
+             ai__put(&msg, TLD_JSTR("content", TLD_STR(st->content)));
+    if (!rc && st->thinking->len)
+        rc = ai__put(&msg, TLD_JSTR("thinking", TLD_STR(st->thinking)));
+    if (!rc && st->calls->n) {
+        rc = ai__put(&msg, TLD_JARR("tool_calls", st->calls));
+        st->calls = NULL;
+    }
+    if (!rc) {
+        tld_json_val v = {.type = TLD_JSON_OBJ, .value.obj = msg};
+        if (tld_json_set_val(st->reply, "message", &v) != TLD_OK) rc = ai__nomem();
+    }
+    tld_json_obj_free(msg);
+    return rc ? -1 : 0;
+}
+
+/* The size line of the chunk at s + *i: 1 = read, with *sz the size and *i past the line;
+ * 0 = incomplete, -1 = malformed. */
+static int ai__chunk_size(const char *s, size_t n, size_t *i, size_t *sz) {
+    size_t k = *i, v = 0;
+    int digits = 0;
+    while (k < n && isxdigit((unsigned char)s[k])) {
+        int c = tolower((unsigned char)s[k]);
+        v = v * 16 + (size_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+        if (++digits > 8) return -1;
+        k++;
+    }
+    if (k >= n) return 0;
+    if (!digits) return -1;
+    while (k < n && s[k] != '\n') k++; /* chunk extensions, CR */
+    if (k >= n) return 0;
+    *i = k + 1;
+    *sz = v;
+    return 1;
+}
+
 /* Decode the chunks of a body that begin at s + *at and are complete, append them to out
  * and move *at past them, so a body can be decoded while it arrives. 2 = the body has
  * ended, and *at is its length; 1 = the last chunk is there, but not the empty line after
  * the trailers; 0 = incomplete, -1 = malformed, -2 = out of memory. */
 static int ai__dechunk(const char *s, size_t n, size_t *at, tld_strbuf *out) {
     for (;;) {
-        size_t i = *at;
-        size_t sz = 0;
-        int digits = 0;
-        while (i < n && isxdigit((unsigned char)s[i])) {
-            int c = tolower((unsigned char)s[i]);
-            sz = sz * 16 + (size_t)(c <= '9' ? c - '0' : c - 'a' + 10);
-            if (++digits > 8) return -1;
-            i++;
-        }
-        if (i >= n) return 0;
-        if (!digits) return -1;
-        while (i < n && s[i] != '\n') i++; /* chunk extensions, CR */
-        if (i >= n) return 0;
-        i++;
+        size_t i = *at, sz = 0;
+        int head = ai__chunk_size(s, n, &i, &sz);
+        if (head <= 0) return head;
         while (sz == 0) { /* trailers are ignored, up to an empty line */
             const char *nl = memchr(s + i, '\n', n - i);
             if (!nl) return 1;
@@ -7105,6 +7313,20 @@ static int ai__dechunk(const char *s, size_t n, size_t *at, tld_strbuf *out) {
     }
 }
 
+/* Feed st the bytes of a streamed body that have arrived and were not read yet. body is
+ * the n bytes after the headers; res, when the body is chunked, holds its complete chunks,
+ * which end at body + at. The data of a chunk still arriving is read too, so that a line
+ * is delivered as soon as it is there. */
+static int ai__stream_body(ai__stream *st, const char *body, size_t n, const tld_strbuf *res,
+                           size_t at) {
+    if (!res) return ai__stream_feed(st, body + st->fed, n - st->fed);
+    size_t got = (size_t)res->len, i = at, sz = 0;
+    if (st->fed < got && ai__stream_feed(st, TLD_STR(res) + st->fed, got - st->fed)) return -1;
+    if (ai__chunk_size(body, n, &i, &sz) != 1) return 0;
+    size_t have = TLD_MIN(sz, n - i), off = st->fed - got;
+    return off < have ? ai__stream_feed(st, body + i + off, have - off) : 0;
+}
+
 /* Message for a non-200 reply: the server's {"error": ...} if it has one. */
 static void ai__http_error(const char *method, const char *path, int status,
                            tld_strbuf *body) {
@@ -7121,14 +7343,17 @@ static void ai__http_error(const char *method, const char *path, int status,
 /* ai__http when the program set .send: its function answers instead of the server. No
  * lock is held here. */
 static int ai__ask_program(const char *method, const char *path, const char *body, double timeout,
-                       tld_strbuf **out) {
+                       ai__stream *st, tld_strbuf **out) {
     ai_send_fn fn = ai__c->send;
     tld_strbuf *res = NULL;
     char *reply = NULL;
     int status = 0, rc = -1;
-    int failed = fn(ai__c->send_arg, method, path, body, timeout, &status, &reply);
+    int failed = fn(ai__c->send_arg, method, path, body, timeout, st ? ai__emit : NULL, st,
+                    &status, &reply);
     size_t n = reply ? strlen(reply) : 0;
-    if (failed)
+    if (st && st->cancelled)
+        ai__cancelled();
+    else if (failed)
         ai__fail(AI_EHTTP, "%s %s: %.300s", method, path,
                  n ? reply : "the program's send function gave no answer");
     else if (n > (size_t)AI__MAX_BODY)
@@ -7155,13 +7380,15 @@ static int ai__ask_program(const char *method, const char *path, const char *bod
  * arrived, the request is sent once more on a new one, within the same timeout; nothing
  * else is retried. After a complete reply, whatever its status, the connection is kept
  * unless the server closes it; after a failure it is closed.
- * body NULL = GET. On HTTP 200 returns 0 and the body in *out (caller frees). Otherwise -1 with the status set:
+ * body NULL = GET. With st the reply is streamed: its lines are read as they arrive, and on
+ * success st->reply is the joined reply (from a server; .send's is in *out).
+ * On HTTP 200 returns 0 and the body in *out (caller frees). Otherwise -1 with the status set:
  * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. With .send set
  * the program's function answers and no socket is opened. */
 static int ai__http(const char *method, const char *path, const char *body,
-                    double timeout, tld_strbuf **out) {
+                    double timeout, ai__stream *st, tld_strbuf **out) {
     *out = NULL;
-    if (ai__c->send) return ai__ask_program(method, path, body, timeout, out);
+    if (ai__c->send) return ai__ask_program(method, path, body, timeout, st, out);
     if (ai__host_ok()) return -1;
     double deadline = ai__now() + timeout;
     ai__conn *conn = ai__idle_take();
@@ -7186,6 +7413,7 @@ static int ai__http(const char *method, const char *path, const char *body,
     if (tld_strbuf_append(req, "\r\n") != TLD_OK || (body && tld_strbuf_append(req, body) != TLD_OK))
         goto nomem;
     if (tld_strbuf_alloc(&raw, 16384) != TLD_OK) goto nomem;
+    if (st && ai__stream_open(st)) goto done;
     goto attempt;
 again: /* the reused connection was closed: nothing was read, raw is empty */
     ai__conn_close(conn);
@@ -7273,10 +7501,14 @@ attempt:;
             if (!res && tld_strbuf_alloc(&res, raw->len) != TLD_OK) goto nomem;
             chunks = ai__dechunk(TLD_STR(raw) + hdr, (size_t)(raw->len - hdr), &at, res);
             if (chunks == -2) goto nomem;
-            if (chunks == 2 || chunks < 0) break;
-        } else if (clen >= 0 && raw->len - hdr >= clen) {
-            break;
         }
+        if (st && status == 200) {
+            size_t got = (size_t)(raw->len - hdr);
+            if (!chunked && clen >= 0 && got > (size_t)clen) got = (size_t)clen;
+            if (ai__stream_body(st, TLD_STR(raw) + hdr, got, chunked ? res : NULL, at))
+                goto done;
+        }
+        if (chunked ? chunks == 2 || chunks < 0 : clen >= 0 && raw->len - hdr >= clen) break;
     }
     if (hdr < 0) {
         ai__fail(AI_EHTTP, "%s %s: connection closed before a reply", method, path);
@@ -7304,6 +7536,10 @@ attempt:;
         ai__http_error(method, path, status, res);
         goto done;
     }
+    if (st && ai__stream_end(st)) {
+        keep = 0;
+        goto done;
+    }
     *out = res;
     res = NULL;
     rc = 0;
@@ -7313,6 +7549,7 @@ nomem:
 done:
     if (keep) ai__idle_put(conn);
     else ai__conn_close(conn);
+    if (st) ai__stream_close(st);
     tld_strbuf_free(req);
     tld_strbuf_free(raw);
     tld_strbuf_free(res);
@@ -7323,7 +7560,7 @@ done:
 static int ai__get(const char *path, tld_json_obj **out) {
     tld_strbuf *b = NULL;
     *out = NULL;
-    if (ai__http("GET", path, NULL, TLD_MIN(ai__c->timeout, 30.0), &b)) return -1;
+    if (ai__http("GET", path, NULL, TLD_MIN(ai__c->timeout, 30.0), NULL, &b)) return -1;
     int rc = ai__parse_buf(b, out);
     tld_strbuf_free(b);
     if (rc && ai__t_st != AI_ENOMEM)
@@ -7349,7 +7586,7 @@ static int ai__server_up(void) {
                         AI__HOST(ai__c), why);
     tld_strbuf *b = NULL;
     if (ai__http("GET", "/api/version", NULL, TLD_MIN(ai__c->timeout, AI__CONNECT_MAX),
-                 &b)) {
+                 NULL, &b)) {
         if (ai__t_st == AI_ENOSERVER) return -1;
         char msg[512];
         ai__setstr(msg, sizeof msg, ai__t_err);
@@ -7577,10 +7814,11 @@ static void ai__cache_store(const char *key, const char *ep, const char *model,
 }
 
 /* Send req to endpoint for model, or replay it from the cache. Returns the parsed
- * reply (caller frees) or NULL with the status set. req stays the caller's. */
-
+ * reply (caller frees) or NULL with the status set. req stays the caller's. With st the
+ * reply's text is delivered to it; the cache key and entry are those of the request
+ * without streaming, "stream": false. */
 static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *req,
-                              int fresh) {
+                              int fresh, ai__stream *st) {
     memset(&ai__t_last, 0, sizeof ai__t_last);
     ai__t_last.model = ai__kdup(model);
     ai__t_last.host = ai__kdup(AI__WHERE(ai__c));
@@ -7625,17 +7863,44 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
         }
         ai__t_last.from_cache = 1;
         tld_debug("ai: %s answered from the cache", ep);
+        if (ai__emit_whole(st, resp)) {
+            tld_json_obj_free(resp);
+            ai__seen_release(base, occ);
+            return NULL;
+        }
         return resp;
     }
 
     double t0 = ai__now();
     tld_strbuf *rb = NULL;
-    int rc = ai__http("POST", ep, TLD_STR(body), ai__c->timeout, &rb);
+    int rc = 0, lines = st && !ai__c->send; /* a server streams lines */
+    if (lines) { /* the same body but for "stream", which keeps its place */
+        tld_json_val on = {.type = TLD_JSON_BOOL_TRUE, .value.b_num = 1},
+                     off = {.type = TLD_JSON_BOOL_FALSE, .value.b_num = 0};
+        tld_strbuf_free(body);
+        body = NULL;
+        if (tld_json_set_val(req, "stream", &on) != TLD_OK)
+            rc = ai__nomem();
+        else
+            rc = ai__dump(req, &body, 0);
+        if (tld_json_set_val(req, "stream", &off) != TLD_OK) rc = ai__nomem();
+    }
+    if (!rc) rc = ai__http("POST", ep, TLD_STR(body), ai__c->timeout, st, &rb);
     ai__t_last.seconds = ai__now() - t0;
-    if (!rc && ai__parse_buf(rb, &resp))
+    if (lines) { /* the joined reply; after a failure it is dropped */
+        if (rc) tld_json_obj_free(st->reply);
+        else resp = st->reply;
+        st->reply = NULL;
+    } else if (!rc && ai__parse_buf(rb, &resp)) {
         rc = ai__t_st == AI_ENOMEM
                  ? -1
                  : ai__fail(AI_EPARSE, "POST %s: reply is not a JSON object", ep);
+    }
+    if (!rc && ai__emit_whole(st, resp)) {
+        tld_json_obj_free(resp);
+        resp = NULL;
+        rc = -1;
+    }
     tld_strbuf_free(rb);
     tld_strbuf_free(body);
     if (rc) {
@@ -7779,10 +8044,11 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
 /* One /api/chat request for model: messages msgs (owned), "stream": false, format (owned,
  * may be NULL), tools (owned, may be NULL), then the options of o (already merged), in
  * this key order, so a request without tools is byte for byte what it was and cached
- * replies still match. Returns the reply (caller frees) or NULL with the status set;
- * sets ai_last()'s tokens and thinking. */
+ * replies still match. With st the reply is streamed (see ai__call). Returns the reply
+ * (caller frees) or NULL with the status set; sets ai_last()'s tokens and thinking. */
 static tld_json_obj *ai__chat_send(const ai_opts *o, const char *model, tld_json_arr *msgs,
-                                   tld_json_obj *format, tld_json_arr *tools) {
+                                   tld_json_obj *format, tld_json_arr *tools,
+                                   ai__stream *st) {
     tld_json_obj *req = NULL, *r = NULL;
     int rc = ai__put(&req, TLD_JSTR("model", model));
     if (!rc) rc = ai__put(&req, TLD_JARR("messages", msgs));
@@ -7794,7 +8060,7 @@ static tld_json_obj *ai__chat_send(const ai_opts *o, const char *model, tld_json
     else tld_json_arr_free(tools);
     if (!rc) rc = ai__add_options(&req, o);
     if (!rc) {
-        r = ai__call("/api/chat", model, req, o->fresh);
+        r = ai__call("/api/chat", model, req, o->fresh, st);
         if (r) {
             const char *th = ai__str(r, "message.thinking");
             ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
@@ -7836,7 +8102,9 @@ static char *ai__chat(const ai_opts *call, const char *prompt, tld_json_obj *for
         tld_json_obj_free(format);
         return NULL;
     }
-    tld_json_obj *r = ai__chat_send(o, model, msgs, format, NULL);
+    ai__stream st = {.fn = o->on_text, .arg = o->on_text_arg};
+    int streams = st.fn && !format; /* a struct is not streamed */
+    tld_json_obj *r = ai__chat_send(o, model, msgs, format, NULL, streams ? &st : NULL);
     if (r) {
         const char *c = ai__str(r, "message.content");
         if (!c)
@@ -8399,18 +8667,6 @@ static void ai__tcalls_free(ai__tcall *k, int n) {
     free(k);
 }
 
-/* The value of key in o (a direct member, not a path), or NULL. */
-static tld_json_val *ai__jfind(const tld_json_obj *o, const char *key) {
-    for (int i = 0; o && i < o->n; i++)
-        if (!strcmp(TLD_STR(o->key[i]), key)) return o->v[i];
-    return NULL;
-}
-
-static const char *ai__jstr(const tld_json_obj *o, const char *key) {
-    tld_json_val *v = ai__jfind(o, key);
-    return v && v->type == TLD_JSON_STR && v->value.str ? TLD_STR(v->value.str) : NULL;
-}
-
 ai_chat *ai_chat_new(const ai_opts *o) {
     ai__begin();
     if (o && o->images) {
@@ -8683,12 +8939,14 @@ const char *ai_chat_run(ai_chat *c) {
             tld_json_arr_free(tools);
             break;
         }
-        tld_json_obj *r = ai__chat_send(&m, model, msgs, NULL, tools);
+        ai__stream st = {.fn = m.on_text, .arg = m.on_text_arg};
+        tld_json_obj *r = ai__chat_send(&m, model, msgs, NULL, tools, st.fn ? &st : NULL);
         if (r) {
             out = ai__chat_accept(c, r);
             tld_json_obj_free(r);
         }
-        if (ai__t_st == AI_ENOMEM) break;
+        /* text the caller has seen is not asked for again */
+        if (ai__t_st == AI_ENOMEM || st.sent) break;
     }
     ai__leave();
     return out;
@@ -8937,7 +9195,7 @@ static tld_json_obj *ai__decide(const ai_opts *call, const char *name, const cha
     ai__drop(criteria);
     if (!rc) rc = ai__add_images(&req, o);
     if (!rc) {
-        r = ai__call("/v1/systemone", model, req, o->fresh);
+        r = ai__call("/v1/systemone", model, req, o->fresh, NULL);
         if (r) {
             ai__t_last.prompt_tokens = ai__long(r, "usage.input_tokens");
             ai__t_last.output_tokens = ai__long(r, "usage.output_tokens");
@@ -9153,7 +9411,7 @@ static ai_vecs ai__embed_impl(const ai_opts *call, const char *const *texts, int
     if (!rc && o->no_truncate) rc = ai__put(&req, TLD_JBOOL("truncate", 0));
     if (!rc && o->dimensions.set) rc = ai__put(&req, TLD_JINT("dimensions", o->dimensions.v));
     if (!rc) rc = ai__add_options(&req, o);
-    tld_json_obj *r = rc ? NULL : ai__call("/api/embed", model, req, o->fresh);
+    tld_json_obj *r = rc ? NULL : ai__call("/api/embed", model, req, o->fresh, NULL);
     tld_json_obj_free(req);
     if (!r) return out;
     ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
