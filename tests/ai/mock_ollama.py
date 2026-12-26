@@ -14,7 +14,9 @@ message is the user's, it calls every offered tool once, in order, with canned a
 A /api/chat request with "stream": true gets the same reply as with false, as Ollama streams
 it: one JSON object per line, each in a chunk of its own, the thinking and the content a word
 at a time, each tool call on a line, and a last line with "done": true and the counts. When
-the user's text holds "[stream error]", an error line comes after the second word.
+the user's text holds "[stream error]", an error line comes after the second word; when it is
+"[stream long]", the reply is one word of 1500 bytes, one of 200 as thinking, and 17 tool calls,
+all sent in one write, so that the client allocates the same each time (tests/oom/oom_ai.c).
 
 Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
@@ -25,7 +27,7 @@ Connections stay open for further requests; with --close every reply says "Conne
 close" and ends its connection.
 With --raw, FILE gets one line "PATH BODY" per model call, the body's bytes as received.
 """
-import argparse, hashlib, json, math, re, sys, threading, time
+import argparse, hashlib, io, json, math, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -255,10 +257,18 @@ class H(BaseHTTPRequestHandler):
                 else:
                     content = "Mock reply to: " + msgs[-1]["content"]
                 message = {"role": "assistant", "content": content}
+                if msgs[-1]["content"] == "[stream long]":
+                    message = {"role": "assistant", "content": "x" * 1500, "thinking": "y" * 200,
+                               "tool_calls": [{"function": {"name": "f", "arguments": {}}}] * 17}
             whole = {"model": req["model"], "message": message,
                      "done": True, "prompt_eval_count": 40, "eval_count": 12,
                      "total_duration": 5043500667}
-            if req.get("stream"):
+            if req.get("stream") and msgs[-1]["content"] == "[stream long]":
+                out, self.wfile = self.wfile, io.BytesIO()
+                self.stream(whole, False)
+                out.write(self.wfile.getvalue())
+                self.wfile = out
+            elif req.get("stream"):
                 self.stream(whole, "[stream error]" in msgs[-1]["content"])
             else:
                 self.reply(whole)

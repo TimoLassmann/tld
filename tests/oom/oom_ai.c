@@ -247,7 +247,7 @@ static int sc_send(void)
 /* Streamed replies (ai_opts.on_text). A run may fail after pieces were delivered, but what
  * was delivered is then a beginning of the reply, and after a success it is all of it. */
 struct pieces {
-        char text[512];
+        char text[2048];
         int n, stop_at;         /* stop_at: the piece that cancels, 0 for none */
 };
 static int on_piece(void *arg, const char *piece)
@@ -267,6 +267,7 @@ static int sc_stream(void)
         const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "%s", TICKET);
         int ok = s != NULL;
         if(ok ? strcmp(s, want) || strcmp(p.text, want) : strncmp(p.text, want, strlen(p.text))) abort();
+        if(!ok && ai_status() != AI_ENOMEM) abort();
         ai_reset();
         return ok ? 0 : 1;
 }
@@ -320,7 +321,21 @@ static int sc_stream_chat(void)
         ai_reset();
         return ok ? 0 : 1;
 }
-/* a function of the program that emits its reply, or leaves that to tld (*arg 0) */
+/* a reply for which every buffer of the stream has to grow: a line and a text of more than 1 kB,
+ * thinking of 200 bytes, and more tool calls than a new array has room for */
+static int sc_stream_long(void)
+{
+        struct pieces p = {{0}, 0, 0};
+        const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "[stream long]");
+        int ok = s != NULL;
+        if(ok && (strcmp(s, p.text) || strlen(s) != 1500 || !ai_last()->thinking || strlen(ai_last()->thinking) != 200)) abort();
+        if(!ok && ai_status() != AI_ENOMEM) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* a function of the program that emits its reply, or leaves that to tld (*arg 0); with *arg 2 it
+ * goes on after a cancel and returns the reply, which is then tld's to free */
+static int no_reply;     /* send_pieces had no memory: after a cancel tld does not say so */
 static int send_pieces(void *arg, const char *method, const char *path, const char *body, double timeout,
                        ai_text_fn emit, void *emit_arg, int *status, char **reply)
 {
@@ -328,11 +343,12 @@ static int send_pieces(void *arg, const char *method, const char *path, const ch
                                        : "{\"message\":{\"role\":\"assistant\",\"content\":\"hi you\"}}";
         (void) path, (void) body, (void) timeout;
         *status = 200;
-        if(emit && *(int *) arg && (emit(emit_arg, "hi ") || emit(emit_arg, "you"))){
+        if(emit && *(int *) arg && (emit(emit_arg, "hi ") | emit(emit_arg, "you")) && *(int *) arg == 1){
                 return 1;
         }
         *reply = malloc(strlen(s) + 1);
         if(!*reply){
+                no_reply = 1;
                 return 1;
         }
         strcpy(*reply, s);
@@ -340,14 +356,15 @@ static int send_pieces(void *arg, const char *method, const char *path, const ch
 }
 static int sc_stream_send(void)
 {
-        int emits = 1;
+        int emits = 2;
         int ok = 1;
+        no_reply = 0;
         for(; ok && emits >= 0; emits--){
                 struct pieces p = {{0}, 0, 0}, q = {{0}, 0, 1};
                 ok = ai_defaults(AI_CONFIG(.send = send_pieces, .send_arg = &emits)) == TLD_OK &&
                      ai_text_with(AI_OPTS(STREAM(&p)), "Summarise: %s", TICKET) && !strcmp(p.text, "hi you") &&
-                     p.n == 1 + emits && !ai_text_with(AI_OPTS(STREAM(&q)), "Summarise: %s", TICKET) &&
-                     ai_status() == AI_ECANCEL && q.n == 1;
+                     p.n == 1 + (emits > 0) && !ai_text_with(AI_OPTS(STREAM(&q)), "Summarise: %s", TICKET) &&
+                     ai_status() == AI_ECANCEL && q.n == 1 && !no_reply;
         }
         if(ai_defaults(NULL) != TLD_OK){        /* as in sc_send */
                 ok = 0;
@@ -382,6 +399,7 @@ static const struct oom_scenario scenarios[] = {
         {"stream_cancel", sc_stream_cancel, "on_text cancels, at the first piece and at the third", NULL, 0},
         {"stream_error", sc_stream_error, "the server breaks off a streamed reply with an error", NULL, 0},
         {"stream_chat", sc_stream_chat, "a streamed conversation: two tools, the calls, results, the answer", CACHE_WARNING, 0},
+        {"stream_long", sc_stream_long, "a streamed reply for which every buffer has to grow", CACHE_WARNING, 0},
         {"stream_send", sc_stream_send, "a function of the program emits its reply, or not; then a cancel", CACHE_WARNING, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
