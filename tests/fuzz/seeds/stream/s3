@@ -1,0 +1,17 @@
+	HTTP/1.1 200 OK
+Transfer-Encoding: chunked
+
+57
+{"model":"m","message":{"role":"assistant","content":"","thinking":"hm"},"done":false}
+
+4d
+{"model":"m","message":{"role":"assistant","content":"I look"},"done":false}
+
+8a
+{"model":"m","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"fz","arguments":{"city":"a"}}}]},"done":false}
+
+80
+{"model":"m","message":{"role":"assistant","content":""},"done_reason":"stop","done":true,"prompt_eval_count":4,"eval_count":2}
+
+0
+

@@ -188,7 +188,7 @@ add_test(NAME misuse-rejected
 # change to an internal function they call would otherwise first fail there: compile
 # each one here, with the build's compiler and no libFuzzer (they define only
 # LLVMFuzzerTestOneInput).
-foreach(t json template ai http)
+foreach(t json template ai http stream)
   add_test(NAME fuzz-compile-${t}
     COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -fsyntax-only
             -I${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_${t}.c)

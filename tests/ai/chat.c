@@ -1,4 +1,4 @@
-/* tests/ai/chat.c [mock|misfit|unknown] - conversations with tools (ai_chat_*).
+/* tests/ai/chat.c [mock|mock-stream|misfit|unknown] - conversations with tools (ai_chat_*).
  *
  * With no argument, no server is needed (TLD_AI_HOST is pointed at a closed port as a
  * safety net): every AI_EARG case, the tools array a conversation sends, and replies
@@ -6,7 +6,9 @@
  *
  * With "mock", a whole conversation runs against tests/ai/mock_ollama.py (TLD_AI_HOST):
  * three tool calls in one reply, results, a final answer, a second turn, ai_reset()
- * between, and a plain conversation. run.sh checks the requests and the replay.
+ * between, and a plain conversation. run.sh checks the requests and the replay. With
+ * "mock-stream" it is the same conversation with on_text, whose pieces must join to the
+ * text of each reply; run.sh compares its requests with those of "mock".
  *
  * With "misfit", the mock was started with --tool-misfit 2: calls with empty arguments
  * fail with AI_ESCHEMA, are retried, and leave the conversation as it was. With
@@ -320,14 +322,30 @@ static int local(void) {
     return bad;
 }
 
+static ai_text_fn on_text; /* piece() with mock-stream, else NULL */
+static char joined[1024];
+static int piece(void *arg, const char *s) {
+    (void)arg;
+    size_t n = strlen(joined);
+    snprintf(joined + n, sizeof joined - n, "%s", s);
+    return 0;
+}
+
+static const char *run(ai_chat *c) {
+    joined[0] = 0;
+    const char *r = ai_chat_run(c);
+    if (on_text) expect("the pieces join to the reply", r && !strcmp(joined, r), joined);
+    return r;
+}
+
 static int mock(void) {
-    ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools.", .temperature = AI_F(0)));
+    ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools.", .temperature = AI_F(0), .on_text = on_text));
     expect("ai_chat_new", c != NULL, NULL);
     expect("tools offered", ai_chat_tool(c, "weather", "Current weather", weather_args) == TLD_OK &&
                                 ai_chat_tool(c, "calc", "Arithmetic", calc_args) == TLD_OK &&
                                 ai_chat_tool_dyn(c, "lookup", "Find a record", &lookup_t) == TLD_OK, NULL);
     expect("user", ai_chat_user(c, "%s", "What is the weather in Perth, and 2 + 3?") == TLD_OK, NULL);
-    const char *r = ai_chat_run(c);
+    const char *r = run(c);
     expect("run 1: empty text, 3 calls", r && !*r && ai_chat_calls(c) == 3, ai_error());
     const ai_info *li = ai_last();
     expect("run 1: thinking in ai_last", li->thinking && !strcmp(li->thinking, "Mock thinking: calling 3 tools"), NULL);
@@ -344,30 +362,30 @@ static int mock(void) {
     ai_reset(); /* the conversation survives it */
     expect("results", ai_chat_result(c, 0, "%s", "Perth: 24 C, sunny") == TLD_OK && ai_chat_result(c, 1, "%s", "5") == TLD_OK &&
                           ai_chat_result(c, 2, "%s", "found") == TLD_OK, ai_error());
-    r = ai_chat_run(c);
+    r = run(c);
     expect("run 2: the final answer", r && !strcmp(r, "Mock answer from tools: weather=Perth: 24 C, sunny; calc=5; lookup=found") &&
                                           ai_chat_calls(c) == 0, r ? r : ai_error());
     expect_earg("run again", ai_chat_run(c) == NULL);
     expect("second turn", ai_chat_user(c, "%s", "And in London?") == TLD_OK, NULL);
-    r = ai_chat_run(c);
+    r = run(c);
     expect("run 3: 3 calls", r && ai_chat_calls(c) == 3, ai_error());
     expect("results", ai_chat_result(c, 0, "%s", "London: 9 C") == TLD_OK && ai_chat_result(c, 1, "%s", "5") == TLD_OK &&
                           ai_chat_result(c, 2, "%s", "found") == TLD_OK, ai_error());
-    r = ai_chat_run(c);
+    r = run(c);
     expect("run 4: the final answer", r && has(r, "weather=London: 9 C") && ai_chat_calls(c) == 0, r ? r : ai_error());
 
-    ai_chat *p = ai_chat_new(NULL);
-    expect("plain conversation", ai_chat_user(p, "hi") == TLD_OK && (r = ai_chat_run(p)) && !strcmp(r, "Mock reply to: hi") &&
+    ai_chat *p = ai_chat_new(AI_OPTS(.on_text = on_text));
+    expect("plain conversation", ai_chat_user(p, "hi") == TLD_OK && (r = run(p)) && !strcmp(r, "Mock reply to: hi") &&
                                      ai_chat_calls(p) == 0, ai_error());
     ai_chat_free(p);
 
     /* the conversation restored into a new one, which goes on: run.sh checks the request */
-    ai_chat *s = ai_chat_new(AI_OPTS(.system = "Use the tools.", .temperature = AI_F(0)));
+    ai_chat *s = ai_chat_new(AI_OPTS(.system = "Use the tools.", .temperature = AI_F(0), .on_text = on_text));
     ai_chat_tool(s, "weather", "Current weather", weather_args);
     ai_chat_tool(s, "calc", "Arithmetic", calc_args);
     ai_chat_tool_dyn(s, "lookup", "Find a record", &lookup_t);
     expect("restored", restore(c, s) == TLD_OK && ai_chat_len(s) == ai_chat_len(c), ai_error());
-    expect("it goes on", ai_chat_user(s, "%s", "And in Tokyo?") == TLD_OK && (r = ai_chat_run(s)) && ai_chat_calls(s) == 3,
+    expect("it goes on", ai_chat_user(s, "%s", "And in Tokyo?") == TLD_OK && (r = run(s)) && ai_chat_calls(s) == 3,
            ai_error());
     ai_chat_free(s);
     ai_chat_free(c);
@@ -412,14 +430,16 @@ static int unknown(void) {
 }
 
 int main(int argc, char **argv) {
-    test_init(&argc, argv, "[mock|misfit|unknown]",
+    test_init(&argc, argv, "[mock|mock-stream|misfit|unknown]",
               "With no argument checks conversations with tools without a server: refused\n"
               "arguments, the tools sent, replies that fit and replies that do not. With mock,\n"
-              "misfit and unknown, runs against tests/ai/mock_ollama.py (needs TLD_AI_HOST); misfit\n"
+              "mock-stream (the same with on_text), misfit and unknown, runs against\n"
+              "tests/ai/mock_ollama.py (needs TLD_AI_HOST); misfit\n"
               "expects a mock started with --tool-misfit 2, unknown one with --tool-unknown 1.\n"
               "Example: ai-chat");
     const char *m = argc > 1 ? argv[1] : "";
     if (!*m) setenv("TLD_AI_HOST", "http://127.0.0.1:9", 1);
+    if (!strcmp(m, "mock-stream")) on_text = piece, m = "mock";
     int r = !strcmp(m, "mock") ? mock() : !strcmp(m, "misfit") ? misfit() : !strcmp(m, "unknown") ? unknown() : local();
     puts(r ? "chat: FAILED" : "chat: ok");
     return r;
