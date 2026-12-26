@@ -1,6 +1,7 @@
 name: Build and test
 
 # Compile with warnings as errors and run the whole test suite on each platform.
+# The commands are in tests/ci/job.sh; tests/ci/local.sh runs these jobs before a push.
 on:
   push:
     branches: [ "main", "modernisation" ]
@@ -39,14 +40,10 @@ jobs:
       if: runner.os == 'Linux'
       run: sudo sysctl vm.mmap_rnd_bits=28
 
-    - name: Configure (warnings are errors)
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_C_FLAGS="-Wall -Wextra -Werror"
-
-    - name: Build
-      run: cmake --build build --parallel 4
-
-    - name: Test
-      run: ctest --test-dir build --output-on-failure --timeout 60
+    - name: Build and test (warnings are errors)
+      run: sh tests/ci/job.sh test
+      env:
+        CC: ${{ matrix.cc }}
 
   musl:
     name: Alpine (musl libc)
@@ -59,11 +56,5 @@ jobs:
     - name: Install tools
       run: apk add --no-cache build-base cmake python3 linux-headers
 
-    - name: Configure (warnings are errors)
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-Wall -Wextra -Werror"
-
-    - name: Build
-      run: cmake --build build --parallel 4
-
-    - name: Test
-      run: ctest --test-dir build --output-on-failure --timeout 60
+    - name: Build and test (warnings are errors)
+      run: sh tests/ci/job.sh test

@@ -141,6 +141,7 @@ static struct {
     char host[64];
     struct script q[64];          /* the replies to the next POST /api/chat requests */
     int qhead, qtail;
+    int busy;                     /* replies of q being played: their strings are in use */
     int conns, closed;            /* connections opened, and seen closed by the client */
     int posts, chats, gets;       /* requests; chats: POST /api/chat only */
     int pieces;                   /* the program has got in this call */
@@ -180,7 +181,8 @@ static void bump(int *v) {
 }
 
 /* Add a reply for the next POST /api/chat that has none yet; the steps end at one without s, n
- * and op. Strings must stay valid. */
+ * and op. The server sends the strings from where they are: they must stay as they are until
+ * forget() has returned. That the client has its reply, or has given up, is not enough. */
 static struct script *reply(enum framing f, int status, const struct step *at, int n) {
     pthread_mutex_lock(&S.mu);
     struct script *r = &S.q[S.qtail++ % 64];
@@ -195,9 +197,19 @@ static struct script *reply(enum framing f, int status, const struct step *at, i
 #define REPLY(f, ...) reply((f), 200, STEPS(__VA_ARGS__))
 #define WHOLE_REPLY(json) REPLY(LENGTH, {SEND, json, 0})
 
-/* Drop the replies nobody asked for and the bodies; returns how many replies were left. */
+/* Wait until the server is done with the replies it plays, then drop those nobody asked for and
+ * the bodies; returns how many replies were left. Not for use during a call. */
 static int forget(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += 2 * WAIT_S; /* a step of the server takes at most WAIT_S */
     pthread_mutex_lock(&S.mu);
+    while (S.busy > 0)
+        if (pthread_cond_timedwait(&S.cv, &S.mu, &t) == ETIMEDOUT && S.busy > 0) {
+            printf("BAD  the server does not finish a reply\n");
+            fflush(stdout);
+            _exit(3); /* its strings are in use: the group cannot go on */
+        }
     int left = S.qtail - S.qhead;
     S.qhead = S.qtail = 0;
     for (int i = 0; i < S.nbody; i++) free(S.body[i]);
@@ -334,11 +346,20 @@ static int answer(int c, const char *head, const char *body) {
     if (S.nbody < 256) S.body[S.nbody++] = strdup(body);
     if (chat && S.qhead < S.qtail) {
         r = S.q[S.qhead++ % 64];
+        S.busy++;
         scripted = 1;
     }
     pthread_cond_broadcast(&S.cv);
     pthread_mutex_unlock(&S.mu);
-    if (chat && !scripted) return echo(c, body);
+    if (scripted) {
+        int open = play(c, &r);
+        pthread_mutex_lock(&S.mu);
+        S.busy--;
+        pthread_cond_broadcast(&S.cv);
+        pthread_mutex_unlock(&S.mu);
+        return open;
+    }
+    if (chat) return echo(c, body);
     if (!strncmp(head, "POST /api/embed ", 16)) r.at[0].s = "{\"embeddings\":[[1,0]]}";
     if (!strncmp(head, "POST /v1/systemone ", 19))
         r.at[0].s = strstr(body, "\"noul\"") ? "{\"answers\":{\"q\":{\"type\":\"noul\",\"noul\":0.9}}}"
@@ -2080,6 +2101,7 @@ static void g_limit(void) {
         expect(failed(&g, r, AI_EHTTP, "one") && has(ai_error(), "larger than") && works(&g), "R7 a reply over the size limit, %s",
                framing_name[f]);
     }
+    forget(); /* the client hangs up in the middle: the server may still be sending */
     free(blank);
     free(g.text);
 }
