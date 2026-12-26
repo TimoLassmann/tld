@@ -463,7 +463,7 @@ group_tsan() {
     n=$(cat "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt" | grep -c 'WARNING: ThreadSanitizer')
     [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ] && [ $r5 = 0 ]
     check "ThreadSanitizer: par on 8 threads, defaults stress, send parallel and switch, connections" $? "rc=$r1/$r2/$r3/$r4/$r5, $n warnings"
-    # not its splits and large replies, which have one thread at a time and take longest
+    # its splits and large replies take longest: the ThreadSanitizer job runs them (ci/job.sh tsan)
     limit 300 "$B/ai-stream-tsan" request arg prompt lines errors timeout cancel retry joined cache send send-cache \
         threads threads-cache >"$T/tsan6.txt" 2>&1; r6=$?
     [ $r6 = 0 ] && ! grep -q 'WARNING: ThreadSanitizer' "$T/tsan6.txt"
