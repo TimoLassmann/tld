@@ -957,6 +957,31 @@ static void g_errors(void) {
     const char *got = ask(&g);
     expect(failed(&g, got, AI_EHTTP, "a") && works(&g), "R7 R5 the last line comes after Content-Length bytes: no last line");
     forget();
+    /* nor is a chunk after the one that ends the body */
+    snprintf(more, sizeof more, CHUNKED_HEAD "%zx\r\n%s\r\n0\r\n\r\n%zx\r\n%s\r\n", strlen(LINE("a")), LINE("a"),
+             strlen(LINE("never") LAST), LINE("never") LAST);
+    REPLY(BARE, {RAW, more, 0}, {CUT, 0, 0});
+    got = ask(&g);
+    expect(failed(&g, got, AI_EHTTP, "a") && works(&g), "R7 R5 the last line comes after the end of a chunked body: no last line");
+    forget();
+
+    /* members of the wrong type: the same answer, status and message as without on_text */
+    static const char *const odd[] = {
+        ",\"content\":\"hi\",\"tool_calls\":{}", ",\"content\":\"hi\",\"tool_calls\":7", ",\"content\":7", ",\"content\":{}"};
+    for (size_t i = 0; i < sizeof odd / sizeof odd[0]; i++) {
+        char line[512], plain[64], error[512];
+        snprintf(line, sizeof line, MSG("%s", END) "\n", odd[i]);
+        WHOLE_REPLY(line);
+        got = ai_text("Hi");
+        int st = ai_status(), none = !got;
+        snprintf(plain, sizeof plain, "%s", got ? got : "");
+        snprintf(error, sizeof error, "%s", ai_error());
+        REPLY(CHUNKED, {SEND, line, 0});
+        got = ask(&g);
+        expect((none ? failed(&g, got, st, "") : whole(&g, got, plain)) && ai_status() == st && !strcmp(error, ai_error()) && works(&g),
+               "R6 a message with %s: as without on_text", odd[i] + 1);
+        forget();
+    }
 
     static const struct { const char *what; int status, st; const char *body, *want; } http[] = {
         {"status 500 with an error", 500, AI_EHTTP, "{\"error\":\"no memory left\"}", "HTTP 500: no memory left"},
@@ -1022,6 +1047,15 @@ static void g_timeout(void) {
     t = now() - t;
     expect(!r && ai_status() == AI_EHTTP && has(ai_error(), "timed out") && g.n >= 1 && g.n <= 5 && t < 1.75,
            "R7 the timeout covers the whole request, the time in on_text too (%d pieces, %.2f s)", g.n, t);
+    /* and when the whole reply has arrived before the first piece is handled */
+    for (int f = CHUNKED; f <= TO_CLOSE; f += f == CHUNKED ? LENGTH - CHUNKED : 1) {
+        REPLY((enum framing)f, {SEND, LINE("x") LINE("x") LINE("x") LINE("x") LINE("x") LINE("x") LAST, 0});
+        t = now();
+        r = ai_text_with(AI_OPTS(.on_text = slow, .on_text_arg = got_reset(&g)), "Hi");
+        t = now() - t;
+        expect(!r && ai_status() == AI_EHTTP && has(ai_error(), "timed out") && g.n >= 1 && g.n <= 5 && t < 1.75,
+               "R7 the time in on_text counts when the whole reply is there, %s (%d pieces, %.2f s)", framing_name[f], g.n, t);
+    }
     free(g.text);
 }
 
