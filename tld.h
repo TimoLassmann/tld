@@ -7126,12 +7126,22 @@ typedef struct {
     void *arg;
     int sent, cancelled;  /* a piece was delivered; fn returned non-zero */
     /* reading a server's reply: */
+    double timeout, deadline; /* of the request */
     size_t fed;           /* bytes of the body taken so far */
     char role[32];
     tld_strbuf *line, *content, *thinking;
     tld_json_arr *calls;  /* the tool calls of all lines */
+    int has_text;         /* a line had a string "content" */
+    /* "content" and "tool_calls" of a wrong type, the first of each, kept for the joined
+     * reply so that it is judged as one without streaming is */
+    tld_json_val *odd_content, *odd_calls;
     tld_json_obj *reply;  /* the line with "done": true, then the joined reply */
 } ai__stream;
+
+static int ai__timed_out(const char *method, const char *path, double timeout) {
+    return ai__fail(AI_EHTTP, "%s %s: timed out after %g s (TLD_AI_TIMEOUT)", method, path,
+                    timeout);
+}
 
 static int ai__cancelled(void) { return ai__fail(AI_ECANCEL, "cancelled by on_text"); }
 
@@ -7154,7 +7164,9 @@ static int ai__emit_whole(ai__stream *st, tld_json_obj *reply) {
     return st->cancelled ? ai__cancelled() : 0;
 }
 
-static int ai__stream_open(ai__stream *st) {
+static int ai__stream_open(ai__stream *st, double timeout, double deadline) {
+    st->timeout = timeout;
+    st->deadline = deadline;
     if (tld_strbuf_alloc(&st->line, 1024) != TLD_OK ||
         tld_strbuf_alloc(&st->content, 1024) != TLD_OK ||
         tld_strbuf_alloc(&st->thinking, 64) != TLD_OK ||
@@ -7169,32 +7181,51 @@ static void ai__stream_close(ai__stream *st) {
     tld_strbuf_free(st->content);
     tld_strbuf_free(st->thinking);
     tld_json_arr_free(st->calls);
+    tld_json_val_free(st->odd_content);
+    tld_json_val_free(st->odd_calls);
+    st->odd_content = st->odd_calls = NULL;
     st->line = st->content = st->thinking = NULL;
     st->calls = NULL;
+}
+
+/* Move v into *to, unless *to has a value already. */
+static int ai__stream_keep(tld_json_val **to, tld_json_val *v) {
+    if (*to) return 0;
+    if (tld_json_val_alloc(to) != TLD_OK) return ai__nomem();
+    **to = *v;
+    v->type = TLD_JSON_NULL;
+    return 0;
 }
 
 /* Join the message of one line to what has come so far and deliver its text. */
 static int ai__stream_message(ai__stream *st, const tld_json_obj *msg) {
     const char *role = ai__jstr(msg, "role"), *text = ai__jstr(msg, "content"),
                *th = ai__jstr(msg, "thinking");
-    tld_json_val *tc = ai__jfind(msg, "tool_calls");
+    tld_json_val *cv = ai__jfind(msg, "content"), *tc = ai__jfind(msg, "tool_calls");
     if (role) ai__setstr(st->role, sizeof st->role, role);
     if ((text && tld_strbuf_append(st->content, text) != TLD_OK) ||
         (th && tld_strbuf_append(st->thinking, th) != TLD_OK))
         return ai__nomem();
+    if (text) st->has_text = 1;
+    else if (cv && ai__stream_keep(&st->odd_content, cv)) return -1;
     if (tc && tc->type != TLD_JSON_NULL) {
-        if (tc->type != TLD_JSON_ARR || !tc->value.arr)
-            return ai__fail(AI_ESCHEMA, "tool_calls is not an array");
-        for (int i = 0; i < tc->value.arr->n; i++) { /* the values are moved, not copied */
-            tld_json_val *to = st->calls->v[st->calls->n], *from = tc->value.arr->v[i];
-            *to = *from;
-            from->type = TLD_JSON_NULL;
-            st->calls->n++;
-            if (tld__json_arr_chk_space(st->calls) != TLD_OK) return ai__nomem();
+        if (tc->type != TLD_JSON_ARR || !tc->value.arr) {
+            if (ai__stream_keep(&st->odd_calls, tc)) return -1;
+        } else {
+            for (int i = 0; i < tc->value.arr->n; i++) { /* the values are moved, not copied */
+                tld_json_val *to = st->calls->v[st->calls->n], *from = tc->value.arr->v[i];
+                *to = *from;
+                from->type = TLD_JSON_NULL;
+                st->calls->n++;
+                if (tld__json_arr_chk_space(st->calls) != TLD_OK) return ai__nomem();
+            }
         }
     }
-    ai__emit(st, text);
-    return st->cancelled ? ai__cancelled() : 0;
+    if (!text || !*text) return 0;
+    if (ai__emit(st, text)) return ai__cancelled();
+    /* lines already received are read without a wait: the time in on_text counts here */
+    if (ai__now() >= st->deadline) return ai__timed_out("POST", "/api/chat", st->timeout);
+    return 0;
 }
 
 /* Read the line in st->line and empty it. */
@@ -7251,7 +7282,12 @@ static int ai__stream_end(ai__stream *st) {
              ai__put(&msg, TLD_JSTR("content", TLD_STR(st->content)));
     if (!rc && st->thinking->len)
         rc = ai__put(&msg, TLD_JSTR("thinking", TLD_STR(st->thinking)));
-    if (!rc && st->calls->n) {
+    if (!rc && st->odd_content && !st->has_text &&
+        tld_json_set_val(msg, "content", st->odd_content) != TLD_OK)
+        rc = ai__nomem();
+    if (!rc && st->odd_calls) {
+        if (tld_json_set_val(msg, "tool_calls", st->odd_calls) != TLD_OK) rc = ai__nomem();
+    } else if (!rc && st->calls->n) {
         rc = ai__put(&msg, TLD_JARR("tool_calls", st->calls));
         st->calls = NULL;
     }
@@ -7413,7 +7449,7 @@ static int ai__http(const char *method, const char *path, const char *body,
     if (tld_strbuf_append(req, "\r\n") != TLD_OK || (body && tld_strbuf_append(req, body) != TLD_OK))
         goto nomem;
     if (tld_strbuf_alloc(&raw, 16384) != TLD_OK) goto nomem;
-    if (st && ai__stream_open(st)) goto done;
+    if (st && ai__stream_open(st, timeout, deadline)) goto done;
     goto attempt;
 again: /* the reused connection was closed: nothing was read, raw is empty */
     ai__conn_close(conn);
@@ -7427,8 +7463,7 @@ attempt:;
         if (reused && err != ETIMEDOUT && recv(fd, buf, 1, MSG_PEEK) <= 0) goto again;
         errno = err;
         if (errno == ETIMEDOUT)
-            ai__fail(AI_EHTTP, "%s %s: timed out after %g s (TLD_AI_TIMEOUT)", method, path,
-                     timeout);
+            ai__timed_out(method, path, timeout);
         else
             ai__fail(AI_EHTTP, "%s %s: send failed: %s", method, path, strerror(errno));
         goto done;
@@ -7440,8 +7475,7 @@ attempt:;
     for (;;) {
         int w = ai__wait(fd, POLLIN, deadline);
         if (w == 0) {
-            ai__fail(AI_EHTTP, "%s %s: timed out after %g s (TLD_AI_TIMEOUT)", method, path,
-                     timeout);
+            ai__timed_out(method, path, timeout);
             goto done;
         }
         if (w < 0) {
@@ -7504,6 +7538,8 @@ attempt:;
         }
         if (st && status == 200) {
             size_t got = (size_t)(raw->len - hdr);
+            /* what follows the end of the body is not part of it */
+            if (chunked && chunks == 2) got = at;
             if (!chunked && clen >= 0 && got > (size_t)clen) got = (size_t)clen;
             if (ai__stream_body(st, TLD_STR(raw) + hdr, got, chunked ? res : NULL, at))
                 goto done;
