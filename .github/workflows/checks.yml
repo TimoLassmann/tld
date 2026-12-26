@@ -86,7 +86,7 @@ jobs:
       run: cmake -B build -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang
 
     - name: Build
-      run: cmake --build build --parallel 4 --target fuzz-json fuzz-template fuzz-ai fuzz-http
+      run: cmake --build build --parallel 4 --target fuzz-json fuzz-template fuzz-ai fuzz-http fuzz-stream
 
     - name: Fuzz 60 s per target
       run: sh tests/fuzz/run.sh 60 build

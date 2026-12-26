@@ -1,5 +1,32 @@
 # Changelog
 
+## Streaming replies (unreleased)
+
+A program can show the text of a reply while the model writes it.
+
+### Added
+
+- `ai_opts.on_text` and `.on_text_arg`, at the end of the struct, and their type
+  `ai_text_fn`. `ai_text_with` and `ai_chat_run` call it in the calling thread with each
+  piece of the reply's text, and still return the whole text. `ai_fill`, decisions and
+  embeddings ignore it, and so does `ai_defaults(.opts)`. Thinking and tool calls are not
+  delivered.
+- `AI_ECANCEL`, at the end of the status codes: `on_text` returned non-zero. The
+  connection is closed, a conversation is as it was, and nothing is cached.
+
+### Changed
+
+- **`ai_send_fn` has two more arguments**, `ai_text_fn emit` and `void *emit_arg`, before
+  `status`. A function for `ai_config.send` has to add them. `emit` is NULL unless the call
+  streams; a function that ignores it has its reply delivered as one piece.
+- With `.on_text`, the request to a server has `"stream": true` and the reply's lines are
+  joined into the reply it would otherwise have been. A reply that ends without
+  `"done": true`, or has an `"error"` line, is `AI_EHTTP`.
+- `ai_chat_run` does not retry an attempt that delivered a piece.
+
+Without `.on_text`, request bodies, statuses and messages are as before. Cache keys and
+entries do not change, and streaming and other calls replay each other's entries.
+
 ## Connections are used again (unreleased)
 
 The `ai_` calls keep their HTTP connections open instead of opening one per request, so

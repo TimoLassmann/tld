@@ -213,13 +213,13 @@ static int sc_chat_history(void)
 
 /* a function of the program answers (ai_config.send); its reply is malloc'd here, so a
  * reply that tld does not free is a leak, also when the call fails */
-static int send_reply(void *arg, const char *method, const char *path, const char *body, double timeout, int *status,
-                      char **reply)
+static int send_reply(void *arg, const char *method, const char *path, const char *body, double timeout,
+                      ai_text_fn emit, void *emit_arg, int *status, char **reply)
 {
         const char *s = *method == 'G' ? "{\"models\":[{\"name\":\"inkling-2-mini:latest\",\"digest\":\"sha256:f\"}]}"
                         : *(int *) arg == 200 ? "{\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}"
                                               : "{\"error\":\"boom\"}";
-        (void) path, (void) body, (void) timeout;
+        (void) path, (void) body, (void) timeout, (void) emit, (void) emit_arg;
         *status = *method == 'G' ? 200 : *(int *) arg;
         *reply = malloc(strlen(s) + 1);
         if(!*reply){
@@ -237,6 +237,136 @@ static int sc_send(void)
                  strstr(ai_error(), "HTTP 500: boom");
         /* one allocation fails per run: the second try puts the server back for the others */
         if(ai_defaults(NULL) != TLD_OK){
+                ok = 0;
+                if(ai_defaults(NULL) != TLD_OK) abort();
+        }
+        ai_reset();
+        return ok ? 0 : 1;
+}
+
+/* Streamed replies (ai_opts.on_text). A run may fail after pieces were delivered, but what
+ * was delivered is then a beginning of the reply, and after a success it is all of it. */
+struct pieces {
+        char text[2048];
+        int n, stop_at;         /* stop_at: the piece that cancels, 0 for none */
+};
+static int on_piece(void *arg, const char *piece)
+{
+        struct pieces *p = arg;
+        size_t k = strlen(p->text);
+        if(!piece || !*piece || k + strlen(piece) >= sizeof p->text || (p->stop_at && p->n >= p->stop_at)) abort();
+        strcpy(p->text + k, piece);
+        return ++p->n == p->stop_at;
+}
+#define STREAM(p) .on_text = on_piece, .on_text_arg = (p)
+
+static int sc_stream(void)
+{
+        static const char *want = "Mock reply to: The app crashes on start since the update";
+        struct pieces p = {{0}, 0, 0};
+        const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "%s", TICKET);
+        int ok = s != NULL;
+        if(ok ? strcmp(s, want) || strcmp(p.text, want) : strncmp(p.text, want, strlen(p.text))) abort();
+        if(!ok && ai_status() != AI_ENOMEM) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* the same reply from the cache: the occurrence is reset, so each run replays the first
+ * (run.sh oom; with TLD_AI_FRESH=1 it comes from the server) */
+static int sc_stream_replay(void)
+{
+        int ok = sc_stream() == 0;
+        tld_hash_free(ai__seen);
+        ai__seen = NULL;
+        return ok ? 0 : 1;
+}
+/* 0 only when the call ended as it should: an allocation that failed must not be hidden
+ * behind the cancel or the server's error */
+static int sc_stream_cancel(void)
+{
+        int ok = 1;
+        for(int at = 1; ok && at <= 3; at += 2){
+                struct pieces p = {{0}, 0, at};
+                const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "%s", TICKET);
+                if(s) abort();
+                ok = ai_status() == AI_ECANCEL && p.n == at;
+        }
+        ai_reset();
+        return ok ? 0 : 1;
+}
+static int sc_stream_error(void)
+{
+        struct pieces p = {{0}, 0, 0};
+        const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "[stream error] %s", TICKET);
+        int ok = !s && ai_status() == AI_EHTTP && strstr(ai_error(), "mock stream failure") && p.n > 0;
+        if(s) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+static int sc_stream_chat(void)
+{
+        struct pieces p = {{0}, 0, 0};
+        ai_chat *c = ai_chat_new(AI_OPTS(.system = "Use the tools.", .max_retries = AI_I(0), STREAM(&p)));
+        int ok = c && ai_chat_tool(c, "fix", "Propose a fix", fix) == TLD_OK &&
+                 ai_chat_tool(c, "issue", "File an issue", issue) == TLD_OK &&
+                 ai_chat_user(c, "Handle: %s", TICKET) == TLD_OK;
+        const char *r = ok ? ai_chat_run(c) : NULL;
+        if(ok && !r && (ai_chat_len(c) != 1 || ai_chat_calls(c))) abort();
+        ok = r && !*r && !p.n && ai_last()->thinking && ai_chat_calls(c) == 2;
+        for (int i = 0; ok && i < 2; i++) ok = ai_chat_result(c, i, "done: %d", i) == TLD_OK;
+        r = ok ? ai_chat_run(c) : NULL;
+        if(ok && !r && (ai_chat_len(c) != 4 || ai_chat_calls(c) != 2)) abort();
+        ok = r && p.n > 0 && !strcmp(p.text, r);
+        ai_chat_free(c);
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* a reply for which every buffer of the stream has to grow: a line and a text of more than 1 kB,
+ * thinking of 200 bytes, and more tool calls than a new array has room for */
+static int sc_stream_long(void)
+{
+        struct pieces p = {{0}, 0, 0};
+        const char *s = ai_text_with(AI_OPTS(STREAM(&p)), "[stream long]");
+        int ok = s != NULL;
+        if(ok && (strcmp(s, p.text) || strlen(s) != 1500 || !ai_last()->thinking || strlen(ai_last()->thinking) != 200)) abort();
+        if(!ok && ai_status() != AI_ENOMEM) abort();
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* a function of the program that emits its reply, or leaves that to tld (*arg 0); with *arg 2 it
+ * goes on after a cancel and returns the reply, which is then tld's to free */
+static int no_reply;     /* send_pieces had no memory: after a cancel tld does not say so */
+static int send_pieces(void *arg, const char *method, const char *path, const char *body, double timeout,
+                       ai_text_fn emit, void *emit_arg, int *status, char **reply)
+{
+        const char *s = *method == 'G' ? "{\"models\":[{\"name\":\"inkling-2-mini:latest\",\"digest\":\"sha256:f\"}]}"
+                                       : "{\"message\":{\"role\":\"assistant\",\"content\":\"hi you\"}}";
+        (void) path, (void) body, (void) timeout;
+        *status = 200;
+        if(emit && *(int *) arg && (emit(emit_arg, "hi ") | emit(emit_arg, "you")) && *(int *) arg == 1){
+                return 1;
+        }
+        *reply = malloc(strlen(s) + 1);
+        if(!*reply){
+                no_reply = 1;
+                return 1;
+        }
+        strcpy(*reply, s);
+        return 0;
+}
+static int sc_stream_send(void)
+{
+        int emits = 2;
+        int ok = 1;
+        no_reply = 0;
+        for(; ok && emits >= 0; emits--){
+                struct pieces p = {{0}, 0, 0}, q = {{0}, 0, 1};
+                ok = ai_defaults(AI_CONFIG(.send = send_pieces, .send_arg = &emits)) == TLD_OK &&
+                     ai_text_with(AI_OPTS(STREAM(&p)), "Summarise: %s", TICKET) && !strcmp(p.text, "hi you") &&
+                     p.n == 1 + (emits > 0) && !ai_text_with(AI_OPTS(STREAM(&q)), "Summarise: %s", TICKET) &&
+                     ai_status() == AI_ECANCEL && q.n == 1 && !no_reply;
+        }
+        if(ai_defaults(NULL) != TLD_OK){        /* as in sc_send */
                 ok = 0;
                 if(ai_defaults(NULL) != TLD_OK) abort();
         }
@@ -264,6 +394,13 @@ static const struct oom_scenario scenarios[] = {
         {"chat", sc_chat, "ai_chat_*: two tools, the calls, results, the final answer", CACHE_WARNING, 0},
         {"chat_history", sc_chat_history, "ai_chat_assistant, ai_chat_msg: build, read back, restore", NULL, 0},
         {"send", sc_send, "ai_text answered by a function of the program (ai_config.send)", CACHE_WARNING, 0},
+        {"stream", sc_stream, "ai_text_with on_text", CACHE_WARNING, 0},
+        {"stream_replay", sc_stream_replay, "the same, from the cache when TLD_AI_FRESH is not set", CACHE_WARNING, 0},
+        {"stream_cancel", sc_stream_cancel, "on_text cancels, at the first piece and at the third", NULL, 0},
+        {"stream_error", sc_stream_error, "the server breaks off a streamed reply with an error", NULL, 0},
+        {"stream_chat", sc_stream_chat, "a streamed conversation: two tools, the calls, results, the answer", CACHE_WARNING, 0},
+        {"stream_long", sc_stream_long, "a streamed reply for which every buffer has to grow", CACHE_WARNING, 0},
+        {"stream_send", sc_stream_send, "a function of the program emits its reply, or not; then a cancel", CACHE_WARNING, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
 
