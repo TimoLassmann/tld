@@ -11,6 +11,11 @@ A /api/chat request with "tools" is answered as a model that uses them: when the
 message is the user's, it calls every offered tool once, in order, with canned arguments
 (and thinking text); when results follow, it answers in one line that repeats them.
 
+A /api/chat request with "stream": true gets the same reply as with false, as Ollama streams
+it: one JSON object per line, each in a chunk of its own, the thinking and the content a word
+at a time, each tool call on a line, and a last line with "done": true and the counts. When
+the user's text holds "[stream error]", an error line comes after the second word.
+
 Every request is written to stderr, one line each:
     mock: PATH JSON        a model call (/api/chat, /v1/systemone, /api/embed)
     get: PATH              a GET (/api/version, /api/tags)
@@ -20,7 +25,7 @@ Connections stay open for further requests; with --close every reply says "Conne
 close" and ends its connection.
 With --raw, FILE gets one line "PATH BODY" per model call, the body's bytes as received.
 """
-import argparse, hashlib, json, math, sys, threading, time
+import argparse, hashlib, json, math, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -140,6 +145,38 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b)
         self.wfile.flush()
 
+    def stream(self, obj, error):
+        """obj, a whole /api/chat reply, as the lines of a streamed one."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        if args.close:
+            self.send_header("Connection", "close")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def line(o):
+            b = json.dumps(o, ensure_ascii=False).encode() + b"\n"
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(b), b))
+            self.wfile.flush()
+
+        def part(**m):
+            line({"model": obj["model"], "message": {"role": "assistant", "content": "", **m}, "done": False})
+        message = obj["message"]
+        for w in re.findall(r"\S*\s*", message.get("thinking", "")):
+            if w:
+                part(thinking=w)
+        for i, w in enumerate(w for w in re.findall(r"\S*\s*", message["content"]) if w):
+            if error and i == 2:
+                line({"error": "mock stream failure"})
+                break
+            part(content=w)
+        else:
+            for c in message.get("tool_calls", []):
+                part(tool_calls=[c])
+            line({**obj, "message": {"role": "assistant", "content": ""}})
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+
     def do_GET(self):
         log(f"get: {self.path}")
         if self.path == "/api/version":
@@ -218,9 +255,13 @@ class H(BaseHTTPRequestHandler):
                 else:
                     content = "Mock reply to: " + msgs[-1]["content"]
                 message = {"role": "assistant", "content": content}
-            self.reply({"model": req["model"], "message": message,
-                        "done": True, "prompt_eval_count": 40, "eval_count": 12,
-                        "total_duration": 5043500667})
+            whole = {"model": req["model"], "message": message,
+                     "done": True, "prompt_eval_count": 40, "eval_count": 12,
+                     "total_duration": 5043500667}
+            if req.get("stream"):
+                self.stream(whole, "[stream error]" in msgs[-1]["content"])
+            else:
+                self.reply(whole)
         elif self.path == "/v1/systemone":
             state = json.dumps(req["state"]).lower()
             ans = {}

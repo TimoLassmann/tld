@@ -7,7 +7,7 @@
 # Ollama: every program gets TLD_AI_HOST pointing at a mock on a random free port, or at a
 # closed port.
 #
-# GROUP: plumbing noserver http json cache defaults toolcalls optional send sanitize tsan oom all
+# GROUP: plumbing noserver http json cache defaults toolcalls optional send streamed sanitize tsan oom all
 set -u
 GROUP=${1:-all}
 B=${2:-build/tests}
@@ -463,6 +463,11 @@ group_tsan() {
     n=$(cat "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt" | grep -c 'WARNING: ThreadSanitizer')
     [ "$n" -eq 0 ] && [ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ] && [ $r5 = 0 ]
     check "ThreadSanitizer: par on 8 threads, defaults stress, send parallel and switch, connections" $? "rc=$r1/$r2/$r3/$r4/$r5, $n warnings"
+    # not its splits and large replies, which have one thread at a time and take longest
+    limit 300 "$B/ai-stream-tsan" request arg prompt lines errors timeout cancel retry joined cache send send-cache \
+        threads threads-cache >"$T/tsan6.txt" 2>&1; r6=$?
+    [ $r6 = 0 ] && ! grep -q 'WARNING: ThreadSanitizer' "$T/tsan6.txt"
+    check "ThreadSanitizer: streamed replies" $? "rc=$r6 $(grep -v '^ok' "$T/tsan6.txt" | head -80)"
     [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt"
 }
 
@@ -474,6 +479,16 @@ group_oom() { # allocation-failure sweep over the ai module (tests/oom/oom_ai.c)
         TLD_AI_FRESH=1 TLD_AI_TIMEOUT=20 ASAN_OPTIONS=detect_leaks=0 limit 900 "$bin/oom-ai") \
         2>"$T/oom.txt"; rc=$?
     check "allocation-failure sweep over the ai module ($(reqs oom) mock requests)" $rc "rc=$rc"
+    if [ $rc = 0 ]; then # a streamed reply from the cache: every run replays the entry that the first program stores
+        for s in stream:0 stream_replay; do
+            o1=${o2:-0}
+            (cd "$T/oom" && TLD_AI_HOST=$HOST TLD_AI_DB=$T/oom2.cache TLD_AI_TIMEOUT=20 ASAN_OPTIONS=detect_leaks=0 \
+                limit 300 "$bin/oom-ai" $s) 2>"$T/oom.txt" || rc=1
+            o2=$(reqs oom)
+        done
+        [ $rc = 0 ] && [ -s "$T/oom2.cache" ] && [ "$o1" = "$o2" ]; rc=$?
+        check "allocation-failure sweep over a streamed reply from the cache" $rc "new requests=$((o2 - o1))"
+    fi
     if [ $rc != 0 ]; then
         grep -v '^ OK ' "$T/oom.txt" | head -40
         for f in "$T"/oom/oom-*.err; do [ -f "$f" ] && { echo "---- $f"; head -60 "$f"; }; done
@@ -619,9 +634,40 @@ EOF
     [ -z "$r" ]; check "send: the cache replays an answer, but not for another digest" $? "$r"
 }
 
+group_streamed() { # the conversation of toolcalls, streamed; tests/ai/stream.c has the rest
+    for m in mock mock-stream; do
+        start_mock st-$m 0.93 --raw "$T/$m.raw"
+        TLD_AI_HOST=$HOST TLD_AI_DB=$T/$m.cache limit 60 "$B/ai-chat" $m >"$T/st.txt" 2>&1; rc=$?
+        [ $rc = 0 ] && [ "$(reqs st-$m)" = 6 ]
+        check "stream: a conversation with tools, ai-chat $m" $? "rc=$rc requests=$(reqs st-$m) $(cat "$T/st.txt")"
+    done
+    sed 's/"stream":false/"stream":true/' "$T/mock.raw" | cmp - "$T/mock-stream.raw" >"$T/st.txt" 2>&1
+    check "stream: the same requests, but for \"stream\": true" $? "$(cat "$T/st.txt")"
+    for m in mock mock-stream; do     # what the one has stored, the other replays
+        other=mock; [ $m = mock ] && other=mock-stream
+        TLD_AI_HOST=$HOST TLD_AI_DB=$T/$m.cache limit 60 "$B/ai-chat" $other >"$T/st.txt" 2>&1; rc=$?
+        [ $rc = 0 ] && [ "$(reqs st-mock-stream)" = 6 ]
+        check "stream: ai-chat $other replays the cache of ai-chat $m" $? "rc=$rc $(cat "$T/st.txt")"
+    done
+    "$PY" - "$T/mock.cache" "$T/mock-stream.cache" <<'EOF'
+import json, sys
+plain, streamed = ([json.loads(l) for l in open(p)] for p in sys.argv[1:])
+assert len(plain) == len(streamed) == 6, (len(plain), len(streamed))
+for a, b in zip(plain, streamed):
+    for k in ("key", "endpoint", "model", "digest", "request"):
+        assert a[k] == b[k], (k, a[k], b[k])
+    assert a["request"]["stream"] is False
+    ra, rb = a["response"], b["response"]
+    assert json.dumps(ra["message"]) == json.dumps(rb["message"]), (ra["message"], rb["message"])
+    for k in ("model", "done", "prompt_eval_count", "eval_count", "total_duration"):
+        assert ra[k] == rb[k], (k, ra, rb)
+EOF
+    check "stream: both caches have the same keys, requests and replies" $? "entries differ"
+}
+
 case $GROUP in
-all) for g in plumbing noserver http json cache defaults toolcalls optional send; do group_$g; done ;;
-plumbing | noserver | http | json | cache | defaults | toolcalls | optional | send | sanitize | tsan | oom) group_$GROUP ;;
+all) for g in plumbing noserver http json cache defaults toolcalls optional send streamed; do group_$g; done ;;
+plumbing | noserver | http | json | cache | defaults | toolcalls | optional | send | streamed | sanitize | tsan | oom) group_$GROUP ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 

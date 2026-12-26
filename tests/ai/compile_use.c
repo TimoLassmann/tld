@@ -15,6 +15,8 @@ AI_STRUCT(notes, NOTES)
                 X(opt(list(fix)), fixes, "Fixes", 0, 2)
 AI_STRUCT(opts, OPTS)
 
+static int on_text(void *arg, const char *piece) { return arg == NULL || !*piece; }
+
 int compile_use(void) {
     float a[3] = {1, 0, 0}, b[6] = {1, 0, 0, 0, 1, 0};
     ai_vec q = {3, a};
@@ -32,6 +34,8 @@ int compile_use(void) {
         ai_chat_msg(ch, 1).calls)
         return 1;
     ai_chat_free(ch);
+    ai_text_fn piece = on_text;
+    if (ai_text_with(AI_OPTS(.on_text = piece, .on_text_arg = &f), "%s", "x") || ai_status() == AI_ECANCEL) return 1;
     struct team_answer t = ai_choose_with(AI_OPTS(.seed = AI_I(1)), team, "s");
     struct size_answer z = ai_rate(size, "s");
     int r = ai_fill_with(AI_OPTS(.max_retries = AI_I(0)), &f, fix, "%s", "x");

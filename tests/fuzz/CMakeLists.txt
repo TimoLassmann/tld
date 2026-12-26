@@ -1,9 +1,10 @@
 # libFuzzer targets for everything that reads outside input: JSON, templates, and the
-# replies the ai module reads from a server (decoding and the full HTTP exchange against a
-# fake server). Needs clang; configure with -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang and
-# run with tests/fuzz/run.sh SECONDS BUILD_DIR. ASan and UBSan are always on.
+# replies the ai module reads from a server (decoding, and the full HTTP exchange against a
+# fake server, for whole and for streamed replies). Needs clang; configure with
+# -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang and run with tests/fuzz/run.sh SECONDS BUILD_DIR.
+# ASan and UBSan are always on.
 find_package(Threads REQUIRED)
-foreach(t json template ai http)
+foreach(t json template ai http stream)
   add_executable(fuzz-${t} fuzz_${t}.c)
   target_include_directories(fuzz-${t} PRIVATE ${CMAKE_SOURCE_DIR})
   set_target_properties(fuzz-${t} PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)

@@ -61,11 +61,14 @@ static void nap(void) { nanosleep(&(struct timespec){0, 1000000}, NULL); }
 
 /* An ai_send_fn. The replies are the mock server's, so that a conversation goes on alike. */
 static int answer(void *arg, const char *method, const char *path, const char *body, double timeout,
-                  int *status, char **reply) {
+                  ai_text_fn emit, void *emit_arg, int *status, char **reply) {
     struct program *p = arg;
     char out[1024];
     int get = !strcmp(method, "GET");
-    if (get && !strcmp(path, "/api/tags") && !body && timeout > 0 && timeout <= 30)
+    (void)emit_arg;
+    if (emit) /* no call here streams (tests/ai/stream.c has those) */
+        atomic_fetch_add(&p->others, 1);
+    else if (get && !strcmp(path, "/api/tags") && !body && timeout > 0 && timeout <= 30)
         atomic_fetch_add(&p->gets, 1);
     else if (!strcmp(method, "POST") && body && timeout > 0)
         atomic_fetch_add(&p->posts, 1);
