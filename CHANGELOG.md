@@ -27,6 +27,13 @@ A program can show the text of a reply while the model writes it.
 Without `.on_text`, request bodies, statuses and messages are as before. Cache keys and
 entries do not change, and streaming and other calls replay each other's entries.
 
+### Tests
+
+- `tests/ci/local.sh` runs the CI jobs before a push, the Linux ones in containers. The
+  commands of a job are in `tests/ci/job.sh`, which the workflows run too.
+- `ai-stream`: a test changed or freed a reply that its server could still be sending, a
+  data race under ThreadSanitizer on Linux. The server now says when it is done.
+
 ## Connections are used again (unreleased)
 
 The `ai_` calls keep their HTTP connections open instead of opening one per request, so

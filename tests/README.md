@@ -52,6 +52,19 @@ prints how many (`expected  16 ERROR lines hidden`), `-vv` shows them. Anything 
 written meanwhile is still printed, and when the program exits or a sanitizer stops it
 inside such a block, everything captured is printed.
 
+## Before a push
+
+```sh
+sh tests/ci/local.sh            # every CI job: Linux in containers, and this machine
+sh tests/ci/local.sh tsan gcc   # some of them (-h: the list)
+```
+
+`ci/job.sh` holds the commands of each CI job, and both the workflows and `ci/local.sh` run
+them from there. The local run uses the same Linux releases as GitHub's runners, on this
+machine's processor; `ci/Containerfile` is the image, built on the first run (needs podman or
+docker). The suite on a Mac alone is not enough: ThreadSanitizer on macOS does not see
+the buffers of `send` and `recv`, and reported nothing where Linux found two data races.
+
 ## Streamed replies
 
 `ai-stream` (`ai/stream.c`) checks `ai_opts.on_text` and the `emit` of `ai_config.send`. The

@@ -2,6 +2,7 @@ name: Sanitizers and fuzzing
 
 # The test suite under ASan + UBSan, MemorySanitizer and ThreadSanitizer, and 60 s of
 # fuzzing per target. A failure here can be a sanitizer report rather than a broken build.
+# The commands are in tests/ci/job.sh; tests/ci/local.sh runs these jobs before a push.
 on:
   push:
     branches: [ "main", "modernisation" ]
@@ -26,54 +27,31 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
-    - name: Configure
-      run: cmake -B build -DCMAKE_BUILD_TYPE=ASAN -DCMAKE_C_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined"
-
-    - name: Build
-      run: cmake --build build --parallel 4
-
-    - name: Test
-      run: ctest --test-dir build --output-on-failure --timeout 300
+    - name: Build and test
+      run: sh tests/ci/job.sh asan
 
   msan:
     name: MemorySanitizer (uninitialised reads)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # the alloc tests ask for impossible sizes on purpose: get NULL, as from malloc
-      MSAN_OPTIONS: allocator_may_return_null=1
     steps:
     - uses: actions/checkout@v7
 
-    - name: Configure
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -O1" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=memory"
-
-    - name: Build
-      run: cmake --build build --parallel 4
-
-    - name: Test
-      run: ctest --test-dir build --output-on-failure --timeout 300
+    - name: Build and test
+      run: sh tests/ci/job.sh msan
 
   tsan:
     name: ThreadSanitizer (data races)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      TSAN_OPTIONS: allocator_may_return_null=1
     steps:
     - uses: actions/checkout@v7
 
     - name: Allow ThreadSanitizer on newer Linux kernels
       run: sudo sysctl vm.mmap_rnd_bits=28
 
-    - name: Configure
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS="-fsanitize=thread -O1" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
-
-    - name: Build
-      run: cmake --build build --parallel 4
-
-    - name: Test
-      run: ctest --test-dir build --output-on-failure --timeout 300
+    - name: Build and test
+      run: sh tests/ci/job.sh tsan
 
   fuzz:
     name: Fuzzing (JSON, templates, ai replies)
@@ -82,14 +60,8 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
-    - name: Configure
-      run: cmake -B build -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang
-
-    - name: Build
-      run: cmake --build build --parallel 4 --target fuzz-json fuzz-template fuzz-ai fuzz-http fuzz-stream
-
     - name: Fuzz 60 s per target
-      run: sh tests/fuzz/run.sh 60 build
+      run: sh tests/ci/job.sh fuzz
 
     - name: Keep crashing inputs
       if: failure()
