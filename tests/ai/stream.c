@@ -531,6 +531,8 @@ AI_SCALE(urg, "How urgent is this ticket?", URG)
 AI_STRUCT(fix, FIX)
 #define WEATHER(X) X(str, city, "The city name")
 AI_STRUCT(weather, WEATHER)
+#define PLAY(X) X(bool, stream, "Play while loading")
+AI_STRUCT(play, PLAY)
 
 /* a conversation with the tool weather and one user message */
 static ai_chat *talk_with(const ai_opts *o) {
@@ -587,6 +589,25 @@ static void g_request(void) {
                only_stream_differs(body(1), body(0)),
            "R4 the same with every option and \"stream\":false in the prompt");
 #undef ALL
+    forget();
+
+    /* a conversation holds the arguments of its calls as JSON: there "stream":false is no text */
+    const char *next[2];
+    for (int with = 0; with < 2; with++) {
+        ai_chat *c = ai_chat_new(with ? AI_OPTS(.on_text = collect, .on_text_arg = got_reset(&g)) : NULL);
+        WHOLE_REPLY(WHOLE(",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"play\",\"arguments\":{\"stream\":false}}}]"));
+        int ok = c && ai_chat_tool(c, "play", "Play a song", play) == TLD_OK && ai_chat_user(c, "%s", "Play") == TLD_OK &&
+                 ai_chat_run(c) && ai_chat_result(c, 0, "%s", "done") == TLD_OK && ai_chat_run(c);
+        expect(ok, "R4 a call with the argument \"stream\":false, %s on_text", with ? "with" : "without");
+        ai_chat_free(c);
+        next[with] = body(2 * with + 1);
+    }
+    /* the arguments come before the request's own member, which has "tools" after it */
+    const char *own = strstr(next[0], "\"stream\":false,\"tools\"");
+    size_t before = own ? (size_t)(own - next[0]) : 0;
+    expect(own && has(next[0], "{\"stream\":false}") && !strncmp(next[0], next[1], before) &&
+               !strncmp(next[1] + before, "\"stream\":true,", 14) && !strcmp(own + 15, next[1] + before + 14),
+           "R4 only the request's own \"stream\" differs");
     forget();
 
     expect(ai_text_with(AI_OPTS(.on_text_arg = &g), "Hi") && ai_text("Hi") && !strcmp(body(0), body(1)) &&
@@ -819,6 +840,12 @@ static void g_lines(void) { /* lines and members out of the ordinary */
          {SEND, LINE("a") LAST, 0}, {SEND, LINE("b"), 0}, {SEND, "{\"error\":\"no\"}\n", 0}, {SEND, "junk\n[]", 0});
     SAYS("R5 members in another order, spaces around", "a",
          {SEND, " { \"done\" : false , \"message\" : { \"content\" : \"a\" , \"role\" : \"assistant\" } } \n" LAST, 0});
+    SAYS("R5 \"done\" that is not true is not the end", "abcde",
+         {SEND, MSG(",\"content\":\"a\"", "\"done\":null") "\n" MSG(",\"content\":\"b\"", "\"done\":\"true\"") "\n", 0},
+         {SEND, MSG(",\"content\":\"c\"", "\"done\":1") "\n" MSG(",\"content\":\"d\"", "\"x\":1") "\n" LINE("e") LAST, 0});
+    SAYS("R6 members that are null are as if they were not there", "ab",
+         {SEND, MSG(",\"content\":\"a\",\"thinking\":null,\"tool_calls\":null", "\"done\":false") "\n", 0},
+         {SEND, MSG(",\"content\":null", "\"done\":false") "\n" "{\"message\":null}\n" LINE("b") LAST, 0});
     SAYS("R2 \"done\" inside the message is not the end", "ab",
          {SEND, MSG(",\"done\":true,\"content\":\"a\"", "\"done\":false") "\n" LINE("b") LAST, 0});
 #undef SAYS
@@ -828,6 +855,9 @@ static void g_lines(void) { /* lines and members out of the ordinary */
     REPLY(CHUNKED, {SEND, LINE("a") LAST, 0});
     r = ask(&g);
     expect(whole(&g, r, "a") && !ai_last()->thinking, "R6 no thinking when no line had any");
+    REPLY(CHUNKED, {SEND, THINK("x ") MSG(",\"content\":\"a\",\"thinking\":\"y\"", END) "\n", 0});
+    r = ask(&g);
+    expect(whole(&g, r, "a") && eq(ai_last()->thinking, "x y"), "R6 the thinking of the last line counts too");
     /* the counts are those of the last line, also when another line has some */
     REPLY(CHUNKED, {SEND, MSG(",\"content\":\"a\"", "\"done\":false,\"prompt_eval_count\":1,\"eval_count\":2") "\n" LAST, 0});
     r = ask(&g);
@@ -868,6 +898,7 @@ static void g_errors(void) {
         {"an error line, then more", AI_EHTTP, 0, "boom 7", EVERY, {{SEND, "{\"error\":\"boom 7\"}\n" LINE("never") LAST, 0}}},
         {"an error in a line with text and \"done\"", AI_EHTTP, 0, "boom 7", EVERY,
          {{SEND, "{\"error\":\"boom 7\",\"message\":{\"content\":\"never\"},\"done\":true}\n", 0}}},
+        {"an error line with an empty text", AI_EHTTP, 0, "", EVERY, {{SEND, "{\"error\":\"\"}\n" LINE("never") LAST, 0}}},
         {"no last line", AI_EHTTP, 0, "", EVERY, {{SEND, LINE("") "\n", 0}}},
         {"no last line, blank lines", AI_EHTTP, 0, "", EVERY, {{SEND, "\n\r\n\n", 0}}},
         {"\"done\": false only", AI_EHTTP, 0, "", EVERY, {{SEND, "{\"done\":false}\n", 0}}},
@@ -882,6 +913,10 @@ static void g_errors(void) {
         {"the body ends in a line", AI_EHTTP, AI_EPARSE, "", EVERY, {{SEND, half, 0}}},
         {"the connection closes after a line", AI_EHTTP, 0, "", F(CHUNKED) | F(BYTES) | F(TO_CLOSE), {{CUT, 0, 0}}},
         {"closed before Content-Length or the chunk's size is there", AI_EHTTP, 0, "", SIZED, {{SEND, half, 0}, {CUT, 0, 0}, {SEND, LAST, 0}}},
+        /* the last line ends the reply, not the body, and that must arrive whole as without on_text */
+        {"closed after the last line, the body has not ended", AI_EHTTP, 0, "", F(CHUNKED) | F(BYTES) | SIZED,
+         {{SEND, LAST, 0}, {CUT, 0, 0}, {SEND, "\n", 0}}},
+        {"a chunk size that is none after the last line", AI_EHTTP, 0, "", F(CHUNKED), {{SEND, LAST, 0}, {RAW, "zz\r\n", 0}}},
         {"a NUL byte", AI_EHTTP, 0, "NUL byte", EVERY, {{SEND, "\0\n", 2}, {SEND, LINE("never") LAST, 0}}},
         {"a chunk size that is none", AI_EHTTP, 0, "", F(CHUNKED), {{RAW, "zz\r\n", 0}, {SEND, LINE("never") LAST, 0}}},
         {"a chunk longer than its size", AI_EHTTP, 0, "", F(CHUNKED), {{RAW, "2\r\n\n\nxx\r\n", 0}, {SEND, LINE("never") LAST, 0}}},
@@ -914,6 +949,14 @@ static void g_errors(void) {
 #undef F
 #undef EVERY
 #undef SIZED
+
+    /* what follows after Content-Length bytes is not the body, though it would complete the reply */
+    char more[1024];
+    snprintf(more, sizeof more, HEAD("Content-Length: %zu\r\n") "%s", strlen(LINE("a")), LINE("a") LAST);
+    REPLY(BARE, {RAW, more, 0}, {CUT, 0, 0});
+    const char *got = ask(&g);
+    expect(failed(&g, got, AI_EHTTP, "a") && works(&g), "R7 R5 the last line comes after Content-Length bytes: no last line");
+    forget();
 
     static const struct { const char *what; int status, st; const char *body, *want; } http[] = {
         {"status 500 with an error", 500, AI_EHTTP, "{\"error\":\"no memory left\"}", "HTTP 500: no memory left"},
@@ -952,8 +995,9 @@ static void g_timeout(void) {
     use_server();
     expect(ai_defaults(AI_CONFIG(.host = S.host, .db = "off", .timeout = AI_I(1))) == TLD_OK, "timeout 1 s");
     for (int f = CHUNKED; f <= TO_CLOSE; f += f == CHUNKED ? LENGTH - CHUNKED : 1)
-        for (int after = 0; after < 2; after++) {
-            struct step at[] = {{SEND, after ? LINE("one") : "\n", 0}, {HOLD, 0, 0}, {SEND, LAST, 0}};
+        for (int after = 0; after < 3; after++) {
+            static const char *const when[] = {"before a piece", "after one", "after the last line, before the end of the body"};
+            struct step at[] = {{SEND, after == 2 ? LINE("one") LAST : after ? LINE("one") : "\n", 0}, {HOLD, 0, 0}, {SEND, LAST, 0}};
             int closed = read_of(&S.closed);
             reply((enum framing)f, 200, at, 3);
             double t = now();
@@ -961,7 +1005,7 @@ static void g_timeout(void) {
             t = now() - t;
             expect(failed(&g, r, AI_EHTTP, after ? "one" : "") && has(ai_error(), "timed out") && t > 0.9 && t < 1.9 &&
                        wait_for(&S.closed, closed + 1) && !read_of(&S.late),
-                   "R7 the server stops %s, %s: a timeout after 1 s, the connection is closed", after ? "after a piece" : "before one",
+                   "R7 the server stops %s, %s: a timeout after 1 s, the connection is closed", when[after],
                    framing_name[f]);
         }
     /* each piece comes in time, the whole reply does not: the server sends the next line when
@@ -1073,6 +1117,7 @@ static void g_retry(void) {
         {"status 500", 500, "{\"error\":\"boom\"}", AI_EHTTP, 3, ""},
         {"a tool that is not there", 200, CALLS("{\"function\":{\"name\":\"nope\",\"arguments\":{}}}") LAST, AI_ESCHEMA, 3, ""},
         {"arguments that do not fit", 200, CALLS("{\"function\":{\"name\":\"weather\",\"arguments\":{}}}") LAST, AI_ESCHEMA, 3, ""},
+        {"tool_calls that are no array", 200, MSG(",\"content\":\"\",\"tool_calls\":{}", "\"done\":false") "\n" LAST, AI_ESCHEMA, 3, ""},
         {"text, then arguments that do not fit", 200, LINE("a") CALLS("{\"function\":{\"name\":\"weather\",\"arguments\":{}}}") LAST,
          AI_ESCHEMA, 1, "a"},
     };
@@ -1184,6 +1229,8 @@ static const struct turn turns[] = {
                                    "[1.5,-2,true,null,{\"k\":\"v\\n\"}]}}}") THINK("B") LINE("two.") LAST},
     {"thinking and text", WHOLE(",\"content\":\"Fine.\",\"thinking\":\"Hm.\""), THINK("Hm.") LINE("Fi") LINE("ne.") LAST},
     {"text only", WHOLE(",\"content\":\"Fine.\""), LINE("Fi") LINE("ne.") LAST},
+    {"another role", "{\"model\":\"m\",\"message\":{\"role\":\"model\",\"content\":\"Fine.\"}," END "}",
+     "{\"message\":{\"role\":\"model\",\"content\":\"Fi\"},\"done\":false}\n{\"message\":{\"role\":\"model\",\"content\":\"ne.\"}," END "}\n"},
     {"nothing", WHOLE(",\"content\":\"\""), LAST},
 };
 #define NTURNS ((int)(sizeof turns / sizeof turns[0]))
@@ -1411,8 +1458,11 @@ static void g_cache(void) {
     run(replay_plain, 0, "replayed without on_text");
     expect(a[0][0] && !strcmp(a[0], b[0]) && has(a[1], "\"stream\":false") && !strcmp(a[1], b[1]),
            "R10 both entries have the same key, model, digest and request, with \"stream\":false");
-    expect(a[3][0] && !strcmp(a[3], b[3]) && has(a[2], "\"done\":true") && has(a[2], "\"eval_count\":12"),
-           "R10 R6 both have the same message, \"done\" and the counts");
+    static const char *const kept[] = {"\"model\":\"m\"", "\"created_at\":\"2026-01-01T00:00:00Z\"", "\"done_reason\":\"stop\"",
+                                       "\"done\":true", "\"total_duration\":5", "\"prompt_eval_count\":40", "\"eval_count\":12"};
+    int all = 1;
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) all = all && has(a[2], kept[i]) && has(b[2], kept[i]);
+    expect(a[3][0] && !strcmp(a[3], b[3]) && all, "R10 R6 both have the same message and the other members of the last line");
     if (strcmp(a[3], b[3])) printf("---- streamed\n%s\n---- plain\n%s\n", a[3], b[3]);
 
     /* an entry as tld wrote it before on_text: key = FNV-1a 64 of endpoint, digest and body, each
@@ -1642,6 +1692,12 @@ static void g_send(void) {
     got_reset(&g);
     r = ai_chat_run(c);
     expect(failed(&g, r, AI_ESCHEMA, "a") && p.posts == 1 && ai_chat_len(c) == 1, "R11 R9 a reply that does not fit, after a piece: no retry");
+    ai_chat_free(c);
+    renew(&p, &g)->reply = WHOLE(",\"content\":\"a\",\"tool_calls\":[{\"function\":{\"name\":\"nope\",\"arguments\":{}}}]");
+    c = talk(&g, 2);
+    got_reset(&g);
+    r = ai_chat_run(c);
+    expect(failed(&g, r, AI_ESCHEMA, "a") && p.posts == 1, "R11 R9 the same when the reply was delivered as one piece");
     ai_chat_free(c);
     emits(&p, &g, PIECES("a"));
     c = talk(&g, 2);
