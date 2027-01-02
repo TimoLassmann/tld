@@ -56,7 +56,7 @@ LOG gets a line of JSON per request: {"method","path","key","version","body","st
 says whether it was the right one, "workspace" when a header names one, and "made" with its id when it made a batch. The key itself is not
 written anywhere.
 """
-import base64, datetime, hashlib, json, os, re, socket, ssl, sys, threading, time, urllib.parse
+import base64, datetime, hashlib, json, os, re, socket, socketserver, ssl, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, log_path, KEY = int(sys.argv[1]), sys.argv[2], os.environ["MOCK_KEY"]
@@ -739,6 +739,11 @@ class H(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer's own looks up the name of the host here, which nothing needs: 35 s on GitHub's macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     daemon_threads = True
     request_queue_size = 128
 
