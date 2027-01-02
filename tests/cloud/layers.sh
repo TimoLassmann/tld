@@ -26,5 +26,9 @@ for f in tld rest; do
 done
 n=$(sed -n "$from,${to}p" "$T/cloud" | grep -c -i -E "$WORDS")
 [ "$n" -gt 30 ] || { echo "FAIL  the anthropic layer has only $n such lines: is the search right?"; fail=1; }
+# the one command serves every provider: an example that always prints the same key would give it to all of them
+if grep -n 'find-generic-password -s [^"]' $(for f in README.md tld_cloud.h examples/cloud.c examples/batch.c docs/design/cloud.md; do echo "$1/$f"; done); then
+    echo "FAIL  an example of TLD_AI_KEY_CMD that does not use TLD_AI_KEY_FOR"; fail=1
+fi
 [ $fail = 0 ] && echo "ok    $n lines name the provider, all of them in its layer"
 exit $fail

@@ -256,8 +256,9 @@ Build with `cc -std=c11 prog.c -lcurl -lpthread -lm` (`libcurl4-openssl-dev` on 
 Ubuntu, `curl-dev` on Alpine, part of macOS). `examples/cloud.c` is a larger example.
 
 **The key** comes from `ANTHROPIC_API_KEY` or, better, from a command in `TLD_AI_KEY_CMD`
-that prints it, such as `security find-generic-password -s anthropic -w` for the macOS
-keychain. No function takes a key, so none ends up in source code. It goes only to the
+that prints it, such as `security find-generic-password -s "$TLD_AI_KEY_FOR" -w` for the macOS
+keychain, where `TLD_AI_KEY_FOR` is the provider's name, `anthropic`. A key that is scoped to the
+organization also needs a workspace, in `ANTHROPIC_WORKSPACE_ID`. No function takes a key, so none ends up in source code. It goes only to the
 provider, over HTTPS with the certificate checked, and is in no message, log or cache file.
 An API key is billed by use, apart from a Claude subscription.
 
@@ -279,7 +280,10 @@ answered within 24 hours, most within one.
 ai_batch *b = ai_batch_open("reviews.batch");      /* remembers what was sent, and the answers */
 int id = ai_batch_text(b, AI_OPTS(.model = "anthropic/claude-opus-5-6"), "Summarise: %s", text);
 ai_batch_counts c;
-if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 3600, &c) == TLD_OK) puts(ai_batch_get(b, id));
+if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 3600, &c) == TLD_OK) {
+    const char *s = ai_batch_get(b, id);           /* NULL: refused, expired, ... */
+    puts(s ? s : ai_error());
+}
 ai_batch_close(b);
 ```
 

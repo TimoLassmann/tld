@@ -199,7 +199,7 @@ TLD_API void ai_cloud_forget_keys(void);
 /* Dollars per million tokens. Rows of one model differ in .above: a row holds for prompts of
  * more than .above tokens, and the largest that applies counts. */
 typedef struct {
-    const char *model;      /* "anthropic/claude-opus-5-6"; also matches a dated name, -YYYYMMDD */
+    const char *model;      /* "anthropic/claude-opus-5-6"; also matches a dated name, -YYYYMMDD or -YYYY-MM-DD */
     long   above;
     double input, output, cache_read, cache_write, cache_write_long;
     double batch;           /* factor for batches, 0.5; 0: no batch price, cost unknown */
@@ -218,7 +218,7 @@ TLD_API int ai_price_set(const ai_price *rows, int n);
 typedef struct { char *s; size_t n; } ai__secret;             /* wiped by ai__secret_wipe */
 typedef struct {
     const char *method, *url, *body; size_t nbody;            /* body NULL: GET */
-    const char *const *headers;                               /* "name: value", NULL at the end */
+    const char *const *headers, *const *more;                 /* "name: value", NULL at the end */
     const char *auth_header, *auth_prefix; const ai__secret *key;
     const char *content_type;
     const char *retry_header;                                 /* of a reply: true or false, or NULL */
@@ -234,6 +234,7 @@ typedef struct {
     int timeout, nomem;
     double retry_after;      /* seconds, -1 none */
     int should_retry;        /* of the header the provider names: 1, 0, -1 absent */
+    int64_t ahead;           /* what the clock here is ahead of the Date of the reply */
     tld_strbuf *body;        /* whole body; empty when line took it */
     char why[256];
 } ai__http_res;
@@ -273,22 +274,31 @@ headers, the key and the HTTP retries of section 5.
    one command can serve several providers. Output is read with `read()` from a pipe (no stdio buffer),
    up to 4096 bytes; one final newline is dropped. stdin is `/dev/null`, stderr is the program's.
    It gets 60 s (a keychain may ask the user). Example for macOS:
-   `security find-generic-password -s anthropic -w`.
+   `security find-generic-password -s "$TLD_AI_KEY_FOR" -w`.
 
 No key, a failed command, or a key with a byte outside `!`..`~`, or `"` or `\` (JSON would write them in another
-way, out of reach of the redaction below), is `AI_EAUTH`. Threads that wait while one runs the command share its failure. The message names the
+way, out of reach of the redaction below), is `AI_EAUTH`. Threads that wait while one runs the command share its failure; no mutex is held meanwhile, so the program can end. The message names the
 variable and the command's exit status, never its output. The key is read at the first live
 request and kept in memory; a 401 drops it, so that the next call reads it again. There is no
 function that takes a key.
 
 The key is in the auth header only, and nothing logs headers. Before an error text leaves
-the HTTP layer, any occurrence of the key in it becomes `[key]`. Library copies (command output, stored
+the HTTP layer, any occurrence of the key in it becomes `[key]`, and so does one in a line of a 200 reply
+(an error event, a result of a batch), unless the key is shorter than 16 bytes, when it could be a word. Library copies (command output, stored
 key, header line) are wiped through a volatile pointer after use, at exit, and by
 `ai_cloud_forget_keys`.
 
 Limits the manual states: an environment variable is visible to the user's other processes and is
 inherited by children; libcurl and the TLS library keep copies that are not wiped; a core
 dump or swap may hold a key; the command itself is visible in `ps`, so a key must not be written in it.
+
+A provider can name variables that become headers of every request (`env_headers`): for Anthropic
+`ANTHROPIC_WORKSPACE_ID`, which a key scoped to the organization needs. A value with a byte outside
+`!`..`~` is `AI_EARG`.
+
+`TLD_AI_KEY_CMD` is one command for all providers, so every example uses `$TLD_AI_KEY_FOR`. One that does not
+would give the Anthropic key to the next provider: before a second one ships, decide whether each gets a
+command variable of its own.
 
 ## 9. Prices
 
@@ -443,13 +453,14 @@ as the block could not be sent back. A stream that ends without `message_stop` i
 
 | HTTP | Status |
 |---|---|
-| 400, 413 | `AI_EARG` (a spend limit the user set is a 400 too; the message tells) |
+| 400, 413 | `AI_EARG`; `AI_ELIMIT`, not retried, for a spend limit the user set; `AI_EAUTH` for a workspace that is missing or wrong |
 | 401, 402, 403 | `AI_EAUTH` |
-| 404 | `AI_ENOMODEL` |
+| 404 | `AI_ENOMODEL`; `AI_EAUTH` for an unknown workspace |
 | 429, 529 | `AI_ELIMIT`, with the seconds of `retry-after`. Code `enforced_spend_limit_reached` is not retried. |
 | other | `AI_EHTTP` |
 
-Branch on status, `error.type` and `error.details.error_code`, never on the message. Put
+Branch on status, `error.type` and `error.details.error_code`, and on the start of the message only for the spend limit and
+the workspace, which the documentation tells apart in no other way. Put
 `request_id` in the text.
 
 ## 11. Batches
@@ -539,7 +550,8 @@ line is removed. A damaged line elsewhere is `AI_EPARSE`, as to go on without it
    the entries are queued again. Creation is retried automatically only after 429 or 529.
 3. Anything else (timeout, broken connection, 5xx, crash, a cut-off `sent` line) leaves the chunk
    **unknown**. Its entries are never sent again until the next `collect`, `wait` or `submit` has settled it with `find`:
-   - It lists the provider's batches back to 24 h before `at`. Candidates have as many
+   - It lists the provider's batches back to 24 h before `at`, by the clock here: the `Date` of the list says how far
+     the provider's differs. Candidates have as many
      requests as the chunk. An ended one is checked by the custom ids in its results: ours gives `sent`.
    - A candidate still running cannot be told apart, so the chunk stays unknown until it ends.
    - No candidate left and at least 10 minutes since `until`, when the attempt was over by its time limit: `notsent`.
@@ -548,8 +560,8 @@ line is removed. A damaged line elsewhere is `AI_EPARSE`, as to go on without it
    and writes the same cache key twice, which is harmless.
 
 The API has no idempotency key for creation, which is why this is needed. Left over: deleting the batch
-file, or putting the same request in two files, or a key of another
-workspace (which does not list the batch) pays twice. The manual says so. `base` in the file is only
+file, or putting the same request in two files, a key of another
+workspace (which does not list the batch), or moving the clock by more than a day after an interrupted submission, pays twice. The manual says so. `base` in the file is only
 compared with the one in use: the key never goes to an address that a file names.
 
 ### Provider operations and core hooks
@@ -571,8 +583,8 @@ typedef struct {
     int (*state)(const ai__cloud *c, const char *id, ai__batch_state *s, ai__err *e);
     /* Hand each result to fn, in any order. What cannot be read is left out. */
     int (*results)(const ai__cloud *c, const char *id, ai__batch_result_fn fn, void *arg, ai__err *e);
-    /* Look for the batch of n requests whose ids start with nonce, made between from and to (seconds as
-     * of time()): 1 and its id, 0 the provider has none, 2 it cannot be told yet, -1 with *e */
+    /* Look for the batch of n requests whose ids start with nonce, made between from and to (as of
+     * time() here, what the provider's clock differs is for find to know): 1 and its id, 0 the provider has none, 2 it cannot be told yet, -1 with *e */
     int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128], ai__err *e);
     int (*cancel)(const ai__cloud *c, const char *id, ai__err *e);
 } ai__batch_ops;
@@ -624,7 +636,9 @@ Their details here are from memory and are to be checked when they are built.
 | Batch by file upload, two result files | `submit` uploads then creates; `results` reads both files. The upload needs a multipart body: `content_type` and `body` of `ai__http_req` are enough. |
 | Batch metadata can hold the nonce | `find` gets simpler |
 | No batches (OpenRouter) | `batch` NULL |
-| Embeddings (OpenAI) | not covered: add a pair of translators to the struct then |
+| Embeddings (OpenAI) | not covered: `ai__cloud_send` refuses them for every provider. Add a path and a pair of translators to the struct then; NULL is today's refusal |
+| A batch that fails as a whole, as in the provider's validation | not covered: its requests end as "no readable answer, may be charged". Add an `ai__err` and whether it was charged to `ai__batch_state`, for `ai__batch_finish` |
+| A provider outside `tld_cloud.h` | not meant: providers are in this file and in the table `ai__providers` |
 
 An OpenAI provider is thus one `ai__provider`, four translators, five batch operations, price rows and a
 line in the table of `ai_cloud_use`; OpenRouter is a second description sharing the translators. The

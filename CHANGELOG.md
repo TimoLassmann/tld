@@ -13,7 +13,8 @@ A new optional header. A program names a Claude model where it names a local one
   provider and the reply checked by `tld.h`), conversations with tools, `.on_text`, thinking,
   `TLD_AI_DB` and `ai_parallel` work with Claude models. Embeddings, decisions and options that
   Claude does not have (`.temperature`, `.seed`, `.num_ctx`, ...) are `AI_EARG`.
-- The key comes from `ANTHROPIC_API_KEY` or from the command in `TLD_AI_KEY_CMD`.
+- The key comes from `ANTHROPIC_API_KEY` or from the command in `TLD_AI_KEY_CMD`; a key scoped to the
+  organization also needs `ANTHROPIC_WORKSPACE_ID`.
   `ai_cloud_forget_keys()` overwrites the copies in memory.
 - The cost of each call in `ai_last()->cost`, from a built-in table of list prices that
   `ai_price_set` changes. Prompts are kept in the provider's cache: in conversations by

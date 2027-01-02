@@ -2,7 +2,7 @@
  * answers come within a day, mostly within an hour.
  *   cmake --build build --target batch            # build/examples/batch
  *   cc -std=c11 -I. examples/batch.c -o batch -lcurl -lpthread -lm   # or by hand
- *   export TLD_AI_KEY_CMD='security find-generic-password -s anthropic -w'   # see tld_cloud.h
+ *   export TLD_AI_KEY_CMD='security find-generic-password -s "$TLD_AI_KEY_FOR" -w'   # see tld_cloud.h
  *   ./batch docs/one.md docs/two.md               # sends them and waits for a minute
  *   ./batch docs/one.md docs/two.md               # later: prints what has come
  * Run it again with the same files as often as you like: the batch file remembers what was sent, so nothing is

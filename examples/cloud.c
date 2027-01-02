@@ -3,7 +3,7 @@
  * sentence, the only thing that leaves the machine. The cost is printed at the end.
  *   cmake --build build --target cloud            # build/examples/cloud
  *   cc -std=c11 -I. examples/cloud.c -o cloud -lcurl -lpthread -lm   # or by hand
- *   export TLD_AI_KEY_CMD='security find-generic-password -s anthropic -w'   # see tld_cloud.h
+ *   export TLD_AI_KEY_CMD='security find-generic-password -s "$TLD_AI_KEY_FOR" -w'   # see tld_cloud.h
  *   ./cloud letter.txt
  *   ./cloud -m claude-haiku-5-5 -v letter.txt
  * -m MODEL: the Claude model (default claude-opus-5-6). -u URL: a mock server on this machine in
