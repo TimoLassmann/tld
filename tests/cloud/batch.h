@@ -205,7 +205,7 @@ static void g_batch_args(void) { /* what is refused before anything is sent */
     expect(ai_batch_text(b, AI_OPTS(.model = "anthropic/"), "Hi") == -1 && ai_status() == AI_ENOMODEL, "%s", ai_error());
     expect((ai_batch_text)(b, AI_OPTS(OPUS), NULL) == -1 && ai_status() == AI_EARG && ai_batch_text(NULL, AI_OPTS(OPUS), "Hi") == -1 && ai_status() == AI_EARG &&
                ai__batch_fill(b, AI_OPTS(OPUS), NULL, "Hi") == -1 && ai_status() == AI_EARG, "NULL");
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 0, 0, 0, 0, 0) && c.cost.v == 0 && ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 9, NULL) == TLD_OK, "none of these is in the file");
     int i = ai_batch_text(b, AI_OPTS(OPUS), "Hi"), j = ai_batch_fill(b, AI_OPTS(OPUS), fix, "Hi");
     struct fix f = {.risk = 3};
@@ -240,7 +240,7 @@ static ai_batch *program(const char *more) {
 }
 static void first_run(void) {
     ai_batch *b = program(" [slow 2]");
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_submit(b) == TLD_OK && ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 0, 9, 0, 0, 0), "submitted, in progress");
     expect(failed(ai_batch_get(b, 0), AI_EARG, "at the provider"), "%s", ai_error());
     expect(ai_batch_wait(b, 0.2, &c) == TLD_FAIL && ai_status() == AI_EHTTP && has(ai_error(), "goes on"), "%s", ai_error());
@@ -249,7 +249,7 @@ static void first_run(void) {
 }
 static void second_run(void) {
     ai_batch *b = program(" [slow 2]");
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_submit(b) == TLD_OK && MADE() == 1, "run again, it sends nothing");
     expect(ai_batch_wait(b, 30, &c) == TLD_OK && counts_are(&c, 0, 0, 0, 9, 0) && c.cost.set, "all are answered");
     int ok = 1;
@@ -281,14 +281,14 @@ static void third_run(void) { /* everything from the cache: no key, no server */
     setenv("ANTHROPIC_API_KEY", KEY, 1);
     expect(ai_fill_with(AI_OPTS(OPUS), &f, fix, "%s", MISFIT) == TLD_OK && ai_total().requests == 1 && near(ai_last()->cost.v, 4), "after the misfit ai_fill asks again, at the full price");
     ai_batch *b = program(" [slow 2]");
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 0, 0, 0, 9, 0) && REQUESTS() == before + 1 && near(c.cost.v, 14) == 0 && c.cost.v > 14 && eq(ai_batch_get(b, 3), "n3"), "the file has them too");
     expect(ai_batch_again(b, 5) == TLD_OK && (c = counts(b), counts_are(&c, 1, 0, 0, 8, 0)) && failed(ai_batch_get(b, 5), AI_EARG, "queued"), "the misfit is queued again");
     ai_batch_close(b);
 }
 static void fourth_run(void) {
     ai_batch *b = program(" [slow 2]");
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     struct fix f;
     expect(ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 30, &c) == TLD_OK && counts_are(&c, 0, 0, 0, 9, 0) && MADE() == 2 && ai_total().requests == 1, "and sent alone");
     expect(ai_batch_get_fill(b, 5, &f, fix) == TLD_OK && c.cost.v > 16, "now it fits; both attempts cost: $%.4f", c.cost.v);
@@ -334,7 +334,7 @@ static void g_batch_mixed(void) {
     batch_dir();
     expect(setup(), "ai_cloud_use");
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts n;
+    ai_batch_counts n = {0};
     int ok = 1;
     for (int i = 0; i < N; i++) ok &= ai_batch_text(b, AI_OPTS(HAIKU), "%d %s [usage 1000000 0 0 0 0]", i, c[i].marks) == i;
     expect(ok && ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 20, &n) == TLD_OK && counts_are(&n, 0, 0, 0, 4, 8) && near(n.cost.v, 3), "twelve requests: $%.2f", n.cost.v);
@@ -368,7 +368,7 @@ static void g_batch_cancel(void) {
     batch_dir();
     expect(setup(), "ai_cloud_use");
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     for (int i = 0; i < 3; i++) ai_batch_text(b, AI_OPTS(OPUS), "%d [slow 60] %s", i, i == 1 ? "[begun]" : "");
     expect(ai_batch_submit(b) == TLD_OK && ai_batch_cancel(b) == TLD_OK && (c = counts(b), counts_are(&c, 0, 3, 0, 0, 0)), "cancelled, and not over yet");
     expect(ai_batch_wait(b, 20, &c) == TLD_OK && counts_are(&c, 0, 0, 0, 1, 2) && ai_batch_get(b, 1) && failed(ai_batch_get(b, 0), AI_ECANCEL, "cancelled"), "what had begun still came: %s", ai_error());
@@ -401,7 +401,7 @@ static void g_batch_cancel(void) {
 static const char *lost_marks; /* of the request that loses the connection */
 static void ask_lost(void) {
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_text(b, AI_OPTS(OPUS), "One %s", lost_marks) == 0 && ai_batch_text(b, AI_OPTS(OPUS), "Two [say 2]") == 1, "two requests");
     expect(ai_batch_submit(b) == TLD_FAIL && ai_status() == AI_EHTTP && has(ai_error(), "not known yet") && (c = counts(b), counts_are(&c, 0, 0, 2, 0, 0)), "%s %s", lost_marks, ai_error());
     int n = CREATIONS();
@@ -412,14 +412,14 @@ static void ask_lost(void) {
 }
 static void ask_found(void) { /* the provider has it */
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     int n = MADE();
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 2, 0, 0, 2, 0) && eq(ai_batch_get(b, 1), "2") && MADE() == n, "found in the provider's list, and collected");
     ai_batch_close(b);
 }
 static void ask_waiting(void) { /* it does not, but that is not certain yet */
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     int n = CREATIONS();
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 2, 0, 2, 0, 0), "not in the list, too early to tell");
     expect(ai_batch_again(b, 0) == TLD_FAIL && ai_status() == AI_EARG && ai_batch_cancel(b) == TLD_FAIL && ai_status() == AI_EARG, "%s", ai_error());
@@ -428,7 +428,7 @@ static void ask_waiting(void) { /* it does not, but that is not certain yet */
 }
 static void ask_late(void) { /* 10 minutes after: it has none */
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 4, 0, 0, 0, 0), "it is not in the list and will not be: queued again");
     ai_batch_close(b);
 }
@@ -451,14 +451,14 @@ static void foreign(int n, const char *marks) {
 }
 static void never_told(void) {
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_collect(b, &c) == TLD_OK && counts_are(&c, 2, 0, 0, 0, 2) && !c.cost.set && failed(ai_batch_get(b, 0), AI_EHTTP, "too late"), "after 29 days: %s", ai_error());
     expect(ai_batch_again(b, 0) == TLD_OK, "and the program decides");
     ai_batch_close(b);
 }
 static void nobody_there(void) {
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     char closed[64];
     ai_batch_text(b, AI_OPTS(OPUS), "Hi");
     snprintf(closed, sizeof closed, "http://127.0.0.1:%s", getenv("CLOUD_CLOSED") ? getenv("CLOUD_CLOSED") : "9");
@@ -532,10 +532,10 @@ static void g_batch_lost(void) {
         batch_dir();
         setup();
         ai_batch *b = ai_batch_open(bpath);
-        ai_batch_counts c;
+        ai_batch_counts c = {0};
         ai_batch_text(b, AI_OPTS(OPUS), "Hi %s", sure[i].marks);
         int rc = ai_batch_submit(b), st = ai_status();
-        char why[200];
+        char why[512];
         snprintf(why, sizeof why, "%s", ai_error());
         c = counts(b);
         expect(st == sure[i].status && (rc == TLD_OK) == !st && counts_are(&c, !sure[i].made, sure[i].made, 0, 0, 0) && MADE() == sure[i].made && CREATIONS() == sure[i].tries, "%s: %s", sure[i].marks, why);
@@ -595,7 +595,7 @@ static void g_batch_workspace(void) { /* every operation names it */
                REQUESTS() == log_count("\"workspace\": \"wrkspc_01Ab\""), "%d requests about a batch name the workspace", REQUESTS());
     ai_batch_text(b, AI_OPTS(OPUS), "Hi again");
     setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_elsewhere", 1);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_submit(b) == TLD_FAIL && ai_status() == AI_EAUTH && (c = counts(b), c.queued == 1), "one that is not there: still queued: %s", ai_error());
     ai_batch_close(b);
     batch_clean();
@@ -649,7 +649,7 @@ static void g_batch_killed(void) {
 static int tell[2];
 static void race(void) { /* as fast as it can: open, collect, close */
     ai_batch *b;
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     int busy = 0;
     while (!(b = ai_batch_open(bpath))) {
         if (ai_status() != AI_EIO) exit(3);
@@ -692,7 +692,7 @@ static void batch_thread(int i, void *ctx) { /* a file for each thread; the cach
     char path[360];
     snprintf(path, sizeof path, "%s/%d.batch", bdir, i);
     ai_batch *b = ai_batch_open(path);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     struct fix f;
     int a = ai_batch_text(b, AI_OPTS(OPUS), "Thread %d [say t%d]", i, i), d = ai_batch_fill(b, AI_OPTS(OPUS), fix, "Thread %d", i);
     if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 60, &c) == TLD_OK && c.done == 2 && eq(ai_batch_get(b, a), ai_fmt("t%d", i)) && ai_batch_get_fill(b, d, &f, fix) == TLD_OK &&
@@ -712,13 +712,13 @@ static void g_batch_threads(void) {
 static void cache_fails(void) {
     setenv("TLD_AI_DB", ai__loopback(mock) ? bdir : "", 1); /* a directory */
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     expect(ai_batch_collect(b, &c) == TLD_FAIL && ai_status() == AI_EIO && c.sent == 2 && c.cost.v == 0 && ai_total().requests == 0, "an answer that cannot be kept is not taken: %s", ai_error());
     ai_batch_close(b);
 }
 static void cache_works(void) {
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     fail_writes = 1;
     expect(ai_batch_collect(b, &c) == TLD_FAIL && ai_status() == AI_EIO && c.sent == 2 && ai_total().requests == 0, "nor when the batch file is full: %s", ai_error());
     fail_writes = 0;
@@ -758,7 +758,7 @@ static void g_batch_split(void) {
         return;
     }
     ai_batch *b = ai_batch_open(bpath);
-    ai_batch_counts c;
+    ai_batch_counts c = {0};
     char pad[1500];
     memset(pad, 'x', sizeof pad - 1);
     pad[sizeof pad - 1] = 0;

@@ -16,12 +16,11 @@ int single_cloud_use(void)
                 tld_error("a call without a key: %s", ai_error());
                 return TLD_FAIL;
         }
-        char path[] = "/tmp/single-cloud.XXXXXX";
-        int fd = mkstemp(path), ok;
+        char path[64];
+        int ok;
         ai_batch_counts n;
         struct note s;
-        if (fd < 0) return TLD_FAIL;
-        close(fd);
+        snprintf(path, sizeof path, "/tmp/single-cloud.%ld", (long)getpid());
         ai_batch *b = ai_batch_open(path);
         const ai_opts *o = AI_OPTS(.model = "anthropic/claude-opus-5-6");
         ok = b && ai_batch_text(b, o, "Hi") == 0 && ai_batch_fill(b, o, note, "Hi") == 1 && ai_batch_submit(b) == TLD_FAIL &&

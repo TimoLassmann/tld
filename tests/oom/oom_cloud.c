@@ -106,7 +106,7 @@ static int sc_settings(void)
 static char batch_path[300];
 static int ended(ai_batch *b, int queued, int sent, int over) /* without waiting */
 {
-        ai_batch_counts c;
+        ai_batch_counts c = {0};
         return ai_batch_collect(b, &c) == TLD_OK && c.queued == queued && c.sent + c.unknown == sent && c.done + c.failed == over;
 }
 static int sc_batch(void)
