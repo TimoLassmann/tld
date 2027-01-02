@@ -147,7 +147,7 @@ if [ -f "$SRC/tld_doc.h" ]; then
 fi
 
 # tld_cloud.h: an optional part of the ai module, so its functions and types are
-# ai_cloud_... and ai_price..., its internals ai__ and its macros TLD_CLOUD_. A file that
+# ai_cloud_..., ai_price... and ai_batch..., its internals ai__ and its macros TLD_CLOUD_. A file that
 # only includes it gets nothing of libcurl.
 if [ -f "$SRC/tld_cloud.h" ] && printf '#include <curl/curl.h>\n' > "$T/curl.c" && $CC ${CURL:+-idirafter "$CURL"} -fsyntax-only "$T/curl.c" 2>/dev/null; then
         cc11() { $CC -std=c11 -I"$SRC" ${CURL:+-idirafter "$CURL"} "$@"; }
@@ -160,18 +160,18 @@ if [ -f "$SRC/tld_cloud.h" ] && printf '#include <curl/curl.h>\n' > "$T/curl.c" 
         printf '#define TLD_IMPLEMENTATION\n#define TLD_CLOUD_IMPLEMENTATION\n#include "tld_cloud.h"\n' > "$T/cloud_all.c"
         if cc11 -c "$T/cloud_impl.c" -o "$T/cloud_impl.o"; then
                 $NM "$T/cloud_impl.o" | awk 'NF == 3 && $2 ~ /^[TDBSRCtdbsrc]$/ {print $2, $3}' | sed 's/ _/ /' > "$T/csyms"
-                awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^ai_(cloud_|price_)/ {print "global " $2}
+                awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^ai_(cloud_|price_|batch_)/ && $2 !~ /^ai__batch_(get_)?fill$/ {print "global " $2}
                      $1 ~ /^[tdbsrc]$/ && $2 !~ /^ai__/ && $2 !~ /[.$]/ && $2 !~ /^(l_|ltmp|L|_)/ {print "static " $2}' "$T/csyms" > "$T/cbadsym"
-                if [ -s "$T/cbadsym" ]; then bad "tld_cloud.h symbols outside ai_cloud_ / ai_price_ / ai__:"; sed 's/^/        /' "$T/cbadsym"
-                else echo "ok    tld_cloud.h: $(wc -l < "$T/csyms" | tr -d ' ') symbols: globals ai_cloud_ or ai_price_, statics ai__"; fi
+                if [ -s "$T/cbadsym" ]; then bad "tld_cloud.h symbols outside ai_cloud_ / ai_price_ / ai_batch_ / ai__:"; sed 's/^/        /' "$T/cbadsym"
+                else echo "ok    tld_cloud.h: $(wc -l < "$T/csyms" | tr -d ' ') symbols: globals ai_cloud_, ai_price_ or ai_batch_, statics ai__"; fi
         else
                 bad "tld_cloud.h implementation does not compile"
         fi
         for v in base use base_impl all; do cmacros "$T/cloud_$v.c" > "$T/cm_$v"; done
         { comm -13 "$T/cm_base" "$T/cm_use"; comm -13 "$T/cm_base_impl" "$T/cm_all"; } | sort -u > "$T/cm_new"
-        grep -vE '^(TLD_CLOUD_[A-Z]+|TLD__CLOUD_IMPLEMENTED)$' "$T/cm_new" > "$T/cbadmac"
-        if [ -s "$T/cbadmac" ]; then bad "tld_cloud.h macros outside TLD_CLOUD_, or not #undef'd:"; sed 's/^/        /' "$T/cbadmac"
-        else echo "ok    tld_cloud.h: $(wc -l < "$T/cm_new" | tr -d ' ') macros: TLD_CLOUD_, the others are #undef'd"; fi
+        grep -vE '^(TLD_CLOUD_[A-Z]+|TLD__CLOUD_IMPLEMENTED|ai_batch_[a-z_]+)$' "$T/cm_new" > "$T/cbadmac"
+        if [ -s "$T/cbadmac" ]; then bad "tld_cloud.h macros outside TLD_CLOUD_ and ai_batch_, or not #undef'd:"; sed 's/^/        /' "$T/cbadmac"
+        else echo "ok    tld_cloud.h: $(wc -l < "$T/cm_new" | tr -d ' ') macros: TLD_CLOUD_ or ai_batch_, the others are #undef'd"; fi
 else
         echo "SKIP  tld_cloud.h: no headers of libcurl"
 fi

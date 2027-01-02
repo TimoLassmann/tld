@@ -8,11 +8,11 @@ BASE = {"model": "claude-opus-5-6", "max_tokens": 100, "messages": [{"role": "us
 fail = 0
 
 
-def post(body, **headers):
+def post(body, path="/v1/messages", method="POST", **headers):
     h = {"x-api-key": key, "anthropic-version": "2026-10-21", "content-type": "application/json"}
     h.update({k.replace("_", "-"): v for k, v in headers.items()})
     h = {k: v for k, v in h.items() if v is not None}
-    req = urllib.request.Request(url + "/v1/messages", json.dumps(body).encode(), h)
+    req = urllib.request.Request(url + path, json.dumps(body).encode() if method == "POST" else None, h, method=method)
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=20) as r:
             return r.status, json.load(r)
@@ -89,4 +89,27 @@ refused("changed thinking", after(changed, results), "different conversation")
 refused("a missing thinking block", after(said[1:], results), "")
 refused("no thinking at all", after([b for b in said if b["type"] != "thinking"], results), "cannot be modified")
 refused("other tools than it was thought with", after(said, results, tools=[dict(TOOL, description="other")]), "different conversation")
+
+# batches
+B = "/v1/messages/batches"
+one = {"custom_id": "a", "params": BASE}
+refused("a batch of nothing", {"requests": []}, "at least 1", path=B)
+refused("a batch without ids", {"requests": [{"params": BASE}]}, "custom_id", path=B)
+refused("an id with a dot", {"requests": [dict(one, custom_id="a.b")]}, "custom_id", path=B)
+refused("an id of 65 characters", {"requests": [dict(one, custom_id="a" * 65)]}, "custom_id", path=B)
+refused("the same id twice", {"requests": [one, one]}, "unique", path=B)
+refused("another member", {"requests": [one], "metadata": {}}, "Extra inputs", path=B)
+refused("a batch that is not there", None, "not found", 404, path=B + "/msgbatch_x", method="GET")
+refused("a batch without a key", {"requests": [one]}, "x-api-key", 401, path=B, x_api_key=None)
+st, r = post({"requests": [dict(one, custom_id="s", params=dict(BASE, stream=True)), dict(one, custom_id="t", params=dict(BASE, temperature=1)), one,
+                           dict(one, custom_id="w", params=but(messages=[{"role": "user", "content": "Hi [slow 30]"}]))]}, path=B)
+assert st == 200 and r["processing_status"] == "in_progress" and r["results_url"] is None, r
+refused("results before the end", None, "not ended", path=B + "/" + r["id"] + "/results", method="GET")
+assert post(None, path=B + "/" + r["id"], method="GET")[1]["request_counts"]["processing"] == 4
+st, r = post({"requests": [dict(one, custom_id="s", params=dict(BASE, stream=True)), dict(one, custom_id="t", params=dict(BASE, temperature=1)), one]}, path=B)
+st, r = post(None, path=B + "/" + r["id"], method="GET")
+ok = r["processing_status"] == "ended" and r["request_counts"]["errored"] == 2 and r["request_counts"]["succeeded"] == 1
+print("%s  what a batch cannot have is an errored result: %s" % ("ok  " if ok else "BAD ", r["request_counts"]))
+fail |= not ok
+refused("cancelling what has ended", None or {}, "ended already", path=B + "/" + r["id"] + "/cancel")
 sys.exit(fail)

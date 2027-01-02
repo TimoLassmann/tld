@@ -26,6 +26,7 @@ Every public symbol of tld_cloud.h is documented below, module by module, with i
 - [What works](#sec-what-works)
 - [Keys](#sec-keys)
 - [Costs](#sec-costs)
+- [Batches](#sec-batches)
 - [Retries](#sec-retries)
 - [Errors](#sec-errors)
 - [Limitations](#sec-limitations)
@@ -33,6 +34,7 @@ Every public symbol of tld_cloud.h is documented below, module by module, with i
 - [general](#mod-general): 1 symbol
 - [providers](#mod-providers): 3 symbols
 - [prices](#mod-prices): 2 symbols
+- [batches](#mod-batches): 13 symbols
 - [Index](#index)
 
 <a id="sec-usage"></a>
@@ -134,6 +136,69 @@ default, since every turn repeats the ones before. For text and struct calls tha
 long system prompt ask for it with .prompt_cache = "5m" or "1h". The provider keeps only
 prompts over a length that depends on the model and says nothing about a shorter one:
 ai_last()->cache_read_tokens and .cache_write_tokens show what happened.
+
+<a id="sec-batches"></a>
+
+## Batches
+
+Work that can wait costs half in a batch: many text and struct requests sent at once and
+answered within 24 hours, most within one. The requests, and later their answers, are kept in a
+batch file, so the program can end meanwhile:
+
+```c
+ai_batch *b = ai_batch_open("reviews.batch");
+if (!b) return 1;
+const ai_opts *o = AI_OPTS(.model = "anthropic/claude-opus-5-6");
+const char *text[] = {"Arrived broken.", "Works as described."};
+int n = 2, id[2];
+for (int i = 0; i < n; i++) id[i] = ai_batch_text(b, o, "Summarise this review: %s", text[i]);
+ai_batch_counts c;
+if (ai_batch_submit(b) != TLD_OK || ai_batch_wait(b, 3600, &c) != TLD_OK)
+    fprintf(stderr, "%s\n", ai_error());               // run it again later
+for (int i = 0; i < n; i++) {
+    const char *s = ai_batch_get(b, id[i]);
+    printf("%d: %s\n", i, s ? s : ai_error());
+}
+ai_batch_close(b);
+```
+
+Such a program is right as it is when it runs again, after an hour or a crash: the file
+knows each request, which gets the same number as before and is not sent twice. One that
+only collects opens the file and needs no requests: the numbers go from 0 to c.total - 1.
+
+An answer also goes into TLD_AI_DB, under the key of the ordinary call: the same ai_text_with or
+ai_fill_with then replays it, at no cost. A request that the cache has already is not
+sent. What becomes of a request:
+
+```text
+an answer      ai_batch_get, ai_batch_get_fill. It is paid for at the batch price
+a misfit       an answer that does not fit its struct: ai_batch_get_fill says so
+               (AI_ESCHEMA, AI_EPARSE). It is paid for and in the cache, where the next
+               ai_fill_with finds it, and then asks again, at the full price
+refused,       AI_EREFUSED, AI_ELENGTH. Paid for, not in the cache
+cut off
+an error       the request was not valid (AI_EARG) or the provider failed. Not paid for
+expired        AI_EHTTP: the provider did not come to it within 24 hours. Not paid for
+cancelled      AI_ECANCEL, after ai_batch_cancel. Not paid for
+```
+
+No request is sent a second time by itself; ai_batch_again queues one again. The provider
+checks the requests of a batch only when it works on them, so try one with
+ai_text_with first: a mistake in the options then does not come back a thousand times.
+
+When the connection breaks while a batch is sent, or the program is killed there, nobody
+knows at first whether the provider has it. The requests are then "unknown": they are not sent
+again until ai_batch_collect, _wait or _submit has found out, from the list of the provider's
+batches, that it has none of them. That takes at least 10 minutes from the time when the
+attempt would have ended by TLD_AI_TIMEOUT.
+
+Limits. There is a second payment if the batch file is deleted before its answers are
+collected, if two files have the same request, or if the key meanwhile changes to one of another
+workspace, which cannot see the batch. The answers can be fetched for 29 days. The batch
+file holds prompts and answers, and no key; only its owner can read it. It belongs on a local disk, and
+while one process has it open no other can. It is read into memory whole. Conversations
+and .on_text are not for batches. Prompts that share a long .system are cheaper still with
+.prompt_cache = "1h"; the provider does not promise that a batch finds it in its cache.
 
 <a id="sec-retries"></a>
 
@@ -276,12 +341,206 @@ ai_price mine = {.model = "anthropic/claude-opus-5-6", .input = 3.2, .output = 1
 if (ai_price_set(&mine, 1) != TLD_OK) return 1;
 ```
 
+<a id="mod-batches"></a>
+
+## batches
+
+<a id="ai_batch"></a>
+
+### `ai_batch`
+
+```c
+typedef struct ai_batch ai_batch;
+```
+
+Requests that are answered later, at half the price; see BATCHES above. Use one from one thread
+at a time, and not in a child process. The functions set ai_status() and ai_error() as
+the ai calls do.
+
+<a id="ai_batch_counts"></a>
+
+### `ai_batch_counts`
+
+```c
+typedef struct {
+    int queued;             /* not sent yet: ai_batch_submit */
+    int sent;               /* the provider has them */
+    int unknown;            /* it may have them: a submission was interrupted */
+    int done;               /* answered */
+    int failed;             /* ended without an answer: ai_batch_get says why */
+    int total;
+    ai_f cost;              /* dollars, estimated, of all that came back so far; not set when a part
+                               of it is not known */
+} ai_batch_counts;
+```
+
+Where the requests of a batch file are. Each is in one of the first five.
+
+<a id="ai_batch_open"></a>
+
+### `ai_batch_open`
+
+```c
+ai_batch *ai_batch_open(const char *path);
+```
+
+Open the batch file at path, which is made when it is not there. NULL with AI_EIO when it cannot be
+read, written or locked (another process has it open), AI_EPARSE when it is damaged, AI_EARG when it
+is another kind of file, AI_ENOMEM. It needs no key and sends nothing.
+
+<a id="ai_batch_close"></a>
+
+### `ai_batch_close`
+
+```c
+void ai_batch_close(ai_batch *b);
+```
+
+Close the file and free b; NULL is ignored. Batches that were sent go on at the provider.
+
+<a id="ai_batch_text"></a>
+
+### `ai_batch_text`
+
+```c
+int ai_batch_text(ai_batch *b, const ai_opts *o, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+#define ai_batch_text(b, o, ...) (AI__LITERAL(__VA_ARGS__), (ai_batch_text)((b), (o), __VA_ARGS__))
+```
+
+Queue the request that ai_text_with(o, fmt, ...) would send; fmt is a string literal. Returns its number,
+from 0, or -1. Nothing is sent. The same request again is another one, as it is for ai_text_with;
+but one that the file has from before, and that was not asked for since it was opened, is
+that one. A request with an answer in TLD_AI_DB is done at once, unless .fresh is set.
+
+The model has to be one of a provider with batches, and ai_cloud_use to have been called for it. That, .on_text
+and options that the provider does not take are AI_EARG.
+
+<a id="ai_batch_fill"></a>
+
+### `ai_batch_fill`
+
+```c
+#define ai_batch_fill(b, o, T, ...) \
+    (AI__LITERAL(__VA_ARGS__), ai__batch_fill((b), (o), T##__type(), __VA_ARGS__))
+```
+
+The same for ai_fill_with: ai_batch_fill(b, o, T, fmt, ...) asks for a struct T, made with AI_STRUCT.
+
+```c
+#define BUG(X) X(str, title, "One line") X(num, risk, "0 to 1")
+AI_STRUCT(bug, BUG)
+ai_batch *b = ai_batch_open("bugs.batch");
+const ai_opts *o = AI_OPTS(.model = "anthropic/claude-haiku-5-5");
+int i = ai_batch_fill(b, o, bug, "Read: %s", "It crashes on start.");
+struct bug s;
+if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 600, NULL) == TLD_OK &&
+    ai_batch_get_fill(b, i, &s, bug) == TLD_OK)
+    printf("%s, risk %.1f\n", s.title, s.risk);
+ai_batch_close(b);
+```
+
+<a id="ai_batch_submit"></a>
+
+### `ai_batch_submit`
+
+```c
+int ai_batch_submit(ai_batch *b);
+```
+
+Send everything that is queued, in as many batches as the provider's limits ask for. TLD_OK also when
+there is nothing to send. TLD_FAIL: what was not sent is still queued, or unknown when the
+connection broke at the wrong moment; ai_error() says which.
+
+<a id="ai_batch_collect"></a>
+
+### `ai_batch_collect`
+
+```c
+int ai_batch_collect(ai_batch *b, ai_batch_counts *n);
+```
+
+Ask the provider once and fetch the answers that are ready. *n (may be NULL) is set in any case. TLD_OK when
+the asking worked, also when nothing was ready. Each answer is counted in ai_total() by the
+process that fetches it, once.
+
+<a id="ai_batch_wait"></a>
+
+### `ai_batch_wait`
+
+```c
+int ai_batch_wait(ai_batch *b, double seconds, ai_batch_counts *n);
+```
+
+Collect again and again, after 1 s and then less often, up to once a minute, until no request is sent or
+unknown. TLD_FAIL when that is not so after that many seconds (AI_EHTTP, or the last error), or when
+the rest is queued only (AI_EARG). Networks that fail meanwhile are waited out. The work goes on all the
+same: wait again, also in another process.
+
+<a id="ai_batch_get"></a>
+
+### `ai_batch_get`
+
+```c
+const char *ai_batch_get(ai_batch *b, int i);
+```
+
+The answer to request i: its text, in library memory as from ai_text (of a struct request its JSON
+text). NULL when it ended without one, with the status that the ordinary call would have, or has
+no answer yet (AI_EARG). ai_last() then has its tokens and what it cost.
+
+<a id="ai_batch_get_fill"></a>
+
+### `ai_batch_get_fill`
+
+```c
+#define ai_batch_get_fill(b, i, out, T) ai__batch_get_fill((b), (i), AI__CHECK(out, T), T##__type())
+```
+
+ai_batch_get_fill(b, i, &s, T): fill s, a struct T, from the answer to request i, as ai_fill_with does.
+TLD_OK, or TLD_FAIL and s is zeroed: also for an answer that does not fit, and for a request that
+did not ask for a T (AI_EARG).
+
+<a id="ai_batch_again"></a>
+
+### `ai_batch_again`
+
+```c
+int ai_batch_again(ai_batch *b, int i);
+```
+
+Queue request i again after it ended, because it failed or its answer is no use. An answer that was
+paid for stays paid for. TLD_OK, or TLD_FAIL with AI_EARG while it has not ended.
+
+<a id="ai_batch_cancel"></a>
+
+### `ai_batch_cancel`
+
+```c
+int ai_batch_cancel(ai_batch *b);
+```
+
+Ask the provider to stop working on what was sent. What it has begun still comes, and is paid for, so go
+on with ai_batch_wait. TLD_FAIL with AI_EARG when a batch is unknown, and the others are cancelled.
+
 <a id="index"></a>
 
 ## Index
 
 | Symbol | Kind | Module |
 |---|---|---|
+| [`ai_batch`](#ai_batch) | type | [batches](#mod-batches) |
+| [`ai_batch_again`](#ai_batch_again) | function | [batches](#mod-batches) |
+| [`ai_batch_cancel`](#ai_batch_cancel) | function | [batches](#mod-batches) |
+| [`ai_batch_close`](#ai_batch_close) | function | [batches](#mod-batches) |
+| [`ai_batch_collect`](#ai_batch_collect) | function | [batches](#mod-batches) |
+| [`ai_batch_counts`](#ai_batch_counts) | type | [batches](#mod-batches) |
+| [`ai_batch_fill`](#ai_batch_fill) | macro | [batches](#mod-batches) |
+| [`ai_batch_get`](#ai_batch_get) | function | [batches](#mod-batches) |
+| [`ai_batch_get_fill`](#ai_batch_get_fill) | macro | [batches](#mod-batches) |
+| [`ai_batch_open`](#ai_batch_open) | function | [batches](#mod-batches) |
+| [`ai_batch_submit`](#ai_batch_submit) | function | [batches](#mod-batches) |
+| [`ai_batch_text`](#ai_batch_text) | function | [batches](#mod-batches) |
+| [`ai_batch_wait`](#ai_batch_wait) | function | [batches](#mod-batches) |
 | [`ai_cloud_config`](#ai_cloud_config) | type | [providers](#mod-providers) |
 | [`ai_cloud_forget_keys`](#ai_cloud_forget_keys) | function | [providers](#mod-providers) |
 | [`ai_cloud_use`](#ai_cloud_use) | function | [providers](#mod-providers) |

@@ -6,7 +6,7 @@
 # machine, or runs without the first and fails. Run from the repository root (ctest does).
 # SUFFIX: of the programs of another build, as -tsan.
 #
-# GROUP: mock cache secret tls example threads oom
+# GROUP: mock cache secret tls example threads batch batch-crash batch-threads oom
 set -u
 GROUP=$1
 B=$2
@@ -14,6 +14,8 @@ X=${3:-}
 T=$(mktemp -d "${TMPDIR:-/tmp}/cloud-test.XXXXXX")
 KEY=sk-test-THIS-IS-NOT-A-KEY-0123456789        # as in cloud.c
 FAIL=0
+WORDS=$T/words  # what no file may hold; not an argument of grep, since cloud-secret looks at those of all processes
+printf '%s\nx-api-key\n' "$KEY" >"$WORDS"
 PIDS=""
 
 cleanup() {
@@ -87,12 +89,51 @@ group_threads() {
     run "cloud and local models on 8 threads" threads changes
 }
 
+# The mock for batches: a directory that the key is looked for in afterwards
+batch_mock() {
+    start_mock b
+    export CLOUD_DIR=$T/batch
+    mkdir "$CLOUD_DIR"
+}
+group_batch() { # submit, collect, results of every kind, splitting
+    batch_mock
+    run "batches: run again, collect, replay" batch batch-mixed batch-cancel batch-io
+    : >"$T/b.log"
+    "$B/cloud-test-small" batch-split >"$T/out" 2>"$T/err"; rc=$?
+    check "batches of limited size ($(grep -c '^ok' "$T/out") checks)" $rc "rc=$rc $(grep -v '^ok' "$T/out"; cat "$T/err")"
+    key=$KEY; unset KEY
+    # a batch file as it is left behind: it holds the prompts, and no key
+    TLD_AI_DB=off ANTHROPIC_API_KEY=$key "$B/cloud-example-batch" -u "$CLOUD_MOCK" -b "$T/x.batch" README.md CHANGELOG.md >"$T/out" 2>"$T/err"; rc=$?
+    [ $rc = 0 ] && grep -q '^README.md: ' "$T/out" && grep -q '^cost: \$0\.0' "$T/out"
+    check "the example of batches" $? "rc=$rc $(cat "$T/out" "$T/err")"
+    made=$(grep -c '"made"' "$T/b.log")
+    "$B/cloud-example-batch" -u "$CLOUD_MOCK" -b "$T/x.batch" README.md CHANGELOG.md >"$T/out2" 2>"$T/err"; rc=$?
+    [ $rc = 0 ] && cmp -s "$T/out" "$T/out2" && [ "$made" = "$(grep -c '"made"' "$T/b.log")" ]
+    check "run again, it prints the same and needs no key" $? "rc=$rc $(cat "$T/out2" "$T/err")"
+    grep -q '"t":"result"' "$T/x.batch" && ! grep -q -i -F -f "$WORDS" "$T/x.batch" "$T/out" "$T/err"
+    check "no key in the batch file" $? "$(wc -c <"$T/x.batch") bytes"
+    [ ! -s "$T/b.err" ]; check "the mock ran without an error" $? "$(head -30 "$T/b.err")"
+}
+group_batch_crash() { # never two batches for one
+    batch_mock
+    run "interrupted submissions" batch-lost
+    start_mock k # another: batches of the same size that still run there could be the ones looked for
+    run "a program killed at any point" batch-killed
+    [ ! -s "$T/b.err" ] && [ ! -s "$T/k.err" ]; check "the mocks ran without an error" $? "$(head -30 "$T/b.err" "$T/k.err")"
+}
+group_batch_threads() {
+    batch_mock
+    run "batches on threads" batch-threads
+    # macOS ends a process that forks and then uses its frameworks, which is what libcurl does under this tool
+    [ "$X" = -tsan ] || run "batches in several processes" batch-race
+}
+
 group_cache() { # a second run replays the first, without a key
     start_mock c
     export TLD_AI_DB=$T/cloud.cache
     run "a first run stores its replies" cache-first
     run "a second run sends nothing and needs no key" cache-again
-    ! grep -q -i -e "$KEY" -e x-api-key "$T/cloud.cache" && [ -s "$T/cloud.cache" ]
+    ! grep -q -i -F -f "$WORDS" "$T/cloud.cache" && [ -s "$T/cloud.cache" ]
     check "the cache file holds no key" $? "$(wc -c <"$T/cloud.cache") bytes"
 }
 
@@ -145,7 +186,9 @@ $(for f in "$T"/oom/oom-*.err; do [ -f "$f" ] && head -60 "$f"; done)"
 }
 
 case $GROUP in
-mock | cache | secret | tls | example | threads | oom) group_$GROUP ;;
+mock | cache | secret | tls | example | threads | batch | oom) group_$GROUP ;;
+batch-crash) group_batch_crash ;;
+batch-threads) group_batch_threads ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 exit $FAIL

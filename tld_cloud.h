@@ -97,6 +97,62 @@
  *   prompts over a length that depends on the model and says nothing about a shorter one:
  *   ai_last()->cache_read_tokens and .cache_write_tokens show what happened.
  *
+ * BATCHES
+ *   Work that can wait costs half in a batch: many text and struct requests sent at once and
+ *   answered within 24 hours, most within one. The requests, and later their answers, are kept in a
+ *   batch file, so the program can end meanwhile:
+ *
+ *     ai_batch *b = ai_batch_open("reviews.batch");
+ *     if (!b) return 1;
+ *     const ai_opts *o = AI_OPTS(.model = "anthropic/claude-opus-5-6");
+ *     const char *text[] = {"Arrived broken.", "Works as described."};
+ *     int n = 2, id[2];
+ *     for (int i = 0; i < n; i++) id[i] = ai_batch_text(b, o, "Summarise this review: %s", text[i]);
+ *     ai_batch_counts c;
+ *     if (ai_batch_submit(b) != TLD_OK || ai_batch_wait(b, 3600, &c) != TLD_OK)
+ *         fprintf(stderr, "%s\n", ai_error());               // run it again later
+ *     for (int i = 0; i < n; i++) {
+ *         const char *s = ai_batch_get(b, id[i]);
+ *         printf("%d: %s\n", i, s ? s : ai_error());
+ *     }
+ *     ai_batch_close(b);
+ *
+ *   Such a program is right as it is when it runs again, after an hour or a crash: the file
+ *   knows each request, which gets the same number as before and is not sent twice. One that
+ *   only collects opens the file and needs no requests: the numbers go from 0 to c.total - 1.
+ *
+ *   An answer also goes into TLD_AI_DB, under the key of the ordinary call: the same ai_text_with or
+ *   ai_fill_with then replays it, at no cost. A request that the cache has already is not
+ *   sent. What becomes of a request:
+ *
+ *     an answer      ai_batch_get, ai_batch_get_fill. It is paid for at the batch price
+ *     a misfit       an answer that does not fit its struct: ai_batch_get_fill says so
+ *                    (AI_ESCHEMA, AI_EPARSE). It is paid for and in the cache, where the next
+ *                    ai_fill_with finds it, and then asks again, at the full price
+ *     refused,       AI_EREFUSED, AI_ELENGTH. Paid for, not in the cache
+ *     cut off
+ *     an error       the request was not valid (AI_EARG) or the provider failed. Not paid for
+ *     expired        AI_EHTTP: the provider did not come to it within 24 hours. Not paid for
+ *     cancelled      AI_ECANCEL, after ai_batch_cancel. Not paid for
+ *
+ *   No request is sent a second time by itself; ai_batch_again queues one again. The provider
+ *   checks the requests of a batch only when it works on them, so try one with
+ *   ai_text_with first: a mistake in the options then does not come back a thousand times.
+ *
+ *   When the connection breaks while a batch is sent, or the program is killed there, nobody
+ *   knows at first whether the provider has it. The requests are then "unknown": they are not sent
+ *   again until ai_batch_collect, _wait or _submit has found out, from the list of the provider's
+ *   batches, that it has none of them. That takes at least 10 minutes from the time when the
+ *   attempt would have ended by TLD_AI_TIMEOUT.
+ *
+ *   Limits. There is a second payment if the batch file is deleted before its answers are
+ *   collected, if two files have the same request, or if the key meanwhile changes to one of another
+ *   workspace, which cannot see the batch. The answers can be fetched for 29 days. The batch
+ *   file holds prompts and answers, and no key; only its owner can read it. It belongs on a local disk, and
+ *   while one process has it open no other can. It is read into memory whole. Conversations
+ *   and .on_text are not for batches. Prompts that share a long .system are cheaper still with
+ *   .prompt_cache = "1h"; the provider does not promise that a batch finds it in its cache.
+ *
  * RETRIES
  *   A request that certainly was not processed is made again, at most twice: no connection,
  *   or the statuses 429, 500, 502, 503 and 529, after the wait the provider asks for, if
@@ -192,6 +248,98 @@ typedef struct {
  */
 TLD_API int ai_price_set(const ai_price *rows, int n);
 
+/* ---- batches ------------------------------------------------------------------------ */
+
+/* Requests that are answered later, at half the price; see BATCHES above. Use one from one thread
+ * at a time, and not in a child process. The functions set ai_status() and ai_error() as
+ * the ai calls do. */
+typedef struct ai_batch ai_batch;
+
+/* Where the requests of a batch file are. Each is in one of the first five. */
+typedef struct {
+    int queued;             /* not sent yet: ai_batch_submit */
+    int sent;               /* the provider has them */
+    int unknown;            /* it may have them: a submission was interrupted */
+    int done;               /* answered */
+    int failed;             /* ended without an answer: ai_batch_get says why */
+    int total;
+    ai_f cost;              /* dollars, estimated, of all that came back so far; not set when a part
+                               of it is not known */
+} ai_batch_counts;
+
+/* Open the batch file at path, which is made when it is not there. NULL with AI_EIO when it cannot be
+ * read, written or locked (another process has it open), AI_EPARSE when it is damaged, AI_EARG when it
+ * is another kind of file, AI_ENOMEM. It needs no key and sends nothing. */
+TLD_API ai_batch *ai_batch_open(const char *path);
+
+/* Close the file and free b; NULL is ignored. Batches that were sent go on at the provider. */
+TLD_API void ai_batch_close(ai_batch *b);
+
+/* Queue the request that ai_text_with(o, fmt, ...) would send; fmt is a string literal. Returns its number,
+ * from 0, or -1. Nothing is sent. The same request again is another one, as it is for ai_text_with;
+ * but one that the file has from before, and that was not asked for since it was opened, is
+ * that one. A request with an answer in TLD_AI_DB is done at once, unless .fresh is set.
+ *
+ * The model has to be one of a provider with batches, and ai_cloud_use to have been called for it. That, .on_text
+ * and options that the provider does not take are AI_EARG. */
+TLD_API int ai_batch_text(ai_batch *b, const ai_opts *o, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+#define ai_batch_text(b, o, ...) (AI__LITERAL(__VA_ARGS__), (ai_batch_text)((b), (o), __VA_ARGS__))
+
+/* The same for ai_fill_with: ai_batch_fill(b, o, T, fmt, ...) asks for a struct T, made with AI_STRUCT.
+ *
+ *   #define BUG(X) X(str, title, "One line") X(num, risk, "0 to 1")
+ *   AI_STRUCT(bug, BUG)
+ *   ai_batch *b = ai_batch_open("bugs.batch");
+ *   const ai_opts *o = AI_OPTS(.model = "anthropic/claude-haiku-5-5");
+ *   int i = ai_batch_fill(b, o, bug, "Read: %s", "It crashes on start.");
+ *   struct bug s;
+ *   if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 600, NULL) == TLD_OK &&
+ *       ai_batch_get_fill(b, i, &s, bug) == TLD_OK)
+ *       printf("%s, risk %.1f\n", s.title, s.risk);
+ *   ai_batch_close(b);
+ */
+#define ai_batch_fill(b, o, T, ...) \
+    (AI__LITERAL(__VA_ARGS__), ai__batch_fill((b), (o), T##__type(), __VA_ARGS__))
+
+/* Send everything that is queued, in as many batches as the provider's limits ask for. TLD_OK also when
+ * there is nothing to send. TLD_FAIL: what was not sent is still queued, or unknown when the
+ * connection broke at the wrong moment; ai_error() says which. */
+TLD_API int ai_batch_submit(ai_batch *b);
+
+/* Ask the provider once and fetch the answers that are ready. *n (may be NULL) is set in any case. TLD_OK when
+ * the asking worked, also when nothing was ready. Each answer is counted in ai_total() by the
+ * process that fetches it, once. */
+TLD_API int ai_batch_collect(ai_batch *b, ai_batch_counts *n);
+
+/* Collect again and again, after 1 s and then less often, up to once a minute, until no request is sent or
+ * unknown. TLD_FAIL when that is not so after that many seconds (AI_EHTTP, or the last error), or when
+ * the rest is queued only (AI_EARG). Networks that fail meanwhile are waited out. The work goes on all the
+ * same: wait again, also in another process. */
+TLD_API int ai_batch_wait(ai_batch *b, double seconds, ai_batch_counts *n);
+
+/* The answer to request i: its text, in library memory as from ai_text (of a struct request its JSON
+ * text). NULL when it ended without one, with the status that the ordinary call would have, or has
+ * no answer yet (AI_EARG). ai_last() then has its tokens and what it cost. */
+TLD_API const char *ai_batch_get(ai_batch *b, int i);
+
+/* ai_batch_get_fill(b, i, &s, T): fill s, a struct T, from the answer to request i, as ai_fill_with does.
+ * TLD_OK, or TLD_FAIL and s is zeroed: also for an answer that does not fit, and for a request that
+ * did not ask for a T (AI_EARG). */
+#define ai_batch_get_fill(b, i, out, T) ai__batch_get_fill((b), (i), AI__CHECK(out, T), T##__type())
+
+/* Queue request i again after it ended, because it failed or its answer is no use. An answer that was
+ * paid for stays paid for. TLD_OK, or TLD_FAIL with AI_EARG while it has not ended. */
+TLD_API int ai_batch_again(ai_batch *b, int i);
+
+/* Ask the provider to stop working on what was sent. What it has begun still comes, and is paid for, so go
+ * on with ai_batch_wait. TLD_FAIL with AI_EARG when a batch is unknown, and the others are cancelled. */
+TLD_API int ai_batch_cancel(ai_batch *b);
+
+/* internals used by the macros */
+TLD_API int ai__batch_fill(ai_batch *b, const ai_opts *o, const ai_type *t, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
+TLD_API int ai__batch_get_fill(ai_batch *b, int i, void *out, const ai_type *t);
+
 #endif /* TLD_CLOUD_H */
 
 /* ==================================================================================== */
@@ -210,6 +358,7 @@ TLD_API int ai_price_set(const ai_price *rows, int n);
  *   providers  the description of a provider (ai__provider) and the one way to talk to it
  *   anthropic  the Messages API: the only layer that knows its fields, headers and models
  *   requests   the ai_send_fn that every provider shares
+ *   batches    the batch file, and what is sent, settled and collected by it
  *
  * Another provider is one more ai__provider with its translators, and a line in
  * ai__providers. A test greps the other layers for the names of this one. The design is in
@@ -222,6 +371,8 @@ TLD_API int ai_price_set(const ai_price *rows, int n);
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -282,6 +433,12 @@ static tld_json_arr *ai__cj_arr(const tld_json_obj *o, const char *key) {
 static long ai__cj_count(const tld_json_obj *o, const char *key) {
     tld_json_val *v = ai__cj_find(o, key);
     return v && v->type == TLD_JSON_INT && v->value.i_num >= 0 ? (long)v->value.i_num : -1;
+}
+
+/* A number, whole or not, or none. */
+static double ai__cj_num(const tld_json_obj *o, const char *key, double none) {
+    tld_json_val *v = ai__cj_find(o, key);
+    return !v ? none : v->type == TLD_JSON_INT ? v->value.i_num : v->type == TLD_JSON_DBL ? v->value.d_num : none;
 }
 
 /* Add d, whose objects and arrays pass to *o also on failure. 0 or -1 (no memory). */
@@ -359,6 +516,7 @@ typedef struct {
     const ai__secret *key;                       /* NULL: none is sent */
     const char *retry_header;                    /* a header that says true or false, or NULL */
     double deadline;         /* on ai__cloud_now's clock */
+    double idle;             /* give up after so many seconds without a byte; 0: wait for the deadline */
     int once;                /* it makes something that must not exist twice */
     int (*line)(void *arg, const char *s, size_t n); /* gets each line of a 200 reply, without its
                                 end: 0 go on, 1 the reply is complete, -1 stop. NULL: into body */
@@ -669,6 +827,10 @@ static void ai__http_once(const ai__http_req *q, ai__http_res *r) {
     }
     AI__SET(CURLOPT_TIMEOUT_MS, (long)(left * 1000) + 1);
     AI__SET(CURLOPT_CONNECTTIMEOUT_MS, (long)(TLD_MIN(left, 10.0) * 1000) + 1);
+    if (q->idle > 0) {
+        AI__SET(CURLOPT_LOW_SPEED_LIMIT, 1L);
+        AI__SET(CURLOPT_LOW_SPEED_TIME, (long)TLD_MIN(q->idle, 1e6) + 1);
+    }
     AI__SET(CURLOPT_TCP_KEEPALIVE, 1L); /* a model can think for minutes without a byte */
     if (q->once) AI__SET(CURLOPT_FRESH_CONNECT, 1L); /* libcurl repeats a request by itself when
                                                         a reused connection was dead */
@@ -1055,26 +1217,37 @@ typedef struct {                     /* what a translator makes of a reply */
 } ai__answer;
 
 typedef struct ai__provider ai__provider;
-typedef struct { const ai__provider *p; const char *base; } ai__cloud;
+typedef struct {
+    const ai__provider *p;
+    const char *base;
+    double timeout;                  /* seconds for a request, for the batch operations */
+} ai__cloud;
 
-/* Requests in batches: the slots, which the batch layer will fill and use (docs/design/cloud.md,
- * section 11). Each operation makes its requests with ai__cloud_http. */
-typedef struct { const char *id; const tld_json_obj *native; } ai__batch_item;
-typedef struct { int ended; int total; } ai__batch_state;
+/* Requests in batches. Each operation makes its requests with ai__cloud_http, within c->timeout, and
+ * returns TLD_OK or TLD_FAIL with *e, whose retry is -1 when asking again is no use. The id of a batch
+ * is checked with ai__batch_id_ok before it becomes part of an address. */
+typedef struct { const char *id; const char *native; size_t n; } ai__batch_item; /* JSON text, n bytes */
+typedef struct {
+    int ended;                       /* the results are there */
+    int gone;                        /* they were, and are not any more */
+} ai__batch_state;
 /* kind: 0 a native reply, 1 an error body, 2 expired, 3 cancelled. Non-zero: stop. */
 typedef int (*ai__batch_result_fn)(void *arg, const char *id, int kind, const tld_json_obj *native);
 typedef struct {
     int max_requests;
-    size_t max_bytes;
-    /* TLD_OK with the batch's id. Else *sent is 1 when it may have been made all the same. */
-    int (*submit)(const ai__cloud *c, const ai__batch_item *it, int n, const char *nonce, char id[128],
-                  int *sent, ai__err *e);
+    size_t max_bytes;                /* of the native requests, with AI__BATCH_ITEM bytes for each */
+    double keep;                     /* seconds for which results can be fetched */
+    /* Make a batch, within so many seconds. On failure *sent is 1 when it may have been made all the same. */
+    int (*submit)(const ai__cloud *c, const ai__batch_item *it, int n, double seconds, char id[128], int *sent, ai__err *e);
     int (*state)(const ai__cloud *c, const char *id, ai__batch_state *s, ai__err *e);
+    /* Hand each result to fn, in any order. What cannot be read is left out. */
     int (*results)(const ai__cloud *c, const char *id, ai__batch_result_fn fn, void *arg, ai__err *e);
-    /* Look for the batch of n requests with this nonce: 1 and its id, 0 none, 2 undecided, -1 */
-    int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t since, char id[128], ai__err *e);
+    /* Look for the batch of n requests whose ids start with nonce, made between from and to (seconds as
+     * of time()): 1 and its id, 0 the provider has none, 2 it cannot be told yet, -1 with *e */
+    int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128], ai__err *e);
     int (*cancel)(const ai__cloud *c, const char *id, ai__err *e);
 } ai__batch_ops;
+#define AI__BATCH_ITEM 128           /* more than an id and the text around a request */
 
 /* A provider. Neutral is the format of ai_send_fn in tld.h, native the provider's own. */
 struct ai__provider {
@@ -1104,8 +1277,9 @@ struct ai__provider {
     const ai__batch_ops *batch;      /* NULL: it has no batches */
 };
 
-/* For the error a request with *r failed with: what the provider says, or what the network did. */
-static void ai__cloud_why(const ai__cloud *c, const ai__http_res *r, double waited, ai__err *e) {
+/* For the error the request q failed with: what the provider says, or what the network did. */
+static void ai__cloud_why(const ai__cloud *c, const ai__http_req *q, const ai__http_res *r, double waited, ai__err *e) {
+    const char *paid = q->body ? "; it may be charged for" : "";
     if (r->nomem) {
         ai__err_mem(e);
     } else if (r->status) {
@@ -1117,10 +1291,9 @@ static void ai__cloud_why(const ai__cloud *c, const ai__http_res *r, double wait
                     r->timeout ? "no time left for the request (TLD_AI_TIMEOUT)" : "no connection: ",
                     r->timeout ? "" : r->why);
     } else if (r->timeout) {
-        ai__err_set(e, AI_EHTTP, "no complete reply within %.0f s (TLD_AI_TIMEOUT); it may be charged for", waited);
+        ai__err_set(e, AI_EHTTP, "no complete reply within %.0f s (TLD_AI_TIMEOUT)%s", waited, paid);
     } else {
-        ai__err_set(e, AI_EHTTP, "the connection broke before the reply was complete (%.200s); it may be charged for",
-                    r->why);
+        ai__err_set(e, AI_EHTTP, "the connection broke before the reply was complete (%.200s)%s", r->why, paid);
     }
 }
 
@@ -1151,7 +1324,7 @@ static int ai__cloud_http(const ai__cloud *c, const char *path, ai__http_req *q,
             break;
         }
         *e = (ai__err){0};
-        ai__cloud_why(c, r, ai__cloud_now() - t0, e);
+        ai__cloud_why(c, q, r, ai__cloud_now() - t0, e);
         if (r->status == 401) ai__key_drop(p->name, &key);
         int s = r->status, again;
         if (!s) again = !r->sent && !r->hopeless && !r->nomem && !r->timeout;
@@ -1173,6 +1346,20 @@ done:
     q->url = NULL;
     q->key = NULL;
     return rc;
+}
+
+/* Whether a request with *r that failed may have made something all the same. Not when it was not sent
+ * or was refused with a complete reply. */
+static int ai__cloud_unsure(const ai__http_res *r) {
+    return r->status ? (r->status < 400 || r->status >= 500 || r->status == 408) && r->status != 529 : r->sent;
+}
+
+/* Whether id, which the provider or the batch file gave, is one that an address can hold. */
+static int ai__batch_id_ok(const char *id) {
+    size_t n = id ? strlen(id) : 0;
+    for (size_t i = 0; i < n; i++)
+        if (!isalnum((unsigned char)id[i]) && id[i] != '_' && id[i] != '-') return 0;
+    return n > 0 && n < 128;
 }
 
 /* The calls of the last assistant message, for the translators: neutral results name no call
@@ -1715,7 +1902,12 @@ static void ai__an_error(int status, const char *body, ai__err *e) {
     tld_json_obj *o = NULL;
     const tld_json_obj *err = NULL;
     char http[32] = "", code[100] = "", id[100] = "";
-    if (ai__cj_parse(body, strlen(body), &o) == 0) err = ai__cj_obj(o, "error");
+    int rc = ai__cj_parse(body, strlen(body), &o);
+    if (rc < 0 && !status) { /* only the body says what it was, and a batch keeps it for good */
+        ai__err_mem(e);
+        return;
+    }
+    if (rc == 0) err = ai__cj_obj(o, "error");
     const char *type = ai__cj_str(err, "type"), *msg = ai__cj_str(err, "message"), *req = ai__cj_str(o, "request_id");
     const char *c = ai__cj_str(ai__cj_obj(err, "details"), "error_code");
     if (!type) type = "";
@@ -1879,6 +2071,224 @@ static int ai__an_event(tld_json_obj **native, const char *event, const char *da
     return rc;
 }
 
+/* Message Batches: https://platform.claude.com/docs/en/build-with-claude/batch-processing */
+
+#define AI__AN_BATCHES "/v1/messages/batches"
+
+static int ai__an_batch_submit(const ai__cloud *c, const ai__batch_item *it, int n, double seconds, char id[128], int *sent,
+                              ai__err *e) {
+    static const char head[] = "{\"requests\":[", mid[] = ",\"params\":", tail[] = "]}";
+    size_t size = sizeof head + sizeof tail, at = 0;
+    tld_json_obj *o = NULL;
+    ai__http_res r;
+    *sent = 0;
+    for (int i = 0; i < n; i++) size += it[i].n + AI__BATCH_ITEM;
+    char *body = malloc(size);
+    if (!body) return ai__err_mem(e);
+    at += (size_t)snprintf(body, size, "%s", head);
+    for (int i = 0; i < n; i++) {
+        at += (size_t)snprintf(body + at, size - at, "%s{\"custom_id\":\"%.64s\"%s", i ? "," : "", it[i].id, mid);
+        memcpy(body + at, it[i].native, it[i].n);
+        at += it[i].n;
+        body[at++] = '}';
+    }
+    at += (size_t)snprintf(body + at, size - at, "%s", tail);
+    ai__http_req h = {.method = "POST", .body = body, .nbody = at, .once = 1, .deadline = ai__cloud_now() + seconds};
+    int rc = ai__cloud_http(c, AI__AN_BATCHES, &h, &r, e);
+    if (rc != TLD_OK) {
+        *sent = ai__cloud_unsure(&r);
+    } else {
+        *sent = 1;
+        rc = r.body ? ai__cj_parse(TLD_STR(r.body), (size_t)r.body->len, &o) : 1;
+        const char *s = ai__cj_str(o, "id");
+        if (rc < 0) rc = ai__err_mem(e);
+        else if (!ai__batch_id_ok(s)) rc = ai__err_set(e, AI_EHTTP, "the reply to a new batch has no id");
+        else snprintf(id, 128, "%s", s), rc = TLD_OK;
+    }
+    tld_json_obj_free(o);
+    tld_strbuf_free(r.body);
+    free(body);
+    return rc;
+}
+
+/* After a failed request about the batch of path: what asking again does not change. */
+static void ai__an_batch_lost(int status, const char *path, ai__err *e) {
+    if (status == 404)
+        ai__err_set(e, AI_EHTTP, "the provider does not know the batch (%.60s): it was deleted there, or the key is one of "
+                                 "another workspace", path + sizeof AI__AN_BATCHES);
+    if (status == 404 || e->status == AI_EAUTH || e->status == AI_EARG) e->retry = -1;
+}
+
+/* A request without a body to path, and the object it is answered with in *o. */
+static int ai__an_batch_ask(const ai__cloud *c, const char *method, const char *path, tld_json_obj **o, ai__err *e) {
+    ai__http_req h = {.method = method, .deadline = ai__cloud_now() + c->timeout};
+    ai__http_res r;
+    int rc = ai__cloud_http(c, path, &h, &r, e);
+    if (rc == TLD_OK) {
+        int bad = r.body ? ai__cj_parse(TLD_STR(r.body), (size_t)r.body->len, o) : 1;
+        if (bad) rc = bad < 0 ? ai__err_mem(e) : ai__err_set(e, AI_EHTTP, "the reply about a batch is not a JSON object");
+    } else {
+        ai__an_batch_lost(r.status, path, e);
+    }
+    tld_strbuf_free(r.body);
+    return rc;
+}
+
+/* Of a batch object: whether it ended and its results are gone, and how many requests it has. */
+static ai__batch_state ai__an_batch_read(const tld_json_obj *o, double *total) {
+    static const char *const counts[] = {"processing", "succeeded", "errored", "canceled", "expired"};
+    const char *st = ai__cj_str(o, "processing_status");
+    const tld_json_obj *n = ai__cj_obj(o, "request_counts");
+    ai__batch_state s = {.ended = st && !strcmp(st, "ended")};
+    s.gone = s.ended && ai__cj_str(o, "archived_at") != NULL;
+    for (size_t i = 0; total && i < sizeof counts / sizeof counts[0]; i++) *total += ai__cj_num(n, counts[i], 0);
+    return s;
+}
+
+static int ai__an_batch_state(const ai__cloud *c, const char *id, ai__batch_state *s, ai__err *e) {
+    char path[200];
+    tld_json_obj *o = NULL;
+    snprintf(path, sizeof path, AI__AN_BATCHES "/%.127s", id);
+    int rc = ai__an_batch_ask(c, "GET", path, &o, e);
+    if (rc == TLD_OK) *s = ai__an_batch_read(o, NULL);
+    tld_json_obj_free(o);
+    return rc;
+}
+
+static int ai__an_batch_cancel(const ai__cloud *c, const char *id, ai__err *e) {
+    char path[200];
+    tld_json_obj *o = NULL;
+    snprintf(path, sizeof path, AI__AN_BATCHES "/%.127s/cancel", id);
+    int rc = ai__an_batch_ask(c, "POST", path, &o, e);
+    tld_json_obj_free(o);
+    return rc;
+}
+
+typedef struct { ai__batch_result_fn fn; void *arg; int nomem, unread; } ai__an_lines;
+
+/* One line of the results: {"custom_id":ID,"result":{"type":TYPE,...}}. */
+static int ai__an_batch_line(void *arg, const char *s, size_t n) {
+    ai__an_lines *l = arg;
+    tld_json_obj *o = NULL;
+    if (!n) return 0;
+    int rc = ai__cj_parse(s, n, &o);
+    const tld_json_obj *r = ai__cj_obj(o, "result"), *native = r;
+    const char *id = ai__cj_str(o, "custom_id"), *type = ai__cj_str(r, "type");
+    if (rc < 0) {
+        l->nomem = 1;
+        return -1;
+    }
+    if (rc || !id || !type) { /* such as one with U+0000: its request is found to have no result */
+        l->unread++;
+        tld_json_obj_free(o);
+        return 0;
+    }
+    int kind = !strcmp(type, "succeeded") ? 0 : !strcmp(type, "expired") ? 2 : !strcmp(type, "canceled") ? 3 : 1;
+    if (kind < 2 && ai__cj_obj(r, kind ? "error" : "message")) native = ai__cj_obj(r, kind ? "error" : "message");
+    rc = l->fn(l->arg, id, kind, native) ? -1 : 0;
+    tld_json_obj_free(o);
+    return rc;
+}
+
+static int ai__an_batch_results(const ai__cloud *c, const char *id, ai__batch_result_fn fn, void *arg, ai__err *e) {
+    ai__an_lines l = {.fn = fn, .arg = arg};
+    ai__http_res r;
+    char path[200];
+    /* not the address in the batch object: the key goes to the provider's own host only. There can be
+     * gigabytes, so what counts is that they keep coming */
+    ai__http_req h = {.method = "GET", .deadline = ai__cloud_now() + TLD_MAX(c->timeout, 4 * 3600.0), .idle = c->timeout,
+                      .line = ai__an_batch_line, .arg = &l};
+    snprintf(path, sizeof path, AI__AN_BATCHES "/%.127s/results", id);
+    int rc = ai__cloud_http(c, path, &h, &r, e);
+    if (rc != TLD_OK) ai__an_batch_lost(r.status, path, e);
+    else if (l.nomem) rc = ai__err_mem(e);
+    if (rc == TLD_OK && l.unread) tld_warn("ai: %d results of the batch %s cannot be read", l.unread, id);
+    tld_strbuf_free(r.body);
+    return rc;
+}
+
+/* "2026-10-21T18:37:24.100435Z" as seconds since 1970, or -1. */
+static int64_t ai__an_time(const char *s) {
+    int y, m, d, hh, mm, ss;
+    if (!s || sscanf(s, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &m, &d, &hh, &mm, &ss) != 6 || y < 1970 || m < 1 || m > 12) return -1;
+    y -= m <= 2; /* years from March on, so that a leap day is the last of its year */
+    int64_t days = (int64_t)y * 365 + y / 4 - y / 100 + y / 400 + (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1 - 719468;
+    return days * 86400 + hh * 3600 + mm * 60 + ss;
+}
+
+typedef struct { const char *nonce; int seen, ours; } ai__an_peek;
+static int ai__an_batch_first(void *arg, const char *id, int kind, const tld_json_obj *native) {
+    ai__an_peek *p = arg;
+    (void)kind, (void)native;
+    p->seen = 1;
+    p->ours = !strncmp(id, p->nonce, strlen(p->nonce));
+    return 1; /* one tells for all */
+}
+
+/* A batch shows the ids of its requests only in its results. So one that is still running and has as many
+ * requests as ours may be ours. */
+static int ai__an_batch_find(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128],
+                            ai__err *e) {
+    char after[128] = "", path[256];
+    int found = 0;
+    for (int more = 1; more && found != 1;) {
+        tld_json_obj *o = NULL;
+        snprintf(path, sizeof path, AI__AN_BATCHES "?limit=1000%s%s", *after ? "&after_id=" : "", after);
+        if (ai__an_batch_ask(c, "GET", path, &o, e) != TLD_OK) return -1;
+        const tld_json_arr *l = ai__cj_arr(o, "data");
+        const tld_json_val *m = ai__cj_find(o, "has_more");
+        more = m && m->type == TLD_JSON_BOOL_TRUE;
+        for (int i = 0; l && i < l->n && found != 1; i++) { /* the newest first */
+            const tld_json_obj *b = ai__cj_isobj(l->v[i]);
+            const char *bid = ai__cj_str(b, "id");
+            int64_t made = ai__an_time(ai__cj_str(b, "created_at"));
+            double total = 0;
+            ai__batch_state s = ai__an_batch_read(b, &total);
+            if (made >= 0 && made < from) {
+                more = 0;
+                break;
+            }
+            if (made > to || total != n || !ai__batch_id_ok(bid)) continue;
+            ai__an_peek p = {.nonce = nonce};
+            if (s.ended && !s.gone && ai__an_batch_results(c, bid, ai__an_batch_first, &p, e) != TLD_OK) found = -1;
+            if (found < 0) break;
+            if (p.ours) {
+                snprintf(id, 128, "%s", bid);
+                found = 1;
+            } else if (!p.seen) {
+                found = 2;
+            }
+        }
+        const char *last = ai__cj_str(o, "last_id");
+        int bad = !l || (more && (!ai__batch_id_ok(last) || !strcmp(last, after)));
+        if (more && !bad) snprintf(after, sizeof after, "%s", last);
+        tld_json_obj_free(o);
+        if (found < 0) return -1;
+        if (bad && found != 1) { /* an incomplete list does not show that there is none */
+            ai__err_set(e, AI_EHTTP, "the list of batches cannot be read");
+            return -1;
+        }
+    }
+    return found;
+}
+
+/* 256 MB is the limit; this is less, whichever way they count. Results are there for 29 days. The
+ * tests are built with smaller ones. */
+#ifndef AI__AN_BATCH_REQUESTS
+#define AI__AN_BATCH_REQUESTS 100000
+#define AI__AN_BATCH_BYTES 250000000
+#endif
+static const ai__batch_ops ai__an_batch = {
+    .max_requests = AI__AN_BATCH_REQUESTS,
+    .max_bytes = AI__AN_BATCH_BYTES,
+    .keep = 29 * 86400.0,
+    .submit = ai__an_batch_submit,
+    .state = ai__an_batch_state,
+    .results = ai__an_batch_results,
+    .find = ai__an_batch_find,
+    .cancel = ai__an_batch_cancel,
+};
+
 static const ai__provider ai__anthropic = {
     .name = "anthropic",
     .base_url = "https://api.anthropic.com",
@@ -1894,10 +2304,13 @@ static const ai__provider ai__anthropic = {
     .reply = ai__an_reply,
     .event = ai__an_event,
     .error = ai__an_error,
-    .batch = NULL, /* not built yet */
+    .batch = &ai__an_batch,
 };
 
 #undef AI__AN_MAX_TOKENS
+#undef AI__AN_BATCHES
+#undef AI__AN_BATCH_BYTES
+#undef AI__AN_BATCH_REQUESTS
 
 /* ---- cloud: requests ---- */
 
@@ -1911,12 +2324,13 @@ static const ai__provider *const ai__providers[] = {&ai__anthropic};
 typedef struct ai__base { struct ai__base *next; char url[64]; } ai__base;
 static pthread_mutex_t ai__cloud_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *ai__cloud_base[AI__N_PROVIDERS];
+static int ai__cloud_used[AI__N_PROVIDERS]; /* ai_cloud_use was called for it */
 static ai__base *ai__cloud_bases;
 static pthread_once_t ai__cloud_once = PTHREAD_ONCE_INIT;
 
 static void ai__cloud_shutdown(void) {
     pthread_mutex_lock(&ai__cloud_mu);
-    for (size_t i = 0; i < AI__N_PROVIDERS; i++) ai__cloud_base[i] = NULL;
+    for (size_t i = 0; i < AI__N_PROVIDERS; i++) ai__cloud_base[i] = NULL, ai__cloud_used[i] = 0;
     while (ai__cloud_bases) {
         ai__base *b = ai__cloud_bases;
         ai__cloud_bases = b->next;
@@ -1948,7 +2362,7 @@ static int ai__cloud_event(void *arg, const char *event, const char *data) {
 static char *ai__cloud_reply(const ai__answer *a, ai_f cost, const ai__err *e) {
     static const struct { int st; const char *reason; } map[] = {
         {AI_EARG, "argument"}, {AI_ENOMODEL, "no_model"}, {AI_ENOSERVER, "unreachable"}, {AI_EAUTH, "auth"},
-        {AI_ELIMIT, "limit"}, {AI_EREFUSED, "refused"}, {AI_ELENGTH, "length"}};
+        {AI_ELIMIT, "limit"}, {AI_EREFUSED, "refused"}, {AI_ELENGTH, "length"}, {AI_ECANCEL, "cancelled"}};
     tld_json_obj *o = NULL, *use = NULL;
     tld_strbuf *b = NULL;
     char *out = NULL;
@@ -1981,33 +2395,38 @@ static char *ai__cloud_reply(const ai__answer *a, ai_f cost, const ai__err *e) {
     return out;
 }
 
+/* The native text of the neutral request in, new, and *q for its reply, which borrows from in. */
+static int ai__cloud_native(const ai__cloud *c, const tld_json_obj *in, int stream, ai__ask_info *q, tld_strbuf **text,
+                            ai__err *e) {
+    tld_json_obj *native = NULL;
+    const char *model = ai__cj_str(in, "model"), *slash = model ? strchr(model, '/') : NULL;
+    if (!model) return ai__err_set(e, AI_EARG, "the request names no model");
+    *q = (ai__ask_info){.model = slash ? slash + 1 : model, .has_format = ai__cj_find(in, "format") != NULL};
+    if (!*q->model) return ai__err_set(e, AI_ENOMODEL, "no model named after \"%.40s\"", model);
+    int rc = c->p->request(in, q, stream, &native, e);
+    if (rc == TLD_OK && (tld_strbuf_alloc(text, 4096) != TLD_OK || tld_json_dump(native, *text, TLD_JSON_COMPACT) != TLD_OK))
+        rc = ai__err_mem(e);
+    tld_json_obj_free(native);
+    return rc;
+}
+
 /* Answer the chat request body through c: *a, or TLD_FAIL with *e, and then *a may still have
  * what it used. *cost is set when the provider's reply was complete, so that its counts are
  * all there is to pay, and the model has a price. */
 static int ai__cloud_chat(const ai__cloud *c, const char *body, double deadline, ai_text_fn emit, void *emit_arg,
                           ai__answer *a, ai_f *cost, ai__err *e) {
-    tld_json_obj *in = NULL, *native = NULL;
+    tld_json_obj *in = NULL;
     tld_strbuf *text = NULL;
+    ai__ask_info q;
     ai__cloud_stream st = {.c = c, .emit = emit, .emit_arg = emit_arg};
     ai__sse sse = {.fn = ai__cloud_event, .arg = &st};
     ai__http_res r = {0};
     int rc = ai__cj_parse(body, strlen(body), &in);
-    const char *model = ai__cj_str(in, "model");
-    if (rc || !model) {
-        rc = rc < 0 ? ai__err_mem(e) : ai__err_set(e, AI_EARG, "the request is not JSON or names no model");
+    if (rc) {
+        rc = rc < 0 ? ai__err_mem(e) : ai__err_set(e, AI_EARG, "the request is not JSON");
         goto done;
     }
-    const char *slash = strchr(model, '/');
-    const ai__ask_info q = {.model = slash ? slash + 1 : model, .has_format = ai__cj_find(in, "format") != NULL};
-    if (!*q.model) {
-        rc = ai__err_set(e, AI_ENOMODEL, "no model named after \"%.40s\"", model);
-        goto done;
-    }
-    if ((rc = c->p->request(in, &q, 1, &native, e)) != TLD_OK) goto done;
-    if (tld_strbuf_alloc(&text, 4096) != TLD_OK || tld_json_dump(native, text, TLD_JSON_COMPACT) != TLD_OK) {
-        rc = ai__err_mem(e);
-        goto done;
-    }
+    if ((rc = ai__cloud_native(c, in, 1, &q, &text, e)) != TLD_OK) goto done;
     /* Every reply is streamed, wanted or not: a long one would otherwise leave the
      * connection silent for minutes, and there is one way to read a reply. */
     ai__http_req h = {.method = "POST", .body = TLD_STR(text), .nbody = (size_t)text->len, .deadline = deadline,
@@ -2024,13 +2443,13 @@ static int ai__cloud_chat(const ai__cloud *c, const char *body, double deadline,
         tld_json_obj_free(a->message);
         a->message = NULL;
     }
-    if (a->has_usage && st.complete) *cost = ai__price(c->p->prices, c->p->nprices, model, &a->usage);
+    if (a->has_usage && st.complete)
+        *cost = ai__price(c->p->prices, c->p->nprices, ai__cj_str(in, "model"), &a->usage);
 done:
     ai__sse_free(&sse);
     tld_strbuf_free(r.body);
     tld_strbuf_free(text);
     tld_json_obj_free(st.native);
-    tld_json_obj_free(native);
     tld_json_obj_free(in);
     return rc;
 }
@@ -2086,7 +2505,7 @@ int ai_cloud_use(const char *name, const ai_cloud_config *c) {
         b->next = ai__cloud_bases;
         ai__cloud_bases = b;
     }
-    if (!base || b) ai__cloud_base[i] = base ? b->url : NULL;
+    if (!base || b) ai__cloud_base[i] = base ? b->url : NULL, ai__cloud_used[i] = 1;
     pthread_mutex_unlock(&ai__cloud_mu);
     if (base && !b) {
         ai__set_error(AI_ENOMEM, "out of memory");
@@ -2095,6 +2514,980 @@ int ai_cloud_use(const char *name, const ai_cloud_config *c) {
     return ai_backend(name, ai__cloud_send, (void *)&ai__providers[i]);
 }
 
+/* ---- cloud: batches ---- */
+
+/* The batch file has one JSON object a line and is only appended to:
+ *
+ *   {"t":"open","v":1}
+ *   {"t":"add","i":0,"key":"0123456789abcdef#1","digest":..,"model":..,"endpoint":..,"type":"fix",
+ *    "request":{..},"prompt_cache":{..},"reply":{..}}      type: of a struct; reply: the cache had it
+ *   {"t":"sending","chunk":NONCE,"provider":..,"base":..,"at":1798912345,"until":1798912645,
+ *    "i":[0,1]}                           the attempt is over at "until"
+ *   {"t":"sent","chunk":NONCE,"id":..}   or   {"t":"notsent","chunk":NONCE,"why":..}
+ *   {"t":"result","i":0,"reply":{..}}    neutral; "unpriced":true when it may have cost something
+ *   {"t":"ended","chunk":NONCE}          every result of it is in the file
+ *   {"t":"again","i":0,"key":"0123456789abcdef#2"}
+ *
+ * "sending" is on the disk before the provider gets a byte. So a chunk without "sent" or "notsent" is
+ * one of which nobody knows whether the provider has it, and it is settled with the provider's list. */
+
+#define AI__BATCH_SETTLED 600        /* a batch that is not listed so many seconds after the attempt was not made */
+#define AI__BATCH_LINE (INT32_MAX / 2) /* bytes of a line that can be read */
+
+typedef struct {
+    ai__ask ask;
+    int n;                           /* of its key, base#n */
+    char *type;                      /* the struct it asks for, NULL for text */
+    enum { AI__B_QUEUED, AI__B_SENT, AI__B_OVER } at;
+    int chunk;                       /* AI__B_SENT: the one it is in */
+    char *reply;                     /* AI__B_OVER: neutral JSON */
+    int replay, failed;              /* it came from the cache; it has an "error" */
+    int next;                        /* the next entry with this ask.base, or -1 */
+    int head;                        /* the first one: the other three are of all of them */
+    int last, top;                   /* the last entry, the largest n */
+    int give;                        /* the next one that an identical request gets, -1: a new one */
+} ai__bentry;
+
+typedef struct {
+    char nonce[17];
+    char id[128];                    /* the provider's; "" while it is not known to have it */
+    char provider[32], base[128];
+    int64_t at, until;               /* time() of the attempt, and when it was over for certain */
+    int over;                        /* not sent, or ended */
+    int *i, n;                       /* its entries */
+} ai__bchunk;
+
+struct ai_batch {
+    char *path;
+    int fd;
+    pid_t pid;
+    off_t size;                      /* of the file, which ends with a whole line */
+    int broken;                      /* a write failed and could not be undone */
+    double timeout;
+    ai__bentry *e;
+    int n, cap;
+    ai__bchunk *c;
+    int nc, capc;
+    int *slot, nslot;                /* hash table from ask.base to its first entry, +1 */
+    double cost;
+    int unpriced;                    /* parts of the cost that are not known */
+};
+
+/* A failure of one of the ai__ask hooks, which set the status themselves. */
+static int ai__batch_hook(ai__err *e) { return ai__err_set(e, ai_status(), "%s", ai_error()); }
+
+static char *ai__batch_dump(const tld_json_obj *o) {
+    tld_strbuf *b = NULL;
+    char *s = NULL;
+    if (tld_strbuf_alloc(&b, 256) == TLD_OK && tld_json_dump((tld_json_obj *)o, b, TLD_JSON_COMPACT) == TLD_OK)
+        s = strdup(TLD_STR(b));
+    tld_strbuf_free(b);
+    return s;
+}
+
+/* Append to the file the object head, whose last members are the n pairs of a name and JSON text in raw (a
+ * NULL text leaves one out), and with sync wait until the disk has it. What could not be written is
+ * taken back. Frees head; bad: building it failed. */
+static int ai__batch_write(ai_batch *b, tld_json_obj *head, int bad, const char *const (*raw)[2], int n, int sync, ai__err *e) {
+    tld_strbuf *l = NULL;
+    bad = bad || tld_strbuf_alloc(&l, 256) != TLD_OK || tld_json_dump(head, l, TLD_JSON_COMPACT) != TLD_OK;
+    tld_json_obj_free(head);
+    if (!bad) l->str[--l->len] = 0; /* without its '}' */
+    for (int i = 0; i < n && !bad; i++)
+        if (raw[i][1])
+            bad = tld_strbuf_append(l, ",\"") != TLD_OK || tld_strbuf_append(l, raw[i][0]) != TLD_OK ||
+                  tld_strbuf_append(l, "\":") != TLD_OK || tld_strbuf_append(l, raw[i][1]) != TLD_OK;
+    if (bad || tld_strbuf_append(l, "}\n") != TLD_OK) {
+        tld_strbuf_free(l);
+        return ai__err_mem(e);
+    }
+    int rc = TLD_OK, err = 0;
+    const char *p = TLD_STR(l);
+    size_t left = (size_t)l->len;
+    while (left && !err) {
+        ssize_t k = write(b->fd, p, left);
+        if (k > 0) p += k, left -= (size_t)k;
+        else if (k == 0 || errno != EINTR) err = k ? errno : EIO;
+    }
+    if (!err && sync) {
+#ifdef F_FULLFSYNC
+        if (fcntl(b->fd, F_FULLFSYNC)) /* fsync leaves it in the disk's own memory there */
+#endif
+            if (fsync(b->fd)) err = errno;
+    }
+    if (!err) {
+        b->size += l->len;
+    } else {
+        b->broken = ftruncate(b->fd, b->size) != 0;
+        rc = ai__err_set(e, AI_EIO, "cannot write %.200s: %s", b->path, strerror(err));
+    }
+    tld_strbuf_free(l);
+    return rc;
+}
+
+/* Where the first entry with base is in the hash table, or belongs. */
+static int *ai__batch_slot(const ai_batch *b, const char *base) {
+    size_t i = (size_t)strtoull(base, NULL, 16) & (size_t)(b->nslot - 1);
+    while (b->slot[i] && strcmp(b->e[b->slot[i] - 1].ask.base, base)) i = (i + 1) & (size_t)(b->nslot - 1);
+    return &b->slot[i];
+}
+static ai__bentry *ai__batch_head(const ai_batch *b, const char *base) {
+    int s = b->nslot ? *ai__batch_slot(b, base) : 0;
+    return s ? &b->e[s - 1] : NULL;
+}
+
+/* Make room for one more entry. 0 or -1. */
+static int ai__batch_room(ai_batch *b) {
+    if (b->n == b->cap) {
+        if (b->cap > INT32_MAX / 4) return -1;
+        int cap = b->cap ? 2 * b->cap : 16;
+        ai__bentry *g = realloc(b->e, (size_t)cap * sizeof *g);
+        if (!g) return -1;
+        b->e = g;
+        b->cap = cap;
+    }
+    if (b->nslot < 2 * b->cap) {
+        int *g = calloc((size_t)b->cap * 2, sizeof *g), *old = b->slot;
+        if (!g) return -1;
+        b->slot = g;
+        b->nslot = 2 * b->cap; /* a power of two, and never more than half full */
+        for (int i = 0; i < b->n; i++)
+            if (b->e[i].head) *ai__batch_slot(b, b->e[i].ask.base) = i + 1;
+        free(old);
+    }
+    return 0;
+}
+
+/* Add *x as the last entry, for which there is room; the file had it: an identical request may still ask for it. */
+static void ai__batch_push(ai_batch *b, const ai__bentry *x, int had) {
+    int i = b->n, *s = ai__batch_slot(b, x->ask.base);
+    b->e[b->n++] = *x;
+    b->e[i].next = b->e[i].last = b->e[i].give = -1;
+    b->e[i].head = !*s;
+    if (!*s) {
+        *s = i + 1;
+        b->e[i].give = had ? i : -1;
+    } else {
+        b->e[b->e[*s - 1].last].next = i;
+    }
+    ai__bentry *h = &b->e[*s - 1];
+    h->last = i;
+    h->top = h == &b->e[i] ? x->n : TLD_MAX(h->top, x->n);
+}
+
+static void ai__batch_entry_free(ai__bentry *x) {
+    ai__ask_free(&x->ask);
+    free(x->type);
+    free(x->reply);
+}
+
+/* Entry i ended with the neutral reply o, whose text is s, which passes to the entry. */
+static void ai__batch_over(ai_batch *b, int i, const tld_json_obj *o, char *s, int replay, int unpriced) {
+    ai__bentry *x = &b->e[i];
+    const tld_json_obj *use = ai__cj_obj(o, "usage");
+    double cost = ai__cj_num(use, "cost_usd", -1);
+    free(x->reply);
+    x->reply = s;
+    x->at = AI__B_OVER;
+    x->chunk = -1;
+    x->replay = replay;
+    x->failed = ai__cj_find(o, "error") != NULL;
+    if (replay) return;
+    if (cost >= 0) b->cost += cost;
+    else if (use || !x->failed || unpriced) b->unpriced++; /* a failure that used nothing cost nothing */
+}
+
+/* A new chunk with room for n entries, or NULL. */
+static ai__bchunk *ai__batch_chunk(ai_batch *b, int n) {
+    if (b->nc == b->capc) {
+        int cap = b->capc ? 2 * b->capc : 4;
+        ai__bchunk *g = realloc(b->c, (size_t)cap * sizeof *g);
+        if (!g) return NULL;
+        b->c = g;
+        b->capc = cap;
+    }
+    ai__bchunk *c = &b->c[b->nc];
+    *c = (ai__bchunk){.at = 0};
+    if (!(c->i = malloc((size_t)TLD_MAX(n, 1) * sizeof *c->i))) return NULL;
+    b->nc++;
+    return c;
+}
+
+/* The provider does not have chunk k: its entries are queued again. */
+static void ai__batch_requeue(ai_batch *b, int k) {
+    b->c[k].over = 1;
+    for (int j = 0; j < b->c[k].n; j++) {
+        ai__bentry *x = &b->e[b->c[k].i[j]];
+        if (x->at == AI__B_SENT && x->chunk == k) x->at = AI__B_QUEUED, x->chunk = -1;
+    }
+}
+
+/* "0123456789abcdef#7" into its parts: 1 when it is a key. */
+static int ai__batch_key(const char *s, char base[24], int *n) {
+    size_t k = s ? strspn(s, "0123456789abcdef") : 0;
+    char *end;
+    if (k != 16 || s[16] != '#' || !isdigit((unsigned char)s[17])) return 0;
+    long v = strtol(s + 17, &end, 10);
+    if (*end || v < 1 || v >= INT32_MAX) return 0;
+    snprintf(base, 24, "%.16s", s);
+    *n = (int)v;
+    return 1;
+}
+
+/* Add the entry that the line o describes. 0, 1 when it is damaged, -1 without memory. */
+static int ai__batch_load_add(ai_batch *b, const tld_json_obj *o) {
+    static const char *const names[] = {"model", "digest", "endpoint", "type"};
+    ai__bentry x = {.chunk = -1};
+    char **to[] = {&x.ask.model, &x.ask.digest, &x.ask.endpoint, &x.type};
+    const tld_json_obj *req = ai__cj_obj(o, "request"), *mark = ai__cj_obj(o, "prompt_cache"), *reply = ai__cj_obj(o, "reply");
+    char *s = NULL;
+    int rc = 0;
+    if (ai__cj_count(o, "i") != b->n || !req || !ai__batch_key(ai__cj_str(o, "key"), x.ask.base, &x.n)) return 1;
+    for (int k = 0; k < 4 && !rc; k++) {
+        const char *v = ai__cj_str(o, names[k]);
+        if (!v) rc = k < 3;
+        else if (!(*to[k] = strdup(v))) rc = -1;
+    }
+    if (!rc && (!(x.ask.body = ai__batch_dump(req)) || (mark && !(x.ask.prompt_cache = ai__batch_dump(mark))) ||
+                (reply && !(s = ai__batch_dump(reply))) || ai__batch_room(b)))
+        rc = -1;
+    if (rc) {
+        ai__batch_entry_free(&x);
+        free(s);
+        return rc;
+    }
+    ai__batch_push(b, &x, 1);
+    if (reply) ai__batch_over(b, b->n - 1, reply, s, 1, 0);
+    return 0;
+}
+
+/* Do what the line o of the file says. 0, 1 when it makes no sense, -1 without memory. */
+static int ai__batch_load_line(ai_batch *b, const tld_json_obj *o) {
+    const char *t = ai__cj_str(o, "t"), *nonce = ai__cj_str(o, "chunk");
+    long i = ai__cj_count(o, "i");
+    ai__bentry *x = i >= 0 && i < b->n ? &b->e[i] : NULL;
+    int k = b->nc - 1;
+    if (!t) return 1;
+    if (!strcmp(t, "add")) return ai__batch_load_add(b, o);
+    if (!strcmp(t, "sending")) {
+        const tld_json_arr *l = ai__cj_arr(o, "i");
+        const char *who = ai__cj_str(o, "provider"), *base = ai__cj_str(o, "base");
+        double at = ai__cj_num(o, "at", -1), until = ai__cj_num(o, "until", -1);
+        if (!l || l->n < 1 || !nonce || strlen(nonce) != 16 || !who || !base || !(at >= 0 && until >= at && until < 1e15)) return 1;
+        ai__bchunk *c = ai__batch_chunk(b, l->n);
+        if (!c) return -1;
+        if (strlen(who) >= sizeof c->provider || strlen(base) >= sizeof c->base) return 1;
+        memcpy(c->nonce, nonce, 17);
+        snprintf(c->provider, sizeof c->provider, "%s", who);
+        snprintf(c->base, sizeof c->base, "%s", base);
+        c->at = (int64_t)at;
+        c->until = (int64_t)until;
+        for (int j = 0; j < l->n; j++) {
+            int v = l->v[j]->type == TLD_JSON_INT ? l->v[j]->value.i_num : -1;
+            if (v < 0 || v >= b->n || b->e[v].at != AI__B_QUEUED) return 1;
+            c->i[c->n++] = v;
+            b->e[v].at = AI__B_SENT;
+            b->e[v].chunk = b->nc - 1;
+        }
+        return 0;
+    }
+    if (!strcmp(t, "result")) {
+        const tld_json_obj *reply = ai__cj_obj(o, "reply");
+        const tld_json_val *u = ai__cj_find(o, "unpriced");
+        char *s;
+        if (!x || x->at != AI__B_SENT || !reply) return 1;
+        if (!(s = ai__batch_dump(reply))) return -1;
+        ai__batch_over(b, (int)i, reply, s, 0, u && u->type == TLD_JSON_BOOL_TRUE);
+        return 0;
+    }
+    if (!strcmp(t, "again")) {
+        char base[24];
+        if (!x || x->at != AI__B_OVER || !ai__batch_key(ai__cj_str(o, "key"), base, &x->n) || strcmp(base, x->ask.base)) return 1;
+        ai__bentry *h = ai__batch_head(b, base);
+        h->top = TLD_MAX(h->top, x->n);
+        x->at = AI__B_QUEUED;
+        return 0;
+    }
+    while (k >= 0 && (!nonce || strcmp(b->c[k].nonce, nonce))) k--;
+    if (k < 0 || b->c[k].over) return 1;
+    if (!strcmp(t, "sent")) {
+        const char *id = ai__cj_str(o, "id");
+        if (!ai__batch_id_ok(id) || b->c[k].id[0]) return 1;
+        snprintf(b->c[k].id, sizeof b->c[k].id, "%s", id);
+    } else if (!strcmp(t, "notsent") && !b->c[k].id[0]) {
+        ai__batch_requeue(b, k);
+    } else if (!strcmp(t, "ended")) {
+        for (int j = 0; j < b->c[k].n; j++)
+            if (b->e[b->c[k].i[j]].chunk == k) return 1;
+        b->c[k].over = 1;
+    } else {
+        return 1;
+    }
+    return 0;
+}
+
+/* Read the n bytes s of the file. The last line counts only when it has its end: a program that was killed
+ * may have left a part of one, which is cut off. */
+static int ai__batch_load(ai_batch *b, const char *s, size_t n, ai__err *e) {
+    static const char first[] = "{\"t\":\"open\",\"v\":1}\n";
+    size_t at = sizeof first - 1;
+    if (n < at && !memcmp(s, first, n)) return TLD_OK; /* new, or killed while it was made */
+    if (n < at || memcmp(s, first, at)) return ai__err_set(e, AI_EARG, "%.200s is not a batch file of this version of tld_cloud.h", b->path);
+    b->size = (off_t)at;
+    for (int line = 2; at < n; line++) {
+        const char *nl = memchr(s + at, '\n', n - at);
+        tld_json_obj *o = NULL;
+        if (!nl) break;
+        size_t k = (size_t)(nl - (s + at));
+        int rc = k > AI__BATCH_LINE ? 1 : ai__cj_parse(s + at, k, &o);
+        if (!rc) rc = ai__batch_load_line(b, o);
+        tld_json_obj_free(o);
+        if (rc < 0) return ai__err_mem(e);
+        /* to go on without a line could pay twice for what it says */
+        if (rc) return ai__err_set(e, AI_EPARSE, "%.200s: line %d is damaged", b->path, line);
+        at += k + 1;
+        b->size = (off_t)at;
+    }
+    return TLD_OK;
+}
+
+static int ai__batch_open(ai_batch *b, ai__err *e) {
+    struct stat st;
+    char *s = NULL;
+    size_t n = 0;
+    b->fd = open(b->path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (b->fd < 0) return ai__err_set(e, AI_EIO, "cannot open %.200s: %s", b->path, strerror(errno));
+    while (flock(b->fd, LOCK_EX | LOCK_NB)) {
+        if (errno == EINTR) continue;
+        if (errno == EWOULDBLOCK) return ai__err_set(e, AI_EIO, "%.200s is open already, here or in another process", b->path);
+        return ai__err_set(e, AI_EIO, "cannot lock %.200s: %s", b->path, strerror(errno));
+    }
+    if (fstat(b->fd, &st)) return ai__err_set(e, AI_EIO, "cannot read %.200s: %s", b->path, strerror(errno));
+    if (!S_ISREG(st.st_mode)) return ai__err_set(e, AI_EARG, "%.200s is not a file", b->path);
+    if (!(s = malloc((size_t)st.st_size + 1))) return ai__err_mem(e);
+    while (n < (size_t)st.st_size) {
+        ssize_t k = read(b->fd, s + n, (size_t)st.st_size - n);
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0) {
+            free(s);
+            return ai__err_set(e, AI_EIO, "cannot read %.200s: %s", b->path, strerror(errno));
+        }
+        if (!k) break;
+        n += (size_t)k;
+    }
+    int rc = ai__batch_load(b, s, n, e);
+    free(s);
+    if (rc != TLD_OK) return rc;
+    if (b->size < (off_t)n && ftruncate(b->fd, b->size))
+        return ai__err_set(e, AI_EIO, "cannot write %.200s: %s", b->path, strerror(errno));
+    if (b->size) return TLD_OK;
+    tld_json_obj *o = NULL;
+    int bad = ai__cj_put(&o, TLD_JSTR("t", "open")) || ai__cj_put(&o, TLD_JINT("v", 1));
+    if ((rc = ai__batch_write(b, o, bad, NULL, 0, 1, e)) != TLD_OK) return rc;
+    /* its name has to outlast a crash too; not every system lets a directory be opened */
+    char *slash = strrchr(b->path, '/'), *dir = slash ? strdup(b->path) : strdup(".");
+    if (!dir) return ai__err_mem(e);
+    if (slash) dir[slash == b->path ? 1 : slash - b->path] = 0;
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        fsync(fd);
+        close(fd);
+    }
+    free(dir);
+    return TLD_OK;
+}
+
+/* What every function starts with: whether b can be used here. */
+static int ai__batch_begin(const ai_batch *b, const char *what, ai__err *e) {
+    ai__set_error(AI_OK, "%s", "");
+    if (!b) return ai__err_set(e, AI_EARG, "%s: NULL batch", what);
+    if (b->pid != getpid()) return ai__err_set(e, AI_EARG, "%s: the batch was opened by the parent process", what);
+    if (b->broken) return ai__err_set(e, AI_EIO, "an earlier write to %.200s failed: open it again", b->path);
+    return TLD_OK;
+}
+/* And ends with: rc, and *e as the status when it failed. */
+static int ai__batch_end(int rc, const ai__err *e) {
+    if (rc == TLD_OK) ai__set_error(AI_OK, "%s", "");
+    else ai__set_error(e->status, "%s", e->msg);
+    return rc;
+}
+
+ai_batch *ai_batch_open(const char *path) {
+    ai__err e = {0};
+    ai__set_error(AI_OK, "%s", "");
+    if (!path || !*path) {
+        ai__set_error(AI_EARG, "ai_batch_open: no path");
+        return NULL;
+    }
+    ai_batch *b = calloc(1, sizeof *b);
+    int rc = TLD_FAIL;
+    if (b) {
+        b->fd = -1;
+        b->pid = getpid();
+        b->path = strdup(path);
+    }
+    if (!b || !b->path) ai__err_mem(&e);
+    else rc = ai__batch_open(b, &e);
+    if (rc != TLD_OK) {
+        ai_batch_close(b);
+        b = NULL;
+    }
+    ai__batch_end(rc, &e);
+    return b;
+}
+
+void ai_batch_close(ai_batch *b) {
+    if (!b) return;
+    for (int i = 0; i < b->n; i++) ai__batch_entry_free(&b->e[i]);
+    for (int k = 0; k < b->nc; k++) free(b->c[k].i);
+    if (b->fd >= 0) close(b->fd); /* that unlocks it, unless a child process still has it */
+    free(b->e);
+    free(b->c);
+    free(b->slot);
+    free(b->path);
+    free(b);
+}
+
+/* The provider called name, when it can be used for batches. */
+static int ai__batch_cloud(const char *name, ai__cloud *c, ai__err *e) {
+    size_t i = 0;
+    int used;
+    while (i < AI__N_PROVIDERS && strcmp(ai__providers[i]->name, name)) i++;
+    if (i == AI__N_PROVIDERS || !ai__providers[i]->batch) return ai__err_set(e, AI_EARG, "%.40s has no batches", name);
+    *c = (ai__cloud){.p = ai__providers[i]};
+    pthread_mutex_lock(&ai__cloud_mu);
+    c->base = ai__cloud_base[i] ? ai__cloud_base[i] : c->p->base_url;
+    used = ai__cloud_used[i];
+    pthread_mutex_unlock(&ai__cloud_mu);
+    if (!used) return ai__err_set(e, AI_EARG, "ai_cloud_use(\"%.40s\", ...) has not been called", name);
+    return (c->timeout = ai__ask_timeout()) > 0 ? TLD_OK : ai__batch_hook(e);
+}
+/* The one that chunk k was sent to. The key goes where the program says, and never where the file says. */
+static int ai__batch_cloud_of(const ai_batch *b, int k, ai__cloud *c, ai__err *e) {
+    if (ai__batch_cloud(b->c[k].provider, c, e) != TLD_OK) return TLD_FAIL;
+    if (strcmp(c->base, b->c[k].base))
+        return ai__err_set(e, AI_EARG, "a batch in %.120s was sent to %.100s, and %.40s is at %.60s now", b->path, b->c[k].base,
+                           c->p->name, c->base);
+    return TLD_OK;
+}
+/* Put the name of the provider before a message about it. */
+static int ai__batch_says(const ai__cloud *c, ai__err *e) {
+    char msg[sizeof e->msg];
+    memcpy(msg, e->msg, sizeof msg);
+    snprintf(e->msg, sizeof e->msg, "%s: %.350s", c->p->name, msg);
+    return TLD_FAIL;
+}
+
+static const char *ai__batch_provider(const ai__ask *a) { /* the digest is backend:NAME */
+    const char *colon = strchr(a->digest, ':');
+    return colon ? colon + 1 : a->digest;
+}
+
+/* The native request of *a, new. */
+static int ai__batch_native(const ai__cloud *c, const ai__ask *a, tld_strbuf **text, ai__err *e) {
+    tld_json_obj *in = NULL, *mark = NULL;
+    ai__ask_info q;
+    int rc = ai__cj_parse(a->body, strlen(a->body), &in);
+    if (!rc && a->prompt_cache && !(rc = ai__cj_parse(a->prompt_cache, strlen(a->prompt_cache), &mark))) {
+        rc = ai__cj_put(&in, TLD_JOBJ("prompt_cache", mark));
+        mark = NULL;
+    }
+    if (rc) rc = rc < 0 ? ai__err_mem(e) : ai__err_set(e, AI_EARG, "the request is not JSON");
+    else if (ai__cloud_native(c, in, 0, &q, text, e) != TLD_OK) rc = ai__batch_says(c, e);
+    tld_json_obj_free(in);
+    tld_json_obj_free(mark);
+    return rc;
+}
+
+/* Queue the request of o, t and prompt: its number, or -1 with *e. */
+static int ai__batch_queue(ai_batch *b, const ai_opts *o, const ai_type *t, const char *prompt, ai__err *e) {
+    ai__bentry x = {.chunk = -1};
+    ai__cloud c;
+    tld_strbuf *native = NULL;
+    tld_json_obj *l = NULL, *ro = NULL;
+    char *reply = NULL, key[48];
+    int i = -1;
+    if (o && o->on_text) return ai__err_set(e, AI_EARG, ".on_text: the answer of a batch does not come in pieces"), -1;
+    if (ai__ask_make(o, t, prompt, &x.ask) != TLD_OK) return ai__batch_hook(e), -1;
+    ai__bentry *h = ai__batch_head(b, x.ask.base);
+    if (h && h->give >= 0) { /* the file has it from before */
+        i = h->give;
+        h->give = b->e[i].next;
+        goto done;
+    }
+    /* what the provider cannot take is found now, and not when all has been sent */
+    if (ai__batch_cloud(ai__batch_provider(&x.ask), &c, e) != TLD_OK || ai__batch_native(&c, &x.ask, &native, e) != TLD_OK) goto done;
+    if ((size_t)native->len + AI__BATCH_ITEM + 64 > c.p->batch->max_bytes) {
+        ai__err_set(e, AI_EARG, "%s: a request of %d bytes is too large for a batch", c.p->name, native->len);
+        goto done;
+    }
+    x.n = h ? h->top + 1 : 1;
+    if (!x.ask.fresh && ai__ask_cached(&x.ask, x.n, &reply) < 0) {
+        ai__batch_hook(e);
+        goto done;
+    }
+    snprintf(key, sizeof key, "%s#%d", x.ask.base, x.n);
+    int bad = (t && !(x.type = strdup(t->name))) || ai__batch_room(b) || (reply && ai__cj_parse(reply, strlen(reply), &ro)) ||
+              ai__cj_put(&l, TLD_JSTR("t", "add")) || ai__cj_put(&l, TLD_JINT("i", b->n)) || ai__cj_put(&l, TLD_JSTR("key", key)) ||
+              ai__cj_put(&l, TLD_JSTR("digest", x.ask.digest)) || ai__cj_put(&l, TLD_JSTR("model", x.ask.model)) ||
+              ai__cj_put(&l, TLD_JSTR("endpoint", x.ask.endpoint)) || (t && ai__cj_put(&l, TLD_JSTR("type", t->name)));
+    const char *const raw[][2] = {{"request", x.ask.body}, {"prompt_cache", x.ask.prompt_cache}, {"reply", reply}};
+    if (ai__batch_write(b, l, bad, raw, 3, 0, e) != TLD_OK) goto done;
+    i = b->n;
+    ai__batch_push(b, &x, 0);
+    memset(&x, 0, sizeof x);
+    if (reply) {
+        ai__batch_over(b, i, ro, reply, 1, 0);
+        reply = NULL;
+    }
+done:
+    ai__batch_entry_free(&x);
+    tld_strbuf_free(native);
+    tld_json_obj_free(ro);
+    free(reply);
+    return i;
+}
+
+static int ai__batch_vqueue(ai_batch *b, const ai_opts *o, const ai_type *t, int fill, const char *fmt, va_list ap) {
+    ai__err e = {0};
+    va_list cp;
+    char *prompt = NULL;
+    int i = -1, n = -1;
+    if (ai__batch_begin(b, fill ? "ai_batch_fill" : "ai_batch_text", &e) == TLD_OK) {
+        va_copy(cp, ap);
+        if (fmt && (!fill || t)) n = vsnprintf(NULL, 0, fmt, cp);
+        va_end(cp);
+        if (n < 0) ai__err_set(&e, AI_EARG, "%s", fmt && (!fill || t) ? "bad format string" : "NULL format or type");
+        else if (!(prompt = malloc((size_t)n + 1))) ai__err_mem(&e);
+        else {
+            vsnprintf(prompt, (size_t)n + 1, fmt, ap);
+            i = ai__batch_queue(b, o, t, prompt, &e);
+        }
+    }
+    free(prompt);
+    ai__batch_end(i < 0 ? TLD_FAIL : TLD_OK, &e);
+    return i;
+}
+int (ai_batch_text)(ai_batch *b, const ai_opts *o, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int i = ai__batch_vqueue(b, o, NULL, 0, fmt, ap);
+    va_end(ap);
+    return i;
+}
+int ai__batch_fill(ai_batch *b, const ai_opts *o, const ai_type *t, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int i = ai__batch_vqueue(b, o, t, 1, fmt, ap);
+    va_end(ap);
+    return i;
+}
+
+/* Write that the provider has chunk k as id, or with id NULL that it does not, and why. */
+static int ai__batch_settled(ai_batch *b, int k, const char *id, const char *why, ai__err *e) {
+    tld_json_obj *l = NULL;
+    int bad = ai__cj_put(&l, TLD_JSTR("t", id ? "sent" : "notsent")) || ai__cj_put(&l, TLD_JSTR("chunk", b->c[k].nonce)) ||
+              ai__cj_put(&l, TLD_JSTR(id ? "id" : "why", id ? id : why));
+    if (id) snprintf(b->c[k].id, sizeof b->c[k].id, "%s", id); /* known here, whatever becomes of the line */
+    int rc = ai__batch_write(b, l, bad, NULL, 0, 1, e);
+    if (!id && rc == TLD_OK) ai__batch_requeue(b, k);
+    return rc;
+}
+
+/* Entry i ended with the neutral reply s, which is taken over. */
+static int ai__batch_record(ai_batch *b, int i, char *s, int unpriced, ai__err *e) {
+    ai__bentry *x = &b->e[i];
+    tld_json_obj *l = NULL, *o = NULL;
+    int rc = TLD_FAIL;
+    if (!s || ai__cj_parse(s, strlen(s), &o)) {
+        ai__err_mem(e);
+    } else if (!ai__cj_find(o, "error") && ai__ask_store(&x->ask, x->n, s) != TLD_OK) {
+        ai__batch_hook(e); /* the cache comes first: once the file has the answer nobody fetches it again */
+    } else {
+        const char *const raw[][2] = {{"reply", s}, {"unpriced", unpriced ? "true" : NULL}};
+        int bad = ai__cj_put(&l, TLD_JSTR("t", "result")) || ai__cj_put(&l, TLD_JINT("i", i));
+        rc = ai__batch_write(b, l, bad, raw, 2, 0, e);
+    }
+    if (rc == TLD_OK) {
+        ai__batch_over(b, i, o, s, 0, unpriced);
+        if (ai__ask_count(s) != TLD_OK) rc = ai__batch_hook(e);
+    } else {
+        free(s);
+    }
+    tld_json_obj_free(o);
+    return rc;
+}
+
+typedef struct { ai_batch *b; int k; const ai__cloud *c; int failed; ai__err e; } ai__batch_taker;
+
+/* One result of chunk k. What is not about a request that waits for it is passed over: a batch is read
+ * again from its start when it was interrupted. */
+static int ai__batch_take(void *arg, const char *id, int kind, const tld_json_obj *native) {
+    ai__batch_taker *t = arg;
+    ai_batch *b = t->b;
+    char *end, *s = NULL;
+    if (strncmp(id, b->c[t->k].nonce, 16) || id[16] != '-' || !isdigit((unsigned char)id[17])) return 0;
+    long i = strtol(id + 17, &end, 10);
+    if (*end || i >= b->n || b->e[i].at != AI__B_SENT || b->e[i].chunk != t->k) return 0;
+    const ai__bentry *x = &b->e[i];
+    const ai__provider *p = t->c->p;
+    const char *slash = strchr(x->ask.model, '/');
+    const ai__ask_info q = {.model = slash ? slash + 1 : x->ask.model, .has_format = x->type != NULL};
+    ai__answer a = {0};
+    ai_f cost = {0, 0};
+    ai__err e = {0};
+    if (kind == 0) {
+        int rc = p->reply(native, &q, &a, &e);
+        a.usage.batch = 1;
+        if (a.has_usage) cost = ai__price(p->prices, p->nprices, x->ask.model, &a.usage);
+        if (rc == TLD_OK) e.status = AI_OK;
+    } else if (kind == 1) {
+        char *body = ai__batch_dump(native);
+        if (body) p->error(0, body, &e);
+        else ai__err_mem(&e);
+        free(body);
+    } else if (kind == 2) {
+        ai__err_set(&e, AI_EHTTP, "the request expired: the provider did not come to it in time (not charged for)");
+    } else {
+        ai__err_set(&e, AI_ECANCEL, "the request was cancelled with its batch (not charged for)");
+    }
+    if (e.status != AI_ENOMEM) s = ai__cloud_reply(&a, cost, &e);
+    tld_json_obj_free(a.message);
+    t->failed = ai__batch_record(b, (int)i, s, 0, &t->e) != TLD_OK;
+    return t->failed;
+}
+
+/* Chunk k gives nothing more: what still waits for an answer failed, for the reason why, and may have been paid. */
+static int ai__batch_finish(ai_batch *b, int k, const char *why, ai__err *e) {
+    for (int j = 0; j < b->c[k].n; j++) {
+        int i = b->c[k].i[j];
+        ai__err x = {0};
+        if (b->e[i].at != AI__B_SENT || b->e[i].chunk != k) continue;
+        ai__err_set(&x, AI_EHTTP, "%s", why);
+        if (ai__batch_record(b, i, ai__cloud_reply(&(ai__answer){0}, (ai_f){0, 0}, &x), 1, e) != TLD_OK) return TLD_FAIL;
+    }
+    tld_json_obj *l = NULL;
+    if (fsync(b->fd)) return ai__err_set(e, AI_EIO, "cannot write %.200s: %s", b->path, strerror(errno));
+    int bad = ai__cj_put(&l, TLD_JSTR("t", "ended")) || ai__cj_put(&l, TLD_JSTR("chunk", b->c[k].nonce));
+    if (ai__batch_write(b, l, bad, NULL, 0, 0, e) != TLD_OK) return TLD_FAIL;
+    b->c[k].over = 1;
+    return TLD_OK;
+}
+
+/* Find out whether the provider has chunk k, whose submission was interrupted. TLD_OK also when that
+ * cannot be told yet. */
+static int ai__batch_settle(ai_batch *b, int k, ai__err *e) {
+    ai__cloud c;
+    char id[128] = "";
+    int64_t age = (int64_t)time(NULL) - b->c[k].at;
+    if (ai__batch_cloud_of(b, k, &c, e) != TLD_OK) return TLD_FAIL;
+    if ((double)age > c.p->batch->keep)
+        return ai__batch_finish(b, k, "the submission was interrupted, and it is too late to find out whether the provider has "
+                                      "the request; it may have been charged for", e);
+    int rc = c.p->batch->find(&c, b->c[k].nonce, b->c[k].n, b->c[k].at - 86400, b->c[k].until + 86400, id, e); /* a day for clocks that differ */
+    if (rc < 0) return ai__batch_says(&c, e);
+    if (rc == 1) return ai__batch_settled(b, k, id, NULL, e);
+    if (rc == 0 && (int64_t)time(NULL) >= b->c[k].until + AI__BATCH_SETTLED) return ai__batch_settled(b, k, NULL, "the provider does not list it", e);
+    return TLD_OK;
+}
+
+/* Send the n entries it, whose numbers are in idx, as one chunk. */
+static int ai__batch_send(ai_batch *b, const ai__cloud *c, const int *idx, ai__batch_item *it, int n, ai__err *e) {
+    unsigned char r[8];
+    char id[128] = "", at[32], until[32], num[16];
+    tld_strbuf *list = NULL;
+    tld_json_obj *l = NULL;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC), sent = 0, k = b->nc, rc = TLD_FAIL;
+    ssize_t got = fd >= 0 ? read(fd, r, sizeof r) : -1;
+    if (fd >= 0) close(fd);
+    if (got != (ssize_t)sizeof r) return ai__err_set(e, AI_EIO, "cannot read /dev/urandom");
+    char (*ids)[32] = malloc((size_t)n * sizeof *ids);
+    ai__bchunk *ch = ids ? ai__batch_chunk(b, n) : NULL;
+    if (!ch) {
+        free(ids);
+        return ai__err_mem(e);
+    }
+    for (int j = 0; j < 8; j++) snprintf(ch->nonce + 2 * j, 3, "%02x", r[j]);
+    snprintf(ch->provider, sizeof ch->provider, "%s", c->p->name);
+    snprintf(ch->base, sizeof ch->base, "%s", c->base);
+    ch->at = (int64_t)time(NULL);
+    /* a large one gets the time that a slow connection needs for it, 200 kB a second */
+    double seconds = c->timeout;
+    for (int j = 0; j < n; j++) seconds += (double)(it[j].n + AI__BATCH_ITEM) / 2e5;
+    ch->until = ch->at + (int64_t)TLD_MIN(seconds, 1e9) + 1;
+    snprintf(at, sizeof at, "%lld", (long long)ch->at);
+    snprintf(until, sizeof until, "%lld", (long long)ch->until);
+    int bad = tld_strbuf_alloc(&list, 64) != TLD_OK;
+    for (int j = 0; j < n && !bad; j++) {
+        snprintf(ids[j], sizeof ids[j], "%s-%d", ch->nonce, idx[j]);
+        it[j].id = ids[j];
+        ch->i[j] = idx[j];
+        snprintf(num, sizeof num, "%c%d", j ? ',' : '[', idx[j]);
+        bad = tld_strbuf_append(list, num) != TLD_OK;
+    }
+    ch->n = n;
+    bad = bad || tld_strbuf_append(list, "]") != TLD_OK || ai__cj_put(&l, TLD_JSTR("t", "sending")) ||
+          ai__cj_put(&l, TLD_JSTR("chunk", ch->nonce)) || ai__cj_put(&l, TLD_JSTR("provider", ch->provider)) ||
+          ai__cj_put(&l, TLD_JSTR("base", ch->base));
+    const char *const raw[][2] = {{"at", at}, {"until", until}, {"i", list ? TLD_STR(list) : NULL}};
+    if (ai__batch_write(b, l, bad, raw, 3, 1, e) != TLD_OK) { /* nothing is sent that the file does not know */
+        free(ch->i);
+        b->nc--;
+        goto done;
+    }
+    for (int j = 0; j < n; j++) b->e[idx[j]].at = AI__B_SENT, b->e[idx[j]].chunk = k;
+    if ((rc = c->p->batch->submit(c, it, n, seconds, id, &sent, e)) == TLD_OK) {
+        rc = ai__batch_settled(b, k, id, NULL, e);
+    } else if (!sent) {
+        ai__err w = {0};
+        ai__batch_says(c, e);
+        ai__batch_settled(b, k, NULL, e->msg, &w); /* without that line it is settled as unknown */
+    } else {
+        char msg[sizeof e->msg];
+        memcpy(msg, e->msg, sizeof msg);
+        ai__err_set(e, e->status == AI_ENOMEM ? AI_ENOMEM : AI_EHTTP,
+                    "%s: %.200s: not known yet whether the provider has these %d requests; ai_batch_collect finds out, and "
+                    "until then they are not sent again", c->p->name, msg, n);
+    }
+done:
+    tld_strbuf_free(list);
+    free(ids);
+    return rc;
+}
+
+/* Send as many of the queued entries from the first one on as go together. 0, 1 when none is queued, or -1. */
+static int ai__batch_submit_some(ai_batch *b, int *from, ai__err *e) {
+    ai__cloud c;
+    int n = 0, cap = 0, rc = TLD_OK, *idx = NULL;
+    ai__batch_item *it = NULL;
+    tld_strbuf **text = NULL;
+    size_t size = 64;
+    while (*from < b->n && b->e[*from].at != AI__B_QUEUED) ++*from;
+    if (*from == b->n) return 1;
+    const char *who = ai__batch_provider(&b->e[*from].ask);
+    if (ai__batch_cloud(who, &c, e) != TLD_OK) return -1;
+    for (int i = *from; i < b->n && n < c.p->batch->max_requests; i++) {
+        tld_strbuf *t = NULL;
+        if (b->e[i].at != AI__B_QUEUED || strcmp(ai__batch_provider(&b->e[i].ask), who)) continue;
+        if (n == cap) {
+            cap = cap ? 2 * cap : 16;
+            int *a = realloc(idx, (size_t)cap * sizeof *a);
+            if (a) idx = a;
+            ai__batch_item *m = a ? realloc(it, (size_t)cap * sizeof *m) : NULL;
+            if (m) it = m;
+            tld_strbuf **s = m ? realloc(text, (size_t)cap * sizeof *s) : NULL;
+            if (s) text = s;
+            else rc = ai__err_mem(e);
+        }
+        if (rc == TLD_OK) rc = ai__batch_native(&c, &b->e[i].ask, &t, e);
+        if (rc == TLD_OK && n && size + (size_t)t->len + AI__BATCH_ITEM > c.p->batch->max_bytes) {
+            tld_strbuf_free(t);
+            break; /* the next one */
+        }
+        if (rc != TLD_OK) {
+            tld_strbuf_free(t);
+            goto done;
+        }
+        size += (size_t)t->len + AI__BATCH_ITEM;
+        idx[n] = i;
+        text[n] = t;
+        it[n++] = (ai__batch_item){.native = TLD_STR(t), .n = (size_t)t->len};
+    }
+    rc = ai__batch_send(b, &c, idx, it, n, e);
+done:
+    for (int i = 0; i < n; i++) tld_strbuf_free(text[i]);
+    free(text);
+    free(it);
+    free(idx);
+    return rc == TLD_OK ? 0 : -1;
+}
+
+int ai_batch_submit(ai_batch *b) {
+    ai__err e = {0};
+    int rc = ai__batch_begin(b, "ai_batch_submit", &e), from = 0, more = 0;
+    for (int k = 0; rc == TLD_OK && k < b->nc; k++)
+        if (!b->c[k].over && !b->c[k].id[0]) rc = ai__batch_settle(b, k, &e);
+    while (rc == TLD_OK && !more)
+        if ((more = ai__batch_submit_some(b, &from, &e)) < 0) rc = TLD_FAIL;
+    return ai__batch_end(rc, &e);
+}
+
+/* Fetch the answers of chunk k, when it has ended. */
+static int ai__batch_fetch(ai_batch *b, int k, ai__err *e) {
+    ai__cloud c;
+    ai__batch_state s = {0};
+    if (ai__batch_cloud_of(b, k, &c, e) != TLD_OK) return TLD_FAIL;
+    if (c.p->batch->state(&c, b->c[k].id, &s, e) != TLD_OK) {
+        if (e->retry >= 0 || (double)((int64_t)time(NULL) - b->c[k].at) <= c.p->batch->keep) return ai__batch_says(&c, e);
+        s.gone = 1;
+    }
+    if (s.gone) return ai__batch_finish(b, k, "the provider no longer has the answer; the request was charged for, unless it failed", e);
+    if (!s.ended) return TLD_OK;
+    ai__batch_taker t = {.b = b, .k = k, .c = &c};
+    int rc = c.p->batch->results(&c, b->c[k].id, ai__batch_take, &t, e);
+    if (t.failed) {
+        *e = t.e;
+        return TLD_FAIL;
+    }
+    if (rc != TLD_OK) return ai__batch_says(&c, e);
+    return ai__batch_finish(b, k, "the batch ended without an answer to this request that can be read; it may be charged for", e);
+}
+
+/* Ask once about everything that is under way. The first failure is in *e, and the others go on. */
+static int ai__batch_collect(ai_batch *b, ai__err *e) {
+    int rc = TLD_OK;
+    for (int k = 0; k < b->nc && !b->broken; k++) {
+        ai__err x = {0};
+        int one = TLD_OK;
+        if (b->c[k].over) continue;
+        if (!b->c[k].id[0]) one = ai__batch_settle(b, k, &x);
+        if (one == TLD_OK && !b->c[k].over && b->c[k].id[0]) one = ai__batch_fetch(b, k, &x);
+        if (one != TLD_OK && (rc == TLD_OK || (e->retry >= 0 && x.retry < 0))) *e = x;
+        if (one != TLD_OK) rc = one;
+    }
+    return rc;
+}
+
+static ai_batch_counts ai__batch_count(const ai_batch *b) {
+    ai_batch_counts n = {0};
+    if (!b) return n;
+    for (int i = 0; i < b->n; i++) {
+        const ai__bentry *x = &b->e[i];
+        if (x->at == AI__B_QUEUED) n.queued++;
+        else if (x->at == AI__B_SENT) ++*(b->c[x->chunk].id[0] ? &n.sent : &n.unknown);
+        else ++*(x->failed ? &n.failed : &n.done);
+    }
+    n.total = b->n;
+    if (!b->unpriced) n.cost = AI_F(b->cost);
+    return n;
+}
+
+int ai_batch_collect(ai_batch *b, ai_batch_counts *n) {
+    ai__err e = {0};
+    int rc = ai__batch_begin(b, "ai_batch_collect", &e);
+    if (rc == TLD_OK) rc = ai__batch_collect(b, &e);
+    if (n) *n = ai__batch_count(b);
+    return ai__batch_end(rc, &e);
+}
+
+int ai_batch_wait(ai_batch *b, double seconds, ai_batch_counts *n) {
+    ai__err e = {0};
+    ai_batch_counts c = {0};
+    double end = ai__cloud_now() + (seconds > 0 ? seconds : 0), pause = 1;
+    int rc = ai__batch_begin(b, "ai_batch_wait", &e);
+    while (rc == TLD_OK) {
+        e = (ai__err){0};
+        int asked = ai__batch_collect(b, &e);
+        c = ai__batch_count(b);
+        /* a network that fails may come back; a refused key or a full disk does not get better by waiting */
+        if (asked != TLD_OK && (e.retry < 0 || (e.status != AI_ENOSERVER && e.status != AI_ELIMIT && e.status != AI_EHTTP))) rc = asked;
+        else if (!c.sent && !c.unknown && c.queued)
+            rc = ai__err_set(&e, AI_EARG, "%d requests in %.200s are queued and not sent: ai_batch_submit sends them", c.queued, b->path);
+        if (rc != TLD_OK || (!c.sent && !c.unknown)) break;
+        double left = end - ai__cloud_now();
+        if (left <= 0) {
+            if (asked == TLD_OK)
+                ai__err_set(&e, AI_EHTTP, "%d requests in %.200s have no answer after %.0f s; the work goes on", c.sent + c.unknown, b->path,
+                            seconds > 0 ? seconds : 0);
+            rc = TLD_FAIL;
+            break;
+        }
+        ai__cloud_sleep(TLD_MIN(pause, left));
+        pause = TLD_MIN(2 * pause, 60);
+    }
+    if (n) *n = ai__batch_count(b);
+    return ai__batch_end(rc, &e);
+}
+
+/* Entry i, which has ended, or NULL with *e. */
+static ai__bentry *ai__batch_ended(ai_batch *b, int i, const char *what, ai__err *e) {
+    static const char *const at[] = {"it is queued", "it is at the provider"};
+    if (ai__batch_begin(b, what, e) != TLD_OK) return NULL;
+    if (i >= 0 && i < b->n && b->e[i].at == AI__B_OVER) return &b->e[i];
+    if (i < 0 || i >= b->n) ai__err_set(e, AI_EARG, "%s: no request %d, there are %d", what, i, b->n);
+    else ai__err_set(e, AI_EARG, "%s: request %d has no answer yet: %s", what, i, at[b->e[i].at]);
+    return NULL;
+}
+
+const char *ai_batch_get(ai_batch *b, int i) {
+    ai__err e = {0};
+    const char *text = NULL;
+    const ai__bentry *x = ai__batch_ended(b, i, "ai_batch_get", &e);
+    if (!x) return ai__batch_end(TLD_FAIL, &e), NULL;
+    return ai__ask_read(&x->ask, x->reply, x->replay, NULL, NULL, &text) == TLD_OK ? text : NULL;
+}
+
+int ai__batch_get_fill(ai_batch *b, int i, void *out, const ai_type *t) {
+    ai__err e = {0};
+    if (!out || !t) return ai__set_error(AI_EARG, "ai_batch_get_fill: NULL argument"), TLD_FAIL;
+    memset(out, 0, t->size);
+    const ai__bentry *x = ai__batch_ended(b, i, "ai_batch_get_fill", &e);
+    if (x && (!x->type || strcmp(x->type, t->name))) {
+        ai__err_set(&e, AI_EARG, "ai_batch_get_fill: request %d asked for %.60s, not for %.60s", i, x->type ? x->type : "text", t->name);
+        x = NULL;
+    }
+    return x ? ai__ask_read(&x->ask, x->reply, x->replay, t, out, NULL) : ai__batch_end(TLD_FAIL, &e);
+}
+
+int ai_batch_again(ai_batch *b, int i) {
+    ai__err e = {0};
+    ai__bentry *x = ai__batch_ended(b, i, "ai_batch_again", &e);
+    if (!x) return ai__batch_end(TLD_FAIL, &e);
+    /* an answer is in the cache as base#n, and the next one must not take its place */
+    int n = x->n, had = !x->failed, rc = TLD_OK;
+    ai__bentry *h = ai__batch_head(b, x->ask.base);
+    if (had) n = h->top + 1;
+    while (had && rc == TLD_OK) {
+        char *s = NULL;
+        had = ai__ask_cached(&x->ask, n, &s);
+        free(s);
+        if (had < 0) rc = ai__batch_hook(&e);
+        else n += had;
+    }
+    if (rc == TLD_OK) {
+        tld_json_obj *l = NULL;
+        char key[48];
+        snprintf(key, sizeof key, "%s#%d", x->ask.base, n);
+        int bad = ai__cj_put(&l, TLD_JSTR("t", "again")) || ai__cj_put(&l, TLD_JINT("i", i)) || ai__cj_put(&l, TLD_JSTR("key", key));
+        rc = ai__batch_write(b, l, bad, NULL, 0, 0, &e);
+    }
+    if (rc == TLD_OK) {
+        x->n = n;
+        h->top = TLD_MAX(h->top, n);
+        x->at = AI__B_QUEUED;
+        free(x->reply);
+        x->reply = NULL;
+    }
+    return ai__batch_end(rc, &e);
+}
+
+int ai_batch_cancel(ai_batch *b) {
+    ai__err e = {0};
+    int rc = ai__batch_begin(b, "ai_batch_cancel", &e), begun = rc == TLD_OK;
+    for (int k = 0; begun && k < b->nc; k++) {
+        ai__cloud c;
+        ai__batch_state s = {0};
+        ai__err x = {0};
+        int one = TLD_OK;
+        if (b->c[k].over) continue;
+        if (!b->c[k].id[0]) one = ai__batch_settle(b, k, &x);
+        if (one == TLD_OK && !b->c[k].over && !b->c[k].id[0])
+            one = ai__err_set(&x, AI_EARG, "%d requests cannot be cancelled yet: it is not known whether the provider has them", b->c[k].n);
+        if (one == TLD_OK && !b->c[k].over && (one = ai__batch_cloud_of(b, k, &c, &x)) == TLD_OK &&
+            ((one = c.p->batch->state(&c, b->c[k].id, &s, &x)) != TLD_OK ||
+             (!s.ended && (one = c.p->batch->cancel(&c, b->c[k].id, &x)) != TLD_OK)))
+            ai__batch_says(&c, &x);
+        if (one != TLD_OK) {
+            if (rc == TLD_OK) e = x;
+            rc = one;
+        }
+    }
+    return ai__batch_end(rc, &e);
+}
+
+#undef AI__BATCH_ITEM
+#undef AI__BATCH_LINE
+#undef AI__BATCH_SETTLED
 #undef AI__HTTP_IDLE
 #undef AI__HTTP_MAX
 #undef AI__HTTP_MAX_ERROR

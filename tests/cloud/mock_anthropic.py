@@ -32,10 +32,28 @@ What it answers is decided by marks in the last user text, "[mark]" or "[mark va
     [hang] [stall]                      no reply; no more after the first event
     [redirect] [echo-key] [html]        a 302; an error that repeats the key; an error that is no JSON
 
+It has the Message Batches too. Results come in another order than the requests, are made when the
+batch is, and are there once it has ended. The list has pages of 5, whatever the limit asked for.
+Marks in any request of a batch, about the batch:
+
+    [slow S]                            it is in progress for S seconds (default 0)
+    [made S]                            it says it was created S seconds later than it was (-S: earlier)
+    [drop] [late-500] [no-id]           it is made, and then: no reply and the connection ends; a 500; a
+                                        reply without an id
+    [lost] [create-fail STATUS N]       it is not made: the connection ends; the first N times that status
+    [stuck]                             it is made and the reply never comes
+    [archived]                          it ended and its results are gone
+    [short N]                           the connection ends after N lines of the results, the first time
+
+and about the request itself: [errored TYPE] [expired] [canceled], [begun] (a cancellation comes too late for it),
+[none] (no result), [nul] (a result with U+0000). A request that the Messages API refuses is an errored
+result, as its documentation says.
+
 LOG gets a line of JSON per request: {"method","path","key","version","body","status"}, where "key"
-says whether it was the right one. The key itself is not written anywhere.
+says whether it was the right one, and "made" with its id when it made a batch. The key itself is not
+written anywhere.
 """
-import base64, hashlib, json, os, re, socket, ssl, sys, threading, time
+import base64, datetime, hashlib, json, os, re, socket, ssl, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, log_path, KEY = int(sys.argv[1]), sys.argv[2], os.environ["MOCK_KEY"]
@@ -49,6 +67,7 @@ written = {}      # call id -> the whole content it was part of
 prefixes = {}     # hash of a prefix -> its tokens: the simulated prompt cache
 fails = {}        # text -> how many requests failed
 misfits = {}
+batches = []      # the newest last
 
 
 class Bad(Exception):
@@ -345,6 +364,105 @@ def reply(body, marks, text):
     return content, stop, details
 
 
+def marks_of(body):
+    """The marks in the last user text, and that text."""
+    text = ""
+    for m in body["messages"]:
+        for b in m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]:
+            if m["role"] == "user" and b["type"] == "text":
+                text = b["text"]
+    return {m.group(1): m.group(2) for m in re.finditer(r"\[([a-z0-9-]+)(?: ([^\]]*))?\]", text)}, text
+
+
+def message(body, marks, text):
+    """The complete reply to a request."""
+    content, stop, details = reply(body, marks, text)
+    u = usage(body)
+    u["output_tokens"] = len(canon(content)) // 4 + 1
+    if "usage" in marks:
+        i, o, r, w5, w1 = map(int, marks["usage"].split())
+        u.update(input_tokens=i, output_tokens=o, cache_read_input_tokens=r, cache_creation_input_tokens=w5 + w1,
+                 cache_creation={"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1})
+    if "geo" in marks:
+        u["inference_geo"] = marks["geo"]
+    for b in content:
+        if b["type"] == "tool_use":
+            written[b["id"]] = content
+    return {"id": "msg_mock", "type": "message", "role": "assistant", "model": body["model"], "content": content,
+            "stop_reason": stop, "stop_sequence": None, "stop_details": details, "usage": u}
+
+
+def shape(type, msg):
+    return {"type": "error", "error": {"type": type, "message": msg}, "request_id": None}
+
+
+class Batch:
+    def __init__(self, body):
+        only(body, "", "requests")
+        need(isinstance(body.get("requests"), list) and body["requests"], "requests: List should have at least 1 item")
+        need(len(body["requests"]) <= 100000, "requests: List should have at most 100000 items")
+        ids = set()
+        self.marks, self.results, self.cancelled = {}, [], None
+        for i, r in enumerate(body["requests"]):
+            w = "requests.%d" % i
+            only(r, w, "custom_id", "params")
+            need(isinstance(r.get("custom_id"), str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", r["custom_id"]), w + ".custom_id: String should match pattern")
+            need(r["custom_id"] not in ids, w + ".custom_id: must be unique")
+            ids.add(r["custom_id"])
+            need(isinstance(r.get("params"), dict), w + ".params: Field required")
+            marks, msg = {}, None
+            try:
+                check(r["params"])
+                need("stream" not in r["params"] or not r["params"]["stream"], "stream: not supported in a batch")
+                marks, text = marks_of(r["params"])
+                msg = message(r["params"], marks, text)
+                msg["usage"]["service_tier"] = "batch"
+                res = {"type": "succeeded", "message": msg}
+            except Bad as e:
+                res = {"type": "errored", "error": shape(e.type, e.msg)}
+            if "errored" in marks:
+                res = {"type": "errored", "error": shape(marks["errored"] or "api_error", "It went wrong")}
+            for k in ("expired", "canceled"):
+                if k in marks:
+                    res = {"type": k}
+            if "nul" in marks:
+                msg["content"][0]["text"] = "a\0b"
+            self.marks.update(marks)
+            self.results.append((r["custom_id"], res, marks))
+
+    def start(self):
+        self.at = time.time()
+        self.id = "msgbatch_" + sha(str(self.at), str(len(batches)))[:24]
+        batches.append(self)
+
+    def ended(self):
+        return self.cancelled is not None or time.time() >= self.at + float(self.marks.get("slow") or 0)
+
+    def lines(self):
+        out = []
+        for cid, res, marks in self.results:
+            if self.cancelled and "begun" not in marks:
+                res = {"type": "canceled"}
+            if "none" not in marks:
+                out.append({"custom_id": cid, "result": res})
+        return out[1::2] + out[0::2][::-1]      # not the order of the requests
+
+    def show(self):
+        iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        at, end = self.at + float(self.marks.get("made") or 0), self.ended()
+        n = dict.fromkeys(("processing", "succeeded", "errored", "canceled", "expired"), 0)
+        if end:
+            for r in self.lines():
+                n[r["result"]["type"]] += 1
+            n["errored"] += len(self.results) - sum(n.values())
+        else:
+            n["processing"] = len(self.results)
+        return {"id": self.id, "type": "message_batch", "processing_status": "ended" if end else "in_progress", "request_counts": n,
+                "created_at": iso(at), "expires_at": iso(at + 86400), "ended_at": iso(at) if end else None,
+                "archived_at": iso(at) if end and "archived" in self.marks else None, "cancel_initiated_at": self.cancelled and iso(self.cancelled),
+                "results_url": "http://203.0.113.1/never-ask-here" if end else None}
+
+
 def pieces(s, n=7):
     return [s[i:i + n] for i in range(0, len(s), n)] or [""]
 
@@ -398,10 +516,16 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def note(self, body, status):
+    def note(self, body, status, **more):
         with lock, open(log_path, "a") as f:
             f.write(json.dumps({"method": self.command, "path": self.path, "key": self.headers.get("x-api-key") == KEY,
-                                "version": self.headers.get("anthropic-version"), "body": body, "status": status}) + "\n")
+                                "version": self.headers.get("anthropic-version"), "body": body, "status": status, **more}) + "\n")
+
+    def admit(self):
+        need(self.headers.get("x-api-key"), "x-api-key header is required", status=401, type="authentication_error")
+        need(self.headers.get("x-api-key") == KEY, "invalid x-api-key", status=401, type="authentication_error")
+        need(self.headers.get("anthropic-version"), "anthropic-version: header is required")
+        need(self.headers.get("anthropic-version") == VERSION, "anthropic-version: not a version this mock has")
 
     def send(self, status, data, headers=(), type="application/json"):
         raw = data if isinstance(data, bytes) else json.dumps(data).encode()
@@ -420,32 +544,106 @@ class H(BaseHTTPRequestHandler):
             err["details"] = {"error_code": e.details}
         self.send(e.status, {"type": "error", "error": err, "request_id": "req_mock%d" % e.status}, headers)
 
+    def batch(self, rest):
+        """The batch that the path names."""
+        with lock:
+            found = [b for b in batches if rest == b.id]
+        need(found, "Message batch not found", status=404, type="not_found_error")
+        return found[0]
+
     def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        try:
+            self.admit()
+            need(url.path.startswith("/v1/messages/batches"), "Not Found", status=404, type="not_found_error")
+            rest = url.path[len("/v1/messages/batches"):].strip("/").split("/")
+            if rest == [""]:
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+                only(q, "", "limit", "after_id", "before_id")
+                need(1 <= int(q.get("limit", "20")) <= 1000, "limit: Input should be between 1 and 1000")
+                with lock:
+                    l = batches[::-1]
+                if "after_id" in q:
+                    at = [i for i, b in enumerate(l) if b.id == q["after_id"]]
+                    need(at, "after_id: not found")
+                    l = l[at[0] + 1:]
+                n = min(5, int(q.get("limit", "20")))
+                page = [b.show() for b in l[:n]]
+                out = {"data": page, "has_more": len(l) > n, "first_id": page[0]["id"] if page else None, "last_id": page[-1]["id"] if page else None}
+            elif len(rest) == 1:
+                out = self.batch(rest[0]).show()
+            else:
+                b = self.batch(rest[0])
+                need(rest[1:] == ["results"], "Not Found", status=404, type="not_found_error")
+                need(b.ended(), "the batch has not ended")
+                need("archived" not in b.marks, "the results are no longer available", status=404, type="not_found_error")
+                lines = [(json.dumps(x, ensure_ascii=False) + "\n").encode() for x in b.lines()]
+                self.note("", 200)
+                self.send_response_only(200)
+                self.send_header("Content-Type", "application/x-jsonl")
+                self.send_header("Content-Length", str(sum(map(len, lines))))
+                self.end_headers()
+                if "short" in b.marks:
+                    self.wfile.write(b"".join(lines[:int(b.marks.pop("short"))]))
+                    self.wfile.flush()
+                    return self.end_now()
+                self.wfile.write(b"".join(lines))
+                return
+        except Bad as e:
+            return self.fail(e, "")
         self.note("", 200)
-        self.send(200, {})
+        self.send(200, out)
+
+    def create(self, raw, body):
+        b = Batch(body)
+        if "create-fail" in b.marks:
+            status, n = (b.marks["create-fail"].split() + ["1000000"])[:2]
+            k = sha(canon([r["params"] for r in body["requests"]]))     # the ids are others each time
+            with lock:
+                fails[k] = now = fails.get(k, 0) + 1
+            if now <= int(n):
+                h = [("retry-after", b.marks["retry-after"])] if "retry-after" in b.marks else []
+                return self.fail(Bad("It went wrong", status=int(status), type={"429": "rate_limit_error", "529": "overloaded_error"}.get(status, "api_error")), raw, h)
+        if "lost" in b.marks:
+            self.note(raw, 0)
+            return self.end_now()
+        with lock:
+            b.start()
+        self.note(raw, 200, made=b.id)
+        if "drop" in b.marks:
+            return self.end_now()
+        if "stuck" in b.marks:
+            return self.gone(30)
+        if "late-500" in b.marks:
+            return self.send(500, shape("api_error", "Internal server error"))
+        out = b.show()
+        if "no-id" in b.marks:
+            del out["id"]
+        self.send(200, dict(out, processing_status="in_progress"))
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         try:
-            need(self.headers.get("x-api-key"), "x-api-key header is required", status=401, type="authentication_error")
-            need(self.headers.get("x-api-key") == KEY, "invalid x-api-key", status=401, type="authentication_error")
-            need(self.headers.get("anthropic-version"), "anthropic-version: header is required")
-            need(self.headers.get("anthropic-version") == VERSION, "anthropic-version: not a version this mock has")
+            self.admit()
+            m = re.fullmatch("/v1/messages/batches/([^/]+)/cancel", self.path)
+            if m:
+                b = self.batch(m.group(1))
+                need(not b.ended(), "the batch has ended already")
+                b.cancelled = time.time()
+                self.note(raw, 200)
+                return self.send(200, dict(b.show(), processing_status="canceling"))
             need(self.headers.get("content-type", "").startswith("application/json"), "content-type must be application/json")
-            need(self.path == "/v1/messages", "Not Found", status=404, type="not_found_error")
+            need(self.path in ("/v1/messages", "/v1/messages/batches"), "Not Found", status=404, type="not_found_error")
             try:
                 body = json.loads(raw)
             except ValueError:
                 raise Bad("The request body is not valid JSON")
+            if self.path.endswith("/batches"):
+                return self.create(raw, body)
             check(body)
         except Bad as e:
             return self.fail(e, raw)
-        text = ""
-        for m in body["messages"]:
-            for b in m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]:
-                if m["role"] == "user" and b["type"] == "text":
-                    text = b["text"]
-        marks = {m.group(1): m.group(2) for m in re.finditer(r"\[([a-z-]+)(?: ([^\]]*))?\]", text)}
+        marks, text = marks_of(body)
         if "fail" in marks:
             status, n = (marks["fail"].split() + ["1000000"])[:2]
             with lock:
@@ -470,20 +668,7 @@ class H(BaseHTTPRequestHandler):
             self.note(raw, 0)
             self.gone(30)
             return
-        content, stop, details = reply(body, marks, text)
-        u = usage(body)
-        u["output_tokens"] = len(canon(content)) // 4 + 1
-        if "usage" in marks:
-            i, o, r, w5, w1 = map(int, marks["usage"].split())
-            u.update(input_tokens=i, output_tokens=o, cache_read_input_tokens=r, cache_creation_input_tokens=w5 + w1,
-                     cache_creation={"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1})
-        if "geo" in marks:
-            u["inference_geo"] = marks["geo"]
-        for b in content:
-            if b["type"] == "tool_use":
-                written[b["id"]] = content
-        msg = {"id": "msg_mock", "type": "message", "role": "assistant", "model": body["model"], "content": content,
-               "stop_reason": stop, "stop_sequence": None, "stop_details": details, "usage": u}
+        msg = message(body, marks, text)
         self.note(raw, 200)
         if not body.get("stream"):
             return self.send(200, msg)

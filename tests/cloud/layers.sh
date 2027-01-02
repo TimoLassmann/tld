@@ -6,7 +6,7 @@ set -u
 T=$(mktemp -d "${TMPDIR:-/tmp}/cloud-layers.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 fail=0
-WORDS='anthropic|claude|x-api-key|api\.openai|tool_use|tool_result|input_schema|max_tokens|cache_control|ephemeral|stop_reason|stop_sequence|stop_details|message_(start|delta|stop)|content_block|output_config|redacted_thinking|_input_tokens|/v1/messages'
+WORDS='anthropic|claude|x-api-key|api\.openai|tool_use|tool_result|input_schema|max_tokens|cache_control|ephemeral|stop_reason|stop_sequence|stop_details|message_(start|delta|stop)|content_block|output_config|redacted_thinking|_input_tokens|/v1/messages|custom_id|msgbatch|message_batch|processing_status|in_progress|request_counts|results_url'
 strip() { # without comments, each line with its number
     awk '{ line = $0; out = ""
            while (length(line)) {

@@ -32,6 +32,7 @@ trap cleanup EXIT INT TERM
 
 rm -rf "$W"
 mkdir -p "$W"
+W=$(cd "$W" && pwd)       # the examples run there, and may leave files
 "$TLDDOC" --examples "$W" "$SRC" >/dev/null || exit 1
 
 F="$CFLAGS -std=c11 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-but-set-variable \
@@ -99,7 +100,7 @@ for f in "$W/$stem"-*.c; do
                 echo "FAIL  $what: does not compile ($f)"
                 sed 's/^/      /' "${f%.c}.err" | head -20
                 fail=$((fail + 1))
-        elif ! "${f%.c}" >"${f%.c}.out" 2>&1; then
+        elif ! (cd "$W" && exec "${f%.c}") >"${f%.c}.out" 2>&1; then
                 echo "FAIL  $what: the program failed or crashed ($f)"
                 sed 's/^/      /' "${f%.c}.out" | head -20
                 fail=$((fail + 1))

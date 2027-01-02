@@ -1,5 +1,5 @@
 /* tests/cloud/cloud.c [GROUP...] - tld_cloud.h: requests, replies and streams of the Anthropic
- * provider, HTTP, keys and prices.
+ * provider, HTTP, keys, prices and batches (batch.h).
  *
  * The groups of the first list call the layers directly and need no server. The others need
  * tests/cloud/mock_anthropic.py, which checks each request as strictly as the documentation
@@ -10,16 +10,41 @@
 #define TLD_IMPLEMENTATION
 #include "tld_cloud.h"
 #include <curl/curl.h>
+#include <fcntl.h>
+#include <unistd.h>
+/* Die at the n-th third of a write to the batch file: before it, after half of it, after all of it; or at the
+ * n-th half of a request: before it, after its reply. Or let writes fail from the n-th on. */
+static int kill_writes, kill_requests, fail_writes;
+static ssize_t half_write(int fd, const void *p, size_t n) {
+    if (kill_writes && (kill_writes -= 3) <= 0) {
+        if (kill_writes > -2 && write(fd, p, kill_writes ? n / 2 : n) < 0) _exit(8);
+        _exit(7);
+    }
+    if (fail_writes && !--fail_writes) {
+        fail_writes = 1;
+        ssize_t part = write(fd, p, n / 2); /* as on a disk that is full */
+        if (part > 0 && n > 1) return part;
+        errno = ENOSPC;
+        return -1;
+    }
+    return write(fd, p, n);
+}
 /* CLOUD_CA: a file of certificates to trust, which the library has no setting for. */
 static CURLcode perform(CURL *h) {
     const char *ca = getenv("CLOUD_CA");
     if (ca) curl_easy_setopt(h, CURLOPT_CAINFO, ca);
+    if (kill_requests && (kill_requests -= 2) <= 0) {
+        if (!kill_requests) curl_easy_perform(h);
+        _exit(7);
+    }
     return curl_easy_perform(h);
 }
 #define curl_easy_perform(h) perform(h)
+#define write(fd, p, n) half_write(fd, p, n)
 #define TLD_CLOUD_IMPLEMENTATION
 #include "tld_cloud.h"
 #undef curl_easy_perform
+#undef write
 #include "test.h"
 #include "../ai/status_name.h"
 #include <sys/stat.h>
@@ -800,7 +825,7 @@ static void g_tls(void) { /* CLOUD_TLS: the mock with a certificate that nobody 
     expect(ai_cloud_use("anthropic", &(ai_cloud_config){.base_url = url}) == TLD_OK, "https on this machine");
     double t0 = ai__cloud_now();
     expect(failed(ASK("Hi"), AI_ENOSERVER, "") && has(ai_error(), "no connection"), "a certificate that nobody vouches for: %s", ai_error());
-    expect(ai__cloud_now() - t0 < 0.4, "is not tried again");
+    expect(ai__cloud_now() - t0 < 1.1, "is not tried again"); /* which would wait for 1.125 s at least */
 }
 
 static void g_tls_known(void) {
@@ -893,19 +918,25 @@ static void g_changes(void) {
     expect(mixed == 20, "settings, keys and prices that change while requests run: %d of 20", mixed);
 }
 
+#include "batch.h"
+
 static const struct { const char *name; void (*fn)(void); int mock, db; } groups[] = {
     {"prices", g_prices, 0, 0}, {"sse", g_sse, 0, 0}, {"urls", g_urls, 0, 0}, {"request", g_request, 0, 0}, {"reply", g_reply, 0, 0}, {"events", g_events, 0, 0},
     {"errors", g_errors, 0, 0}, {"keys", g_keys, 0, 0}, {"text", g_text, 1, 0}, {"struct", g_struct, 1, 0}, {"chat", g_chat, 1, 0}, {"stream", g_stream, 1, 0}, {"http", g_http, 1, 0},
     {"tls", g_tls, 1, 0}, {"tls-known", g_tls_known, 1, 0}, {"secret", g_secret, 1, 1}, {"argv", g_argv, 1, 1},
-    {"cache-first", g_cache_first, 1, 1}, {"cache-again", g_cache_again, 1, 1}, {"threads", g_threads, 1, 0}, {"changes", g_changes, 1, 0}};
+    {"cache-first", g_cache_first, 1, 1}, {"cache-again", g_cache_again, 1, 1}, {"threads", g_threads, 1, 0}, {"changes", g_changes, 1, 0},
+    {"batch-file", g_batch_file, 0, 0}, {"batch-args", g_batch_args, 0, 0}, {"batch", g_batch, 1, 0}, {"batch-mixed", g_batch_mixed, 1, 0}, {"batch-cancel", g_batch_cancel, 1, 0},
+    {"batch-lost", g_batch_lost, 1, 0}, {"batch-killed", g_batch_killed, 1, 0}, {"batch-race", g_batch_race, 1, 0}, {"batch-threads", g_batch_threads, 1, 0},
+    {"batch-io", g_batch_io, 1, 0}, {"batch-split", g_batch_split, 1, 0}};
 #define NGROUPS (int)(sizeof groups / sizeof *groups)
 
 int main(int argc, char **argv) {
     test_init_keep(&argc, argv, "[GROUP...]",
                    "tld_cloud.h with fake keys: the layers directly (prices sse urls request reply events\n"
-                   "errors keys, the default), and against tests/cloud/mock_anthropic.py at CLOUD_MOCK\n"
+                   "errors keys batch-file batch-args, the default), and against tests/cloud/mock_anthropic.py at CLOUD_MOCK\n"
                    "(text struct chat stream http tls tls-known secret argv cache-first cache-again\n"
-                   "threads changes; run.sh starts it).\n"
+                   "threads changes, and batch batch-mixed -cancel -lost -killed -race -threads -io\n"
+                   "-split; run.sh starts it).\n"
                    "Example: cloud-test prices keys");
     mock = getenv("CLOUD_MOCK");
     log_path = getenv("CLOUD_LOG") ? getenv("CLOUD_LOG") : "/dev/null";

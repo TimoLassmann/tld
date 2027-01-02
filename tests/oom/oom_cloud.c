@@ -2,6 +2,7 @@
  * the Messages API: run it through tests/cloud/run.sh oom. What libcurl allocates itself is
  * not counted and does not fail. */
 #include "oom.h"
+#include <unistd.h>
 #define TLD_IMPLEMENTATION
 #define TLD_CLOUD_IMPLEMENTATION
 #include "tld_cloud.h"
@@ -97,6 +98,40 @@ static int sc_settings(void)
         return done(ok);
 }
 
+static char batch_path[300];
+static int ended(ai_batch *b, int queued, int sent, int over) /* without waiting */
+{
+        ai_batch_counts c;
+        return ai_batch_collect(b, &c) == TLD_OK && c.queued == queued && c.sent + c.unknown == sent && c.done + c.failed == over;
+}
+static int sc_batch(void)
+{
+        struct issue s;
+        unlink(batch_path);
+        ai_batch *b = ai_batch_open(batch_path);
+        int ok = ai_batch_text(b, AI_OPTS(OPUS, .system = "Be brief.", .think = "high", .prompt_cache = "1h"), "Hi [think] [usage 9 9 9 9 9]") == 0 &&
+                 ai_batch_fill(b, AI_OPTS(OPUS), issue, "Read it") == 1 && ai_batch_text(b, AI_OPTS(OPUS), "Hi [expired]") == 2 &&
+                 ai_batch_text(b, AI_OPTS(OPUS), "Hi [errored api_error]") == 3 && ai_batch_submit(b) == TLD_OK && ended(b, 0, 0, 4) &&
+                 ai_batch_get(b, 0) && ai_last()->thinking && ai_batch_get_fill(b, 1, &s, issue) == TLD_FAIL && ai_status() == AI_ESCHEMA;
+        ai_batch_close(b);
+        /* and from the file */
+        b = ok ? ai_batch_open(batch_path) : NULL;
+        ok = b && ai_batch_text(b, AI_OPTS(OPUS), "Hi [expired]") == 2 && ai_batch_again(b, 2) == TLD_OK && ai_batch_again(b, 0) == TLD_OK &&
+             ai_batch_submit(b) == TLD_OK && ai_batch_cancel(b) == TLD_OK && ended(b, 0, 0, 4) && ai_batch_get(b, 0);
+        ai_batch_close(b);
+        return done(ok);
+}
+static int sc_batch_lost(void) /* the connection ends after the batch was made: it is looked for */
+{
+        unlink(batch_path);
+        ai_batch *b = ai_batch_open(batch_path);
+        int ok = b != NULL;
+        for (int i = 0; i < 5; i++) ok = ok && ai_batch_text(b, AI_OPTS(OPUS), "Lost %d [drop]", i) == i;
+        ok = ok && ai_batch_submit(b) == TLD_FAIL && ai_status() == AI_EHTTP && ended(b, 0, 0, 5) && ai_batch_get(b, 4);
+        ai_batch_close(b);
+        return done(ok);
+}
+
 static const struct oom_scenario scenarios[] = {
         {"text", sc_text, "text, with every option and every kind of block", NULL, 0},
         {"fill", sc_fill, "a struct", NULL, 0},
@@ -106,6 +141,8 @@ static const struct oom_scenario scenarios[] = {
         {"error", sc_error, "an error reply", NULL, 0},
         {"refusal", sc_refusal, "a refusal", NULL, 0},
         {"key", sc_key, "a key from a command", NULL, 0},
+        {"batch", sc_batch, "a batch: results of every kind, read again, sent again", NULL, 17},
+        {"batch-lost", sc_batch_lost, "a batch whose submission was interrupted", NULL, 17},
         {"settings", sc_settings, "ai_price_set and ai_cloud_use", NULL, 0},
 };
 
@@ -116,7 +153,11 @@ int main(int argc, char *argv[])
                 fprintf(stderr, "oom-cloud: run through tests/cloud/run.sh oom (needs the mock server)\n");
                 return 2;
         }
+        const char *tmp = getenv("TMPDIR");
+        snprintf(batch_path, sizeof batch_path, "%s/oom-cloud-%d.batch", tmp && *tmp ? tmp : "/tmp", (int) getpid());
         setenv("ANTHROPIC_API_KEY", "sk-test-THIS-IS-NOT-A-KEY-0123456789", 1);
         if(ai_cloud_use("anthropic", &(ai_cloud_config){.base_url = base}) != TLD_OK) return 2;
-        return oom_main(argc, argv, scenarios, (int) (sizeof scenarios / sizeof scenarios[0]), "tld_cloud.h");
+        int rc = oom_main(argc, argv, scenarios, (int) (sizeof scenarios / sizeof scenarios[0]), "tld_cloud.h");
+        unlink(batch_path);
+        return rc;
 }

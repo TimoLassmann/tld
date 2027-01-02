@@ -4,11 +4,14 @@
  *      handed to on_text make up the text of the reply;
  *   1  a whole native reply. What is made of it goes back into a request unchanged;
  *   2  a neutral request, as another backend's conversation could have it;
- *   3  the body of an error.
+ *   3  the body of an error;
+ *   4  a batch file, and the lines of a batch's results. What can be opened can be opened again and is the
+ *      same, and every request in it has an answer, a failure or a reason why it has neither.
  * A failure always has a status and a message, and nothing is sent anywhere. */
 #define TLD_IMPLEMENTATION
 #define TLD_CLOUD_IMPLEMENTATION
 #include "tld_cloud.h"
+#include <unistd.h>
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
         (void)argc; (void)argv;
@@ -106,9 +109,44 @@ static struct got stream(const uint8_t *d, size_t n, size_t cut) {
         tld_json_obj_free(st.native);
         return g;
 }
+static int line_seen(void *arg, const char *id, int kind, const tld_json_obj *native) {
+        if (!id || kind < 0 || kind > 3 || !native) abort();
+        ++*(int *)arg;
+        return 0;
+}
+static void batch_lines(const char *s, size_t n) {
+        int seen = 0;
+        ai__an_lines l = {.fn = line_seen, .arg = &seen};
+        for (const char *end = s + n, *nl; s < end; s = nl + 1) {
+                if (!(nl = memchr(s, '\n', (size_t)(end - s)))) break;
+                if (ai__an_batch_line(&l, s, (size_t)(nl - s))) abort();
+        }
+}
+static void batch_file(const char *s, size_t n) {
+        static char path[64];
+        static const char head[] = "{\"t\":\"open\",\"v\":1}\n";
+        ai_batch_counts c[2];
+        if (!path[0]) snprintf(path, sizeof path, "/tmp/fuzz-cloud-%d.batch", (int)getpid());
+        FILE *f = fopen(path, "wb");
+        if (!f || fputs(head, f) < 0 || fwrite(s, 1, n, f) != n || fclose(f)) abort();
+        for (int k = 0; k < 2; k++) {
+                ai_batch *b = ai_batch_open(path);
+                if (!b) {
+                        if (k || ai_status() != AI_EPARSE || !*ai_error()) abort();
+                        break;
+                }
+                c[k] = ai__batch_count(b);
+                if (c[k].queued + c[k].sent + c[k].unknown + c[k].done + c[k].failed != c[k].total || (c[k].cost.set && !(c[k].cost.v >= 0))) abort();
+                for (int i = 0; i < c[k].total; i++)
+                        if (!ai_batch_get(b, i) == !ai_status()) abort();
+                ai_batch_close(b);
+                if (k && (c[0].total != c[1].total || c[0].queued != c[1].queued || c[0].done != c[1].done || c[0].unknown != c[1].unknown)) abort();
+        }
+        unlink(path);
+}
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         if (n < 2) return 0;
-        int mode = d[0] & 3;
+        int mode = d[0] & 4 ? 4 : d[0] & 3;
         size_t cut = d[1] ? d[1] : 1;
         d += 2; n -= 2;
         if (mode == 0) {
@@ -124,7 +162,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         memcpy(s, d, n); s[n] = 0;
         ai__err e = {0};
         tld_json_obj *o = NULL, *out = NULL;
-        if (mode == 3) {
+        if (mode == 4) {
+                batch_lines(s, n);
+                batch_file(s, n);
+        } else if (mode == 3) {
                 static const int st[] = {0, 400, 401, 402, 403, 404, 413, 429, 500, 529};
                 P->error(st[cut % 10], s, &e);
                 if (e.status <= 0 || !e.msg[0]) abort();

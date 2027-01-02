@@ -17,7 +17,11 @@ function(cloud_program name)
 endfunction()
 
 cloud_program(cloud-test cloud/cloud.c)
+# the same with small limits for a batch, to see what is split
+cloud_program(cloud-test-small cloud/cloud.c)
+target_compile_definitions(cloud-test-small PRIVATE AI__AN_BATCH_REQUESTS=3 AI__AN_BATCH_BYTES=3000)
 cloud_program(cloud-example ${CMAKE_SOURCE_DIR}/examples/cloud.c)
+cloud_program(cloud-example-batch ${CMAKE_SOURCE_DIR}/examples/batch.c)
 cloud_program(oom-cloud oom/oom_cloud.c)
 
 # two translation units: with the build's flags, run, and in strict ISO C with warnings as errors
@@ -46,7 +50,7 @@ endif()
 add_test(NAME cloud-local COMMAND cloud-test)
 set_tests_properties(cloud-local PROPERTIES TIMEOUT 300)
 set(CLOUD_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/cloud/run.sh)
-foreach(group mock cache secret tls example threads oom)
+foreach(group mock cache secret tls example threads batch batch-crash batch-threads oom)
   add_test(NAME cloud-${group}
     COMMAND ${CLOUD_RUN} ${group} $<TARGET_FILE_DIR:cloud-test>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -58,8 +62,11 @@ if(AI_HAVE_TSAN)
   cloud_program(cloud-test-tsan cloud/cloud.c)
   target_compile_options(cloud-test-tsan PRIVATE -fsanitize=thread -g -O1)
   target_link_options(cloud-test-tsan PRIVATE -fsanitize=thread)
-  add_test(NAME cloud-tsan
-    COMMAND ${CLOUD_RUN} threads $<TARGET_FILE_DIR:cloud-test> -tsan
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-  set_tests_properties(cloud-tsan PROPERTIES TIMEOUT 300)
+  foreach(group threads batch-threads)
+    string(REPLACE "threads" "tsan" name ${group})
+    add_test(NAME cloud-${name}
+      COMMAND ${CLOUD_RUN} ${group} $<TARGET_FILE_DIR:cloud-test> -tsan
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(cloud-${name} PROPERTIES TIMEOUT 300)
+  endforeach()
 endif()

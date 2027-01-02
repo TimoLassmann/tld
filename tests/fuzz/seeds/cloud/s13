@@ -1,0 +1,9 @@
+{"t":"add","i":0,"key":"00000000000000aa#1","digest":"backend:anthropic","model":"anthropic/m","endpoint":"/api/chat","request":{"model":"m"}}
+{"t":"add","i":1,"key":"00000000000000aa#2","digest":"backend:anthropic","model":"anthropic/m","endpoint":"/api/chat","type":"fix","request":{"model":"m"}}
+{"t":"add","i":2,"key":"00000000000000ab#1","digest":"backend:anthropic","model":"anthropic/m","endpoint":"/api/chat","reply":{"message":{"content":"x"}},"request":{"model":"m"}}
+{"t":"sending","chunk":"00000000000000c1","provider":"anthropic","base":"https://x","at":1,"until":2,"i":[0,1]}
+{"t":"sent","chunk":"00000000000000c1","id":"b_1"}
+{"t":"result","i":0,"reply":{"message":{"content":"x"},"usage":{"cost_usd":1}}}
+{"t":"result","i":1,"reply":{"error":"no","reason":"argument"},"unpriced":true}
+{"t":"ended","chunk":"00000000000000c1"}
+{"t":"again","i":0,"key":"00000000000000aa#3"}
