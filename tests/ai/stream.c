@@ -580,11 +580,11 @@ static int never(void *arg, const char *piece) {
 
 static void g_request(void) {
     struct got g = {0};
-    expect(AI_ECANCEL == AI_EARG + 1, "API AI_ECANCEL is the last status");
+    expect(AI_ECANCEL == AI_EARG + 1, "API AI_ECANCEL follows AI_EARG");
     expect(offsetof(ai_opts, on_text) > offsetof(ai_opts, max_retries) &&
                offsetof(ai_opts, on_text_arg) == offsetof(ai_opts, on_text) + sizeof(ai_text_fn) &&
-               offsetof(ai_opts, on_text_arg) + sizeof(void *) == sizeof(ai_opts),
-           "API on_text and on_text_arg are the last members of ai_opts");
+               offsetof(ai_opts, on_text_arg) + sizeof(void *) == offsetof(ai_opts, prompt_cache),
+           "API on_text and on_text_arg follow max_retries in ai_opts");
     use_server();
 
     ai_text("Hi");

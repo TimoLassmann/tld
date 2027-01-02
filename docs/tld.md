@@ -25,6 +25,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [Server memory](#sec-server-memory)
 - [Defaults set in code](#sec-defaults-set-in-code)
 - [Without a server](#sec-without-a-server)
+- [Local and other models in one program](#sec-local-and-other-models-in-one-program)
 - [Cloud models](#sec-cloud-models)
 - [Cache and replay](#sec-cache-and-replay)
 - [Human review](#sec-human-review)
@@ -38,9 +39,10 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [hash](#mod-hash): 9 symbols
 - [json](#mod-json): 39 symbols
 - [template](#mod-template): 2 symbols
-- [ai](#mod-ai): 10 symbols
+- [ai](#mod-ai): 14 symbols
 - [ai: options](#mod-ai-options): 7 symbols
 - [ai: program-set defaults](#mod-ai-program-set-defaults): 4 symbols
+- [ai: backends](#mod-ai-backends): 1 symbol
 - [ai: plain calls](#mod-ai-plain-calls): 4 symbols
 - [ai: embeddings](#mod-ai-embeddings): 9 symbols
 - [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm): 12 symbols
@@ -50,7 +52,7 @@ Every public symbol of tld.h is documented below, module by module, with its dec
 - [ai: descriptions built at run time](#mod-ai-descriptions-built-at-run-time): 8 symbols
 - [ai: conversations with tools](#mod-ai-conversations-with-tools): 16 symbols
 - [ai: asking a person](#mod-ai-asking-a-person): 1 symbol
-- [ai: errors and the last call](#mod-ai-errors-and-the-last-call): 4 symbols
+- [ai: errors and the last call](#mod-ai-errors-and-the-last-call): 7 symbols
 - [ai: library memory](#mod-ai-library-memory): 2 symbols
 - [ai: parallel work](#mod-ai-parallel-work): 1 symbol
 - [rng](#mod-rng): 13 symbols
@@ -195,7 +197,8 @@ and tld_thread_group_* calls and tld_logsum_init are thread-safe, except that a 
 or a group is freed when no other thread uses it any more; free every group of a pool
 before the pool. tld_progress and the TLD_START_TIMER timer keep global state.
 Every ai_* function may be called from any thread. Call ai_reset() only when no
-thread still uses returned values. Error text, status and ai_last() are per thread.
+thread still uses returned values. Error text, status and ai_last() are per thread;
+ai_total() is of the whole process.
 
 <a id="sec-environment"></a>
 
@@ -217,7 +220,8 @@ TLD_AI_LLM       default LLM                          default inkling-2-mini:lat
 TLD_AI_DECIDER   default decision model               default autotrust-jev:latest
 TLD_AI_EMBEDDER  default embedding model              default embeddinggemma-2:latest
 TLD_AI_NUM_CTX   context length sent with every LLM and embedding call that does not
-                 set .num_ctx                         default: not sent (server decides)
+                 set .num_ctx                         default: not sent (server decides).
+                 Never sent to a backend (ai_backend)
 TLD_AI_TIMEOUT   seconds per HTTP request             default 300
 TLD_AI_FRESH     1 = ignore the cache                 default 0
 TLD_AI_DB        cache file (JSON lines)              default: no cache; "off" turns
@@ -399,13 +403,41 @@ the cache too, works as with a server.
 .send follows the rules above, but there is no environment variable for it;
 ai_defaults(NULL) goes back to the server.
 
+<a id="sec-local-and-other-models-in-one-program"></a>
+
+## Local and other models in one program
+
+ai_backend("mine", fn, arg) makes fn, an ai_send_fn too, answer for the models named
+"mine/...", in .model or in any model setting. All other models stay where they were, so
+one program can draft with a local model and check with another one:
+
+```c
+const char *draft = ai_text("Summarise:\n%s", "The app crashes on start.");
+if (!draft) return 1;
+const char *better = ai_text_with(AI_OPTS(.model = "mine/large"), "Improve:\n%s", draft);
+```
+
+It needs no Ollama server for its models. Text, structs, conversations with tools,
+streaming, the cache and ai_parallel work alike. ai_backend says what fn gets and returns.
+A backend may have the codes AI_EAUTH, AI_ELIMIT, AI_EREFUSED and AI_ELENGTH too.
+
+Requests to a backend can cost money. ai_last() has the tokens, the part of them that came
+from the provider's prompt cache, and the cost of the last request in dollars, unset when it
+is not known; ai_total() sums up all requests of the process, with the attempts that failed
+or did not fit. A replay from TLD_AI_DB costs 0. ai_fill and ai_chat_run make up to three
+attempts at a reply that fits, each of them paid for (.max_retries sets the number); a
+request that failed is not made again. Conversations ask the provider to keep their
+prompt for 5 minutes, which makes the next turn cheaper; .prompt_cache changes that.
+
 <a id="sec-cloud-models"></a>
 
 ## Cloud models
 
 Opt-in only. A cloud model is one whose /api/tags entry has "remote_host"; it is
-reached through the local server like any other (tld.h does no HTTPS). The defaults
-are local models, so prompts leave the machine only when a cloud model is named in
+reached through the local server like any other (tld.h does no HTTPS). A backend that the
+program registers (ai_backend) may reach one in its own way: tld_cloud.h, a header of
+its own that needs libcurl, does so for Claude models. The defaults
+are local models, so prompts leave the machine only when such a model is named in
 TLD_AI_LLM, TLD_AI_DECIDER, TLD_AI_EMBEDDER or .model. A server that is not signed in answers
 with an HTTP error, which comes back as AI_EHTTP with the server's message.
 
@@ -420,7 +452,8 @@ endpoint, model digest and request body, plus "#n" for the n-th identical reques
 in the process; a rerun therefore replays finished calls in order, and a retry is
 a new call. n advances only when an answer is obtained, so a transient failure
 does not shift the replay. The digest stops an updated model from replaying old
-answers. TLD_AI_FRESH=1 or .fresh = 1 skips the lookup (the answer is still stored).
+answers; for a model of a backend it is "backend:" and the backend's name.
+TLD_AI_FRESH=1 or .fresh = 1 skips the lookup (the answer is still stored).
 
 <a id="sec-human-review"></a>
 
@@ -1503,23 +1536,30 @@ in txt, from {{name}} and {{IF name}}, each mapped to itself.
 
 Local LLMs, decision models and embeddings through the Ollama server on this machine, called as ordinary C functions: text (ai_text), typed structs (AI_STRUCT, ai_fill), decisions (ai_yesno, AI_CHOICE and ai_choose, AI_SCALE and ai_rate) and embeddings (ai_embed), conversations with tools (ai_chat_new). Thread-safe. The top of this file says more under LOCAL MODELS. The module comes in parts, each under its own banner, "---- ai: options ----".
 
-<a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a><a id="AI_ECANCEL"></a>
+<a id="AI_OK"></a><a id="AI_ENOSERVER"></a><a id="AI_EHTTP"></a><a id="AI_EPARSE"></a><a id="AI_ESCHEMA"></a><a id="AI_ENOMODEL"></a><a id="AI_EIO"></a><a id="AI_ENOMEM"></a><a id="AI_EARG"></a><a id="AI_ECANCEL"></a><a id="AI_EAUTH"></a><a id="AI_ELIMIT"></a><a id="AI_EREFUSED"></a><a id="AI_ELENGTH"></a>
 
-### `AI_OK`, `AI_ENOSERVER`, `AI_EHTTP`, `AI_EPARSE`, `AI_ESCHEMA`, `AI_ENOMODEL`, `AI_EIO`, `AI_ENOMEM`, `AI_EARG`, `AI_ECANCEL`
+### `AI_OK`, `AI_ENOSERVER`, `AI_EHTTP`, `AI_EPARSE`, `AI_ESCHEMA`, `AI_ENOMODEL`, `AI_EIO`, `AI_ENOMEM`, `AI_EARG`, `AI_ECANCEL`, `AI_EAUTH`, `AI_ELIMIT`, `AI_EREFUSED`, `AI_ELENGTH`
 
 ```c
 enum {
     AI_OK = 0,
-    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
+    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST, or a backend
+                     could not connect                                          */
     AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status,
                      or ai_config.send gave no answer                           */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
     AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
-    AI_ENOMODEL,  /* the model is not installed on the server                   */
+    AI_ENOMODEL,  /* the model is not installed on the server, or a backend
+                     does not know it                                           */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
     AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
-    AI_ECANCEL    /* ai_opts.on_text returned non-zero                          */
+    AI_ECANCEL,   /* ai_opts.on_text returned non-zero, or a batch was cancelled */
+    /* from a backend only (ai_backend) */
+    AI_EAUTH,     /* no key, or the provider refuses it or the account          */
+    AI_ELIMIT,    /* a rate or spending limit, or the provider is overloaded    */
+    AI_EREFUSED,  /* the model declined to answer                               */
+    AI_ELENGTH    /* the reply was cut off at the output or context limit       */
 };
 ```
 
@@ -1567,7 +1607,8 @@ typedef struct {
     ai_f temperature, top_p, min_p;
     ai_i top_k, seed, num_ctx, num_predict;
     const char *const *stop;      /* NULL-terminated stop sequences */
-    const char *think;            /* "true", "false", "low", "medium", "high" */
+    const char *think;            /* "true", "false", "low", "medium", "high", or another
+                                     level the model has */
     const char *keep_alive;       /* "10m", "0", ... */
     const char *const *images;    /* NULL-terminated image file paths */
     const char *extra_options;    /* raw JSON object merged into "options" */
@@ -1578,6 +1619,9 @@ typedef struct {
     ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */
     ai_text_fn on_text;           /* gets the reply's text in pieces; ignored in ai_defaults */
     void *on_text_arg;            /* passed to on_text, not copied                 */
+    const char *prompt_cache;     /* models of a backend only: keep the prompt at the provider
+                                     for "5m" or "1h"; "off": do not. NULL: "5m" in a
+                                     conversation, "off" in text and struct calls */
 } ai_opts;
 ```
 
@@ -1588,7 +1632,10 @@ use only model, images and fresh. Embeddings use model, dimensions, no_truncate,
 fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
 think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
 conversation (ai_chat_new) uses the fields of text calls except images. on_text works in
-ai_text_with and ai_chat_run only (see STREAMING at the top).
+ai_text_with and ai_chat_run only (see STREAMING at the top). prompt_cache is for the
+models of a backend: a local server and .send keep prompts by themselves,
+charge nothing and are not told. A backend fails a call that sets an option its models
+do not have; it never drops one silently.
 
 <a id="AI_OPTS"></a>
 
@@ -1722,7 +1769,8 @@ typedef struct {
                               stop, think, keep_alive, retries, ...); decisions take only
                               .fresh from it, embeddings .dimensions, .no_truncate, .fresh */
     ai_send_fn send;       /* answers every request in place of the server; NULL: the server
-                              at host. Wins over TLD_AI_HOST; no environment variable */
+                              at host. Wins over TLD_AI_HOST; no environment variable. The
+                              models of a backend (ai_backend) are not its business */
     void *send_arg;        /* passed to send, not copied                                    */
 } ai_config;
 #define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})
@@ -1745,6 +1793,93 @@ Set program-wide defaults: the fields c sets replace the built-in defaults; NULL
 to the built-ins. Each call replaces the previous call's settings; strings and .opts are
 copied, .send_arg is not. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
 http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings.
+
+<a id="mod-ai-backends"></a>
+
+## ai: backends
+
+<a id="ai_backend"></a>
+
+### `ai_backend`
+
+```c
+int ai_backend(const char *name, ai_send_fn send, void *arg);
+```
+
+Let send answer the requests for every model called "name/...", beside the local models: the
+part of a model's name up to the first '/' chooses who answers. A model whose prefix is not
+registered goes where it always went, to .send or the server.
+
+```c
+static char *copy(const char *s) {
+    char *c = malloc(strlen(s) + 1);
+    return c ? strcpy(c, s) : NULL;
+}
+static int mine(void *arg, const char *method, const char *path, const char *body,
+                double timeout, ai_text_fn emit, void *emit_arg, int *status, char **reply) {
+    (void)arg, (void)method, (void)path, (void)body, (void)timeout, (void)emit, (void)emit_arg;
+    *status = 200;
+    *reply = copy("{\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},"
+                  "\"usage\":{\"cost_usd\":0.01}}");
+    return *reply ? 0 : 1;
+}
+static void two_models(void) {
+    if (ai_backend("mine", mine, NULL) != TLD_OK) return;
+    const char *a = ai_text("Say hello");                              // the local server
+    const char *b = ai_text_with(AI_OPTS(.model = "mine/large"), "Say hello");    // mine()
+    if (a && b && ai_last()->cost.set) printf("%s %s $%.4f\n", a, b, ai_last()->cost.v);
+}
+```
+
+name has 1 to 31 characters a-z, 0-9, '_' and '-', and is copied; arg is not. Registering a
+name again replaces its function, send NULL removes it, and there can be 16. TLD_OK, or
+TLD_FAIL with AI_EARG. A request under way keeps the function and arg it started with, so arg
+must stay valid until nothing uses it. ai_defaults neither sets nor clears backends, and the
+prefix also counts in TLD_AI_LLM and the other model settings. No Ollama server is needed.
+
+send is an ai_send_fn and its rules hold, with these differences. It gets only POST requests,
+never GET /api/tags, and "model" is the whole name, prefix included. The cache key holds the
+backend's name in place of a digest. num_ctx and keep_alive are in a request only when the
+call itself sets them: as a program's or the environment's default they are about the memory
+of the local server. A request to /api/chat may end in
+
+```text
+"prompt_cache":{"ttl":"5m","upto":"end"}   (a member of the request)
+```
+
+to keep the prompt at the provider for that time: all of it, or with "system" the system
+prompt only (ai_opts.prompt_cache). A failure may give a "reason" next to its "error":
+
+```text
+{"error":"too many requests","reason":"limit"}   (reply)
+```
+
+```text
+argument     AI_EARG, a request the provider cannot take
+no_model     AI_ENOMODEL
+unreachable  AI_ENOSERVER, no connection was made
+auth         AI_EAUTH
+limit        AI_ELIMIT
+refused      AI_EREFUSED
+length       AI_ELENGTH
+cancelled    AI_ECANCEL
+```
+
+Without one it is AI_EHTTP. ai_error() is then the name and the text. Every reply, also a
+failed or cancelled one (any status but 200), may say what it used: "prompt_eval_count", the
+whole prompt, "eval_count", and "usage" with the parts of the prompt read from and written to
+the provider's cache and the price in dollars. Leave cost_usd out when it is not known:
+
+```text
+"usage":{"cache_read_tokens":1800,"cache_write_tokens":248,"cost_usd":0.0123}   (of a reply)
+```
+
+The message of a reply may have "carry":{"by":NAME,"data":...} with the name of the backend
+and any data. In a conversation it comes back unchanged, in the same message, in every later
+request to that backend, and is left out of requests to any other model.
+
+ai_fill and ai_chat_run ask a backend again when a reply does not fit, as they ask a local
+model, but not when the request itself failed: each attempt may cost money.
 
 <a id="mod-ai-plain-calls"></a>
 
@@ -2526,7 +2661,12 @@ typedef struct {
     double seconds;               /* wall time of the request, 0 if cached */
     int    from_cache;
     const char *model;            /* model that answered */
-    const char *host;             /* server that was asked, "in-process" with ai_config.send */
+    const char *host;             /* server that was asked, "in-process" with ai_config.send,
+                                     a backend's name for its models */
+    long   cache_read_tokens;     /* of prompt_tokens: read from the provider's prompt cache */
+    long   cache_write_tokens;    /* of prompt_tokens: written to it */
+    ai_f   cost;                  /* US dollars, as the backend estimates them. Not set:
+                                     unknown, or a local model. 0 when from_cache */
 } ai_info;
 ```
 
@@ -2540,7 +2680,48 @@ Details of a request to the server, from ai_last(). Strings are library memory.
 const ai_info *ai_last(void);
 ```
 
-Details of the last request this thread sent (or tried to send) to the server.
+Details of the last request this thread sent (or tried to send) to the server. After
+ai_fill and ai_chat_run that is the last attempt; ai_total() has them all.
+
+<a id="ai_totals"></a>
+
+### `ai_totals`
+
+```c
+typedef struct {
+    long requests, failed;        /* requests made; of these, the ones that got no reply:
+                                     an error, a timeout, cancelled */
+    long replays;                 /* answered from TLD_AI_DB, in no other number here */
+    int64_t prompt_tokens, output_tokens, cache_read_tokens, cache_write_tokens;
+    double cost;                  /* US dollars, of the requests whose cost is known */
+    long unpriced;                /* requests to a backend that used tokens and whose cost is
+                                     not known: with any, cost is too low */
+} ai_totals;
+```
+
+What the process has used, from ai_total().
+
+<a id="ai_total"></a>
+
+### `ai_total`
+
+```c
+ai_totals ai_total(void);
+```
+
+The requests of all threads since the start or the last ai_total_reset(). Every attempt of
+ai_fill and ai_chat_run counts, also those whose reply did not fit, since each was paid for.
+A failed request counts with the tokens and the cost it reported, if any.
+
+<a id="ai_total_reset"></a>
+
+### `ai_total_reset`
+
+```c
+void ai_total_reset(void);
+```
+
+Start the totals at 0 again.
 
 <a id="mod-ai-library-memory"></a>
 
@@ -3507,6 +3688,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | Symbol | Kind | Module |
 |---|---|---|
 | [`ai_b`](#ai_b) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
+| [`ai_backend`](#ai_backend) | function | [ai: backends](#mod-ai-backends) |
 | [`ai_bools`](#ai_bools) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_call`](#ai_call) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
 | [`ai_chat`](#ai_chat) | type | [ai: conversations with tools](#mod-ai-conversations-with-tools) |
@@ -3533,9 +3715,12 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_cosine`](#ai_cosine) | function | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_defaults`](#ai_defaults) | function | [ai: program-set defaults](#mod-ai-program-set-defaults) |
 | [`AI_EARG`](#AI_EARG) | constant | [ai](#mod-ai) |
+| [`AI_EAUTH`](#AI_EAUTH) | constant | [ai](#mod-ai) |
 | [`AI_ECANCEL`](#AI_ECANCEL) | constant | [ai](#mod-ai) |
 | [`AI_EHTTP`](#AI_EHTTP) | constant | [ai](#mod-ai) |
 | [`AI_EIO`](#AI_EIO) | constant | [ai](#mod-ai) |
+| [`AI_ELENGTH`](#AI_ELENGTH) | constant | [ai](#mod-ai) |
+| [`AI_ELIMIT`](#AI_ELIMIT) | constant | [ai](#mod-ai) |
 | [`ai_embed`](#ai_embed) | function | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_embed_all`](#ai_embed_all) | function | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_embed_all_with`](#ai_embed_all_with) | function | [ai: embeddings](#mod-ai-embeddings) |
@@ -3544,6 +3729,7 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`AI_ENOMODEL`](#AI_ENOMODEL) | constant | [ai](#mod-ai) |
 | [`AI_ENOSERVER`](#AI_ENOSERVER) | constant | [ai](#mod-ai) |
 | [`AI_EPARSE`](#AI_EPARSE) | constant | [ai](#mod-ai) |
+| [`AI_EREFUSED`](#AI_EREFUSED) | constant | [ai](#mod-ai) |
 | [`ai_error`](#ai_error) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
 | [`AI_ESCHEMA`](#AI_ESCHEMA) | constant | [ai](#mod-ai) |
 | [`AI_F`](#AI_F) | macro | [ai: options](#mod-ai-options) |
@@ -3592,6 +3778,9 @@ int square_all(tld_thread_pool *p, double *x, int64_t n)
 | [`ai_text`](#ai_text) | function | [ai: plain calls](#mod-ai-plain-calls) |
 | [`ai_text_fn`](#ai_text_fn) | type | [ai: options](#mod-ai-options) |
 | [`ai_text_with`](#ai_text_with) | function | [ai: plain calls](#mod-ai-plain-calls) |
+| [`ai_total`](#ai_total) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_total_reset`](#ai_total_reset) | function | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
+| [`ai_totals`](#ai_totals) | type | [ai: errors and the last call](#mod-ai-errors-and-the-last-call) |
 | [`ai_type`](#ai_type) | type | [ai: typed structs filled by an LLM](#mod-ai-typed-structs-filled-by-an-llm) |
 | [`ai_vec`](#ai_vec) | type | [ai: embeddings](#mod-ai-embeddings) |
 | [`ai_vecs`](#ai_vecs) | type | [ai: embeddings](#mod-ai-embeddings) |

@@ -7,7 +7,11 @@ T=$1
 B=$2
 HERE=$(cd "$(dirname "$0")" && pwd)
 fail=0
-for t in json template ai http stream; do
+for t in json template ai http stream cloud; do
+        if [ "$t" = cloud ] && [ ! -x "$B/tests/fuzz/fuzz-$t" ]; then
+                echo "SKIP  fuzz-cloud was not built (libcurl)"
+                continue
+        fi
         corpus=$B/fuzz-corpus-$t
         crash=$B/fuzz-crash-$t
         mkdir -p "$corpus" "$crash"

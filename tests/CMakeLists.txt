@@ -8,6 +8,7 @@ project(tld-tests LANGUAGES C)
 #   regression/   regress-<name>     tests written when a bug was fixed
 #   integration/  int-*, single-header*   whole-library and packaging tests
 #   ai/           ai-*               the ai module against a mock Ollama (ai.cmake)
+#   cloud/        cloud-*            tld_cloud.h against a mock provider (cloud.cmake); needs libcurl
 #   doc/          doc-eval           tld_doc.h on the evaluation set
 #   oom/          oom-tld, oom-ai    every allocation fails in turn (oom-tld covers tld_doc.h; oom-ai runs in ai.cmake)
 #   null/         null-args, null-args-doc   every public function with NULL pointer arguments
@@ -173,9 +174,14 @@ add_test(NAME null-args-covered
 # Every name tld.h gives a program follows the naming rules (tld_/TLD_, internals
 # tld__/TLD__), and so does what tld_doc.h adds (tld_doc_/TLD_DOC_, internals
 # tld__doc_/TLD__DOC_); a program may reuse common names after the implementation.
+if(CURL_FOUND)
+  set(TLD_CURL_DIRS "${CURL_INCLUDE_DIRS}")
+else()
+  set(TLD_CURL_DIRS "")
+endif()
 find_program(NM_PROGRAM nm)
 add_test(NAME names
-  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/names/check.sh ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR} ${NM_PROGRAM})
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/names/check.sh ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR} "${NM_PROGRAM}" "${TLD_CURL_DIRS}")
 
 # The compiler rejects the mistakes the headers are designed to catch (text as a
 # printf format (also of ai_chat_user and ai_chat_result), free() on library memory, writable pointers into a hash, tld_gfree(&p), an unchecked tld_galloc,
@@ -196,3 +202,6 @@ endforeach()
 
 # the ai module: mock-server tests, compile checks, sanitizer runs
 include(${CMAKE_CURRENT_SOURCE_DIR}/ai.cmake)
+
+# tld_cloud.h against a mock of the Messages API; only with libcurl
+include(${CMAKE_CURRENT_SOURCE_DIR}/cloud.cmake)

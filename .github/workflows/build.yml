@@ -40,6 +40,10 @@ jobs:
       if: runner.os == 'Linux'
       run: sudo sysctl vm.mmap_rnd_bits=28
 
+    - name: Install libcurl (for tld_cloud.h)
+      if: runner.os == 'Linux'        # macOS has it in its SDK
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev
+
     - name: Build and test (warnings are errors)
       run: sh tests/ci/job.sh test
       env:
@@ -54,7 +58,7 @@ jobs:
     - uses: actions/checkout@v7
 
     - name: Install tools
-      run: apk add --no-cache build-base cmake python3 linux-headers
+      run: apk add --no-cache build-base cmake python3 linux-headers curl-dev openssl
 
     - name: Build and test (warnings are errors)
       run: sh tests/ci/job.sh test

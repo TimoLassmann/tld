@@ -1,5 +1,78 @@
 # Changelog
 
+## tld_cloud.h: Claude models (unreleased)
+
+A new optional header. A program names a Claude model where it names a local one,
+`AI_OPTS(.model = "anthropic/claude-opus-5-6")`, and uses both side by side. It needs libcurl;
+`tld.h` and programs that do not include `tld_cloud.h` are as before.
+[Manual](docs/tld_cloud.md), [design](docs/design/cloud.md).
+
+### Added
+
+- `ai_cloud_use("anthropic", NULL)`: text, images, `ai_fill` (the schema is enforced by the
+  provider and the reply checked by `tld.h`), conversations with tools, `.on_text`, thinking,
+  `TLD_AI_DB` and `ai_parallel` work with Claude models. Embeddings, decisions and options that
+  Claude does not have (`.temperature`, `.seed`, `.num_ctx`, ...) are `AI_EARG`.
+- The key comes from `ANTHROPIC_API_KEY` or from the command in `TLD_AI_KEY_CMD`; a key scoped to the
+  organization also needs `ANTHROPIC_WORKSPACE_ID`.
+  `ai_cloud_forget_keys()` overwrites the copies in memory.
+- The cost of each call in `ai_last()->cost`, from a built-in table of list prices that
+  `ai_price_set` changes. Prompts are kept in the provider's cache: in conversations by
+  default, elsewhere with `.prompt_cache`.
+- Batches at half the price: `ai_batch_open`, `ai_batch_text`, `ai_batch_fill`, `ai_batch_submit`,
+  `ai_batch_collect`, `ai_batch_wait`, `ai_batch_get`, `ai_batch_get_fill`, `ai_batch_again`,
+  `ai_batch_cancel`, `ai_batch_close`. A batch file keeps requests and answers, so a program can
+  end and be run again, and an interrupted submission is looked up at the provider before
+  anything is sent again. Answers go into `TLD_AI_DB` under the key of the ordinary call.
+- `examples/cloud.c`, `examples/batch.c`, and the CMake library `tld-cloud`. Without libcurl 7.68 or later CMake
+  leaves out the header's library, tests and examples, and says so.
+
+### Tests
+
+- `cloud-*`: `tests/cloud/cloud.c` against a strict mock of the Messages API
+  (`tests/cloud/mock_anthropic.py`), which refuses what the documentation says the API refuses.
+  No test contacts the provider. `cloud-layers` checks that only the provider's own layer
+  names its fields and models. `fuzz-cloud`, `oom-cloud`, `cloud-tsan`, `single-header-cloud`,
+  `doc-examples-cloud`.
+- `cloud-batch`, `cloud-batch-crash`, `cloud-batch-threads` (`tests/cloud/batch.h`): a program run again
+  in new processes, killed at each write and request, results in another order and of every kind.
+  The mock counts the batches it makes: never two for one.
+- `build/tests/claude-real-api-test [MODEL ...]` and `claude-real-api-test -b FILE` (by hand, with a real key, a few cents)
+  ask the real Claude API: streaming, structs, tools with thinking, several calls at once, the prompt
+  cache, costs, a batch.
+  ctest runs it against the mock only.
+
+## Models of a backend, beside the local ones (unreleased)
+
+A program can have some of its models answered by a function of its own, chosen by the first
+part of the model's name, while all others still go to the Ollama server. This is the part of
+`tld.h` that paid cloud models need ([design](docs/design/cloud.md)); `tld.h` itself knows no
+provider and needs no new library.
+
+### Added
+
+- `ai_backend(name, send, arg)`: the models `name/...` are answered by `send`, an `ai_send_fn`.
+  It is asked before `ai_config.send`, and needs no Ollama server. Text, structs, conversations,
+  streaming, the cache and threads work as with a local model. Process-wide `num_ctx` and
+  `keep_alive` are not sent to it, and a request that failed is not made again.
+- `ai_opts.prompt_cache`, at the end of the struct: how long a backend's provider should keep
+  the prompt, `"5m"` (the default in a conversation), `"1h"` or `"off"` (the default elsewhere).
+- `ai_info.cache_read_tokens`, `.cache_write_tokens` and `.cost` (dollars, unset when not
+  known), at the end of the struct; 0 dollars for a replay from `TLD_AI_DB`.
+- `ai_total()` and `ai_total_reset()`: requests, tokens and cost of the whole process, with the
+  attempts that failed or did not fit.
+- `AI_EAUTH`, `AI_ELIMIT`, `AI_EREFUSED` and `AI_ELENGTH`, at the end of the status codes. Only a
+  backend causes them.
+
+Request bodies, cache keys and entries, statuses and messages of calls to a server or to
+`ai_config.send` are as before.
+
+### Tests
+
+- `ai-backend-local` and `ai-backend` (`tests/ai/backend.c`), and the scenarios `backend`,
+  `backend_chat` and `ask` of `oom-ai`. The cache keys of ten requests to local models are fixed
+  there to what they were before this change.
+
 ## Streaming replies (unreleased)
 
 A program can show the text of a reply while the model writes it.

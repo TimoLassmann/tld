@@ -8,6 +8,7 @@
 !COPYING
 !tld.h
 !tld_doc.h
+!tld_cloud.h
 !.github/
 !.github/**
 !docs/

@@ -29,6 +29,7 @@ With --raw, FILE gets one line "PATH BODY" per model call, the body's bytes as r
 """
 import argparse, hashlib, io, json, math, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
 
 ap = argparse.ArgumentParser()
 ap.add_argument("port", type=int)
@@ -303,6 +304,16 @@ class H(BaseHTTPRequestHandler):
             self.reply({"error": "unknown endpoint"}, 404)
 
 
-ThreadingHTTPServer.daemon_threads = True
-ThreadingHTTPServer.request_queue_size = 128  # Go's net/http has a deep backlog too
-ThreadingHTTPServer(("127.0.0.1", args.port), H).serve_forever()
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128  # Go's net/http has a deep backlog too
+
+    def server_bind(self):
+        # HTTPServer's own looks up the name of the host here, which nothing needs: 35 s on GitHub's macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(("127.0.0.1", args.port), H).serve_forever()

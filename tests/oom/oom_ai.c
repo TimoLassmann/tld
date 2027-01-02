@@ -374,6 +374,92 @@ static int sc_stream_send(void)
         return ok ? 0 : 1;
 }
 
+/* a backend (ai_backend) whose replies are static texts but for the copy tld frees: text with a
+ * prompt_cache, a failure that says what it used, and a conversation whose message has a carry */
+#define USED "\"prompt_eval_count\":10,\"eval_count\":2,\"usage\":{\"cache_read_tokens\":4,\"cost_usd\":0.5}"
+static int backend_reply(void *arg, const char *method, const char *path, const char *body, double timeout,
+                         ai_text_fn emit, void *emit_arg, int *status, char **reply)
+{
+        const char *s = *(int *) arg != 200 ? "{\"error\":\"slow down\",\"reason\":\"limit\"," USED "}"
+                        : strstr(body, "\"role\":\"tool\"") || !strstr(body, "\"tools\"")
+                                ? "{\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"title\\\":\\\"t\\\",\\\"tags\\\":[\\\"a\\\"]}\"}," USED "}"
+                                : "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"thinking\":\"hm\",\"tool_calls\":[{\"function\":"
+                                  "{\"name\":\"issue\",\"arguments\":{\"title\":\"t\",\"tags\":[]}}}],"
+                                  "\"carry\":{\"by\":\"mine\",\"data\":[1]}}," USED "}";
+        (void) method, (void) path, (void) timeout, (void) emit, (void) emit_arg;
+        *status = *(int *) arg;
+        *reply = malloc(strlen(s) + 1);
+        if(!*reply){
+                return 1;
+        }
+        strcpy(*reply, s);
+        return 0;
+}
+static int backend_status;
+static int use_backend(int st)
+{
+        backend_status = st;
+        return ai_backend("mine", backend_reply, &backend_status) == TLD_OK;
+}
+static int sc_backend(void)
+{
+        struct issue s;
+        const ai_opts *o = AI_OPTS(.model = "mine/a", .system = "S", .prompt_cache = "1h", .max_retries = AI_I(0));
+        int ok = use_backend(200) && ai_text_with(o, "Summarise: %s", TICKET) && ai_last()->cost.v == 0.5 &&
+                 ai_fill_with(o, &s, issue, "Summarise: %s", TICKET) == TLD_OK;
+        if(!ok && ai_status() != AI_ENOMEM && !strstr(ai_error(), "gave no answer")) abort();
+        ok = ok && use_backend(429) && !ai_text_with(o, "Summarise: %s", TICKET) && ai_status() == AI_ELIMIT &&
+             ai_last()->cost.v == 0.5;
+        ai_reset();
+        return ok ? 0 : 1;
+}
+static int sc_backend_chat(void)
+{
+        int ok = use_backend(200);
+        for(int other = 0; ok && other < 2; other++){   /* then the carry is left out */
+                ai_chat *c = ai_chat_new(AI_OPTS(.model = "mine/a", .prompt_cache = "1h"));
+                ok = c && ai_chat_tool(c, "issue", "File an issue", issue) == TLD_OK && ai_chat_user(c, "%s", TICKET) == TLD_OK &&
+                     ai_chat_run(c) && ai_chat_calls(c) == 1 && ai_chat_result(c, 0, "%s", "done") == TLD_OK;
+                if(ok && other){
+                        ok = ai_backend("second", backend_reply, &backend_status) == TLD_OK;
+                        free(c->model);         /* from here on the default model */
+                        c->model = NULL;
+                        ok = ok && ai_defaults(AI_CONFIG(.llm = "second/a")) == TLD_OK;
+                }
+                ok = ok && ai_chat_run(c) && ai_chat_len(c) == 4;
+                ai_chat_free(c);
+        }
+        if(ai_defaults(NULL) != TLD_OK){        /* as in sc_send */
+                ok = 0;
+                if(ai_defaults(NULL) != TLD_OK) abort();
+        }
+        ai_reset();
+        return ok ? 0 : 1;
+}
+/* what a batch does: make the request, store its reply, find it again and read it */
+static int sc_ask(void)
+{
+        static const char reply[] = "{\"message\":{\"role\":\"assistant\",\"thinking\":\"hm\",\"content\":"
+                                    "\"{\\\"title\\\":\\\"t\\\",\\\"tags\\\":[\\\"a\\\"]}\"}," USED "}";
+        ai__ask a, b;
+        struct issue s;
+        const char *text = NULL;
+        char *found = NULL;
+        const ai_opts *o = AI_OPTS(.model = "mine/a", .system = "S", .prompt_cache = "1h");
+        int ok = use_backend(200) && ai__ask_make(o, NULL, TICKET, &a) == TLD_OK;
+        if(ok){
+                ok = ai__ask_make(o, issue__type(), TICKET, &b) == TLD_OK;
+                ok = ok && ai__ask_store(&b, 1, reply) == TLD_OK && ai__ask_cached(&b, 1, &found) == 1 &&
+                     ai__ask_read(&b, found, 1, issue__type(), &s, NULL) == TLD_OK && s.tags.n == 1;
+                ok = ok && ai__ask_read(&a, reply, 0, NULL, NULL, &text) == TLD_OK && text && ai__ask_count(reply) == TLD_OK;
+                free(found);
+                ai__ask_free(&a);
+                ai__ask_free(&b);
+        }
+        ai_reset();
+        return ok ? 0 : 1;
+}
+
 #define CACHE_WARNING "cannot write a cache entry: out of memory"
 
 static const struct oom_scenario scenarios[] = {
@@ -401,6 +487,9 @@ static const struct oom_scenario scenarios[] = {
         {"stream_chat", sc_stream_chat, "a streamed conversation: two tools, the calls, results, the answer", CACHE_WARNING, 0},
         {"stream_long", sc_stream_long, "a streamed reply for which every buffer has to grow", CACHE_WARNING, 0},
         {"stream_send", sc_stream_send, "a function of the program emits its reply, or not; then a cancel", CACHE_WARNING, 0},
+        {"backend", sc_backend, "text and a struct from a backend (ai_backend), then a failure", CACHE_WARNING, 0},
+        {"backend_chat", sc_backend_chat, "a conversation with a carry, which goes on with another backend", CACHE_WARNING, 0},
+        {"ask", sc_ask, "the hooks for batches: ai__ask_make, _store, _cached, _read, _count", NULL, 0},
         {"review", sc_review, "ai_review", NULL, 0},
 };
 

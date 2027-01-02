@@ -1,8 +1,9 @@
-# tlddoc writes docs/tld.md and docs/tld_doc.md from the comments in tld.h and tld_doc.h,
+# tlddoc writes docs/tld.md, docs/tld_cloud.md and docs/tld_doc.md from the comments in
+# tld.h, tld_cloud.h and tld_doc.h,
 # docs/tld_card.md (the rules of tld.h on one page) from the top comment of tld.h, and the
 # corpus block in tld_doc.h from docs/tld.md.
 #   cmake --build build --target docs     regenerate the manuals and the corpus block
-#   ctest -R docs-current                 fails while any of the four is out of date
+#   ctest -R docs-current                 fails while any of the five is out of date
 #   ctest -R docs-unchanged               fails if a run that changes nothing writes a file
 #   ctest -R doc-examples                 fails while a doc-comment example does not compile or run
 find_package(Threads REQUIRED)
@@ -14,7 +15,7 @@ target_link_libraries(tlddoc PRIVATE m Threads::Threads)
 add_custom_target(docs
   COMMAND tlddoc ${CMAKE_SOURCE_DIR}
   DEPENDS tlddoc
-  COMMENT "Regenerating docs/tld.md, docs/tld_card.md, docs/tld_doc.md and the corpus in tld_doc.h"
+  COMMENT "Regenerating docs/tld.md, docs/tld_card.md, docs/tld_cloud.md, docs/tld_doc.md and the corpus in tld_doc.h"
   VERBATIM)
 
 add_test(NAME docs-current COMMAND tlddoc --check ${CMAKE_SOURCE_DIR})
@@ -39,3 +40,14 @@ add_test(NAME doc-examples
 add_test(NAME doc-examples-doc
   COMMAND sh ${CMAKE_SOURCE_DIR}/tests/docs/examples.sh $<TARGET_FILE:tlddoc>
           ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/doc-examples-doc doc "${TLDDOC_EX_FLAGS}")
+# those of tld_cloud.h against a mock provider as well, tests/cloud/mock_anthropic.py
+if(CURL_FOUND AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize=memory")
+  set(TLDDOC_CURL "")
+  foreach(d ${CURL_INCLUDE_DIRS})
+    string(APPEND TLDDOC_CURL " -idirafter ${d}")
+  endforeach()
+  add_test(NAME doc-examples-cloud
+    COMMAND sh ${CMAKE_SOURCE_DIR}/tests/docs/examples.sh $<TARGET_FILE:tlddoc>
+            ${CMAKE_C_COMPILER} ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/doc-examples-cloud cloud
+            "${TLDDOC_EX_FLAGS}${TLDDOC_CURL}" $<TARGET_FILE:CURL::libcurl>)
+endif()
