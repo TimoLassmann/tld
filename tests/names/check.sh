@@ -158,7 +158,8 @@ if [ -f "$SRC/tld_cloud.h" ] && printf '#include <curl/curl.h>\n' > "$T/curl.c" 
         printf '#define TLD_IMPLEMENTATION\n#include "tld.h"\n' > "$T/cloud_base_impl.c"
         grep -h '^#include <' "$SRC/tld_cloud.h" >> "$T/cloud_base_impl.c"
         printf '#define TLD_IMPLEMENTATION\n#define TLD_CLOUD_IMPLEMENTATION\n#include "tld_cloud.h"\n' > "$T/cloud_all.c"
-        if cc11 -c "$T/cloud_impl.c" -o "$T/cloud_impl.o"; then
+        # with gcc, curl.h defines static helpers that check the arguments of its calls: names of libcurl, left out here
+        if cc11 -DCURL_DISABLE_TYPECHECK -c "$T/cloud_impl.c" -o "$T/cloud_impl.o"; then
                 $NM "$T/cloud_impl.o" | awk 'NF == 3 && $2 ~ /^[TDBSRCtdbsrc]$/ {print $2, $3}' | sed 's/ _/ /' > "$T/csyms"
                 awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^ai_(cloud_|price_|batch_)/ && $2 !~ /^ai__batch_(get_)?fill$/ {print "global " $2}
                      $1 ~ /^[tdbsrc]$/ && $2 !~ /^ai__/ && $2 !~ /[.$]/ && $2 !~ /^(l_|ltmp|L|_)/ {print "static " $2}' "$T/csyms" > "$T/cbadsym"
