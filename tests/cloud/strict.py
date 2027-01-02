@@ -49,6 +49,11 @@ refused("empty text", but(messages=[{"role": "user", "content": [{"type": "text"
 refused("an assistant at the end", but(messages=BASE["messages"] + [{"role": "assistant", "content": "x"}]), "prefill")
 refused("thinking off where it cannot be", but(thinking={"type": "disabled"}), "disabled")
 
+refused("adaptive thinking where it is not", but(model="claude-opus-4-5", thinking={"type": "adaptive"}), "adaptive")
+refused("effort where it is not", but(model="claude-haiku-4-5", output_config={"effort": "low"}), "effort")
+refused("a workspace that is none", BASE, "valid workspace ID", anthropic_workspace_id="main")
+refused("a workspace of others", BASE, "not found", 404, anthropic_workspace_id="wrkspc_elsewhere")
+
 
 def schema(**more):
     return but(output_config={"format": {"type": "json_schema", "schema": dict(

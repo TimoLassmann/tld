@@ -544,6 +544,63 @@ static void g_batch_lost(void) {
     }
 }
 
+/* A clock that is wrong by days, or by more than a year. */
+static void g_batch_clock(void) {
+    static const long off[] = {2 * 86400, -2 * 86400, 400 * 86400, -400 * 86400};
+    setenv("TLD_AI_TIMEOUT", "3", 1);
+    for (size_t i = 0; i < sizeof off / sizeof *off; i++) {
+        clock_off = off[i];
+        batch_dir();
+        expect(setup(), "ai_cloud_use, the clock wrong by %ld days", off[i] / 86400);
+        lost_marks = "[drop]";
+        step(ask_lost);
+        age(700);
+        step(ask_found);
+        expect(log_count(":\\\"One [") == 1, "made once");
+        batch_clean();
+    }
+    batch_dir();
+    setup();
+    lost_marks = "[lost]";
+    step(ask_lost);
+    age(700);
+    step(ask_late);
+    batch_clean();
+    clock_off = 0;
+}
+
+/* A provider that repeats the key in a result: it is in no message and not in the batch file. */
+static void g_batch_secret(void) {
+    batch_dir();
+    expect(setup(), "ai_cloud_use");
+    ai_batch *b = ai_batch_open(bpath);
+    int i = ai_batch_text(b, AI_OPTS(OPUS), "Hi [errored api_error] [tell-key]"), j = ai_batch_text(b, AI_OPTS(OPUS), "Hi");
+    expect(ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 20, NULL) == TLD_OK && ai_batch_get(b, j), "two requests");
+    expect(failed(ai_batch_get(b, i), AI_EHTTP, "x-api-key: [key]") && !has(ai_error(), KEY), "the key is taken out: %s", ai_error());
+    ai_batch_close(b);
+    size_t n;
+    char *s = slurp(bpath, &n);
+    expect(has(s, "[key]") && !has(s, KEY), "also of the batch file");
+    free(s);
+    batch_clean();
+}
+
+static void g_batch_workspace(void) { /* every operation names it */
+    batch_dir();
+    setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_01Ab", 1);
+    expect(setup(), "ai_cloud_use");
+    ai_batch *b = ai_batch_open(bpath);
+    ai_batch_text(b, AI_OPTS(OPUS), "Hi [slow 30]");
+    expect(ai_batch_submit(b) == TLD_OK && ai_batch_cancel(b) == TLD_OK && ai_batch_wait(b, 20, NULL) == TLD_OK && REQUESTS() >= 4 &&
+               REQUESTS() == log_count("\"workspace\": \"wrkspc_01Ab\""), "%d requests about a batch name the workspace", REQUESTS());
+    ai_batch_text(b, AI_OPTS(OPUS), "Hi again");
+    setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_elsewhere", 1);
+    ai_batch_counts c;
+    expect(ai_batch_submit(b) == TLD_FAIL && ai_status() == AI_EAUTH && (c = counts(b), c.queued == 1), "one that is not there: still queued: %s", ai_error());
+    ai_batch_close(b);
+    batch_clean();
+}
+
 /* A program that is killed at any of its writes to the batch file, or before or after any of its requests, and
  * run again until it is done. */
 static void killed_program(void) {

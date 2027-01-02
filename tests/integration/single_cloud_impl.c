@@ -17,6 +17,7 @@ int main(int argc, char *argv[])
         tld_section("tld_cloud.h single header");
         unsetenv("ANTHROPIC_API_KEY");
         unsetenv("TLD_AI_KEY_CMD");
+        unsetenv("ANTHROPIC_WORKSPACE_ID");
         setenv("TLD_AI_DB", "off", 1);
         TEST_RUN(single_cloud_use());
         tld_success("single-header-cloud: ok");

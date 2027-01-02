@@ -61,7 +61,7 @@ sys.exit(1)
 EOF
         if [ "$WHICH" = cloud ]; then
                 CLOUD_PORT=$("$PY" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-                unset TLD_AI_KEY_CMD http_proxy https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+                unset TLD_AI_KEY_CMD ANTHROPIC_WORKSPACE_ID http_proxy https_proxy HTTPS_PROXY all_proxy ALL_PROXY
                 export ANTHROPIC_API_KEY=sk-test-doc-examples
                 MOCK_KEY=$ANTHROPIC_API_KEY "$PY" "$SRC/tests/cloud/mock_anthropic.py" "$CLOUD_PORT" "$W/cloud.log" 2>"$W/cloud.err" &
                 CLOUD_PID=$!

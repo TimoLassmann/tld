@@ -43,7 +43,8 @@
  *                     reaches it is AI_ELENGTH, and is paid for
  *     .think          the effort: "low", "medium", "high", "xhigh" or "max", where the model has
  *                     it; "true": think at the model's default effort; "false": do not, which
- *                     recent models refuse. ai_last()->thinking is then a summary
+ *                     recent models refuse. ai_last()->thinking is then a summary. For Claude
+ *                     Opus 4.5 a level is the effort alone, without thinking
  *     .stop           stop sequences
  *     .prompt_cache   see COSTS
  *
@@ -65,11 +66,16 @@
  *   keychain:
  *
  *     security add-generic-password -s anthropic -a "$USER" -w     (asks for the key, once)
- *     export TLD_AI_KEY_CMD='security find-generic-password -s anthropic -w'
+ *     export TLD_AI_KEY_CMD='security find-generic-password -s "$TLD_AI_KEY_FOR" -w'
  *
- *   The command finds the provider's name in TLD_AI_KEY_FOR, so one command can serve
- *   several. It has 60 s. No key, or one that the provider refuses, is AI_EAUTH. There is no
- *   function that takes a key, so that none ends up in source code.
+ *   The command finds the provider's name, "anthropic", in TLD_AI_KEY_FOR. It is asked for the key of
+ *   every provider that has no variable set, so let it use that name: one that always prints the
+ *   same key gives it to all of them. It has 60 s. No key, or one that the provider refuses, is
+ *   AI_EAUTH. There is no function that takes a key, so that none ends up in source code.
+ *
+ *   An Anthropic key that is scoped to the organization, not to one workspace, needs the workspace
+ *   to use in ANTHROPIC_WORKSPACE_ID ("wrkspc_..."), which goes with every request. Without it, or
+ *   with a wrong one, a request is AI_EAUTH. Leave it unset for other keys.
  *
  *   The key is read at the first request and kept in memory until the end, a refusal, or
  *   ai_cloud_forget_keys(). It is sent to the provider's own host only, over HTTPS with the
@@ -147,7 +153,8 @@
  *
  *   Limits. There is a second payment if the batch file is deleted before its answers are
  *   collected, if two files have the same request, or if the key meanwhile changes to one of another
- *   workspace, which cannot see the batch. The answers can be fetched for 29 days. The batch
+ *   workspace, which cannot see the batch, or if the clock of this machine is moved by more than a day after
+ *   an interrupted submission. The answers can be fetched for 29 days. The batch
  *   file holds prompts and answers, and no key; only its owner can read it. It belongs on a local disk, and
  *   while one process has it open no other can. It is read into memory whole. Conversations
  *   and .on_text are not for batches. Prompts that share a long .system are cheaper still with
@@ -171,7 +178,7 @@
  *     AI_ENOMODEL   the provider does not know the model
  *     AI_ENOSERVER  no connection
  *     AI_EAUTH      no key, a key refused, no permission, a billing problem
- *     AI_ELIMIT     a rate or spending limit, or the provider is overloaded
+ *     AI_ELIMIT     a rate or spending limit, also one you set yourself, or the provider is overloaded
  *     AI_EREFUSED   the model declined
  *     AI_ELENGTH    the reply was cut off
  *     AI_EHTTP      timeout, broken connection, any other HTTP error
@@ -230,7 +237,8 @@ TLD_API void ai_cloud_forget_keys(void);
  * the provider's cache included, and the one with the largest .above that applies counts. */
 typedef struct {
     const char *model;      /* "anthropic/claude-opus-5-6"; holds for a name with a date, as in
-                               "...-20261021", too, unless that has rows of its own */
+                               "...-20261021" or "...-2026-10-21", too, unless that has rows
+                               of its own */
     long   above;
     double input, output;
     double cache_read;      /* prompt tokens read from the provider's cache */
@@ -511,7 +519,7 @@ typedef struct {
     const char *body;        /* NULL: none */
     size_t nbody;
     const char *content_type;                    /* NULL: "application/json" */
-    const char *const *headers;                  /* "name: value", NULL at the end; or NULL */
+    const char *const *headers, *const *more;    /* "name: value", NULL at the end; or NULL */
     const char *auth_header, *auth_prefix;       /* the header that carries the key */
     const ai__secret *key;                       /* NULL: none is sent */
     const char *retry_header;                    /* a header that says true or false, or NULL */
@@ -530,12 +538,14 @@ typedef struct {
     int timeout, nomem;
     double retry_after;      /* seconds, -1 when the reply names none */
     int should_retry;        /* of retry_header: 1, 0, or -1 when there is none */
+    int64_t ahead;           /* seconds that the clock here is ahead of the server's, 0 when it does not say */
     tld_strbuf *body;        /* whole; of a 200 only when there was no line */
     char why[256];
 } ai__http_res;
 
 #define AI__HTTP_MAX (512 << 20)     /* bytes of a reply or of one of its lines */
 #define AI__HTTP_MAX_ERROR (1 << 20) /* bytes kept of a reply that is not a 200 */
+#define AI__HTTP_KEY 16              /* bytes of a key that is taken out of the lines of a 200 too */
 #define AI__HTTP_IDLE 16             /* connections kept */
 
 /* Whether url is on this machine for certain: http or https, and a literal loopback address. A
@@ -624,9 +634,42 @@ static int ai__http_append(ai__http_io *io, tld_strbuf **b, const char *s, size_
     return 0;
 }
 
+static int ai__http_has(const char *s, size_t n, const ai__secret *key) {
+    for (const char *p = s, *end = s + n; (size_t)(end - p) >= key->n && (p = memchr(p, key->s[0], (size_t)(end - p) - key->n + 1)); p++)
+        if (!memcmp(p, key->s, key->n)) return 1;
+    return 0;
+}
+
+/* Put "[key]" in place of the key wherever it is in s, n bytes. */
+static size_t ai__http_redact(char *s, size_t n, const ai__secret *key) {
+    static const char mark[] = "[key]";
+    size_t nm = sizeof mark - 1, to = 0;
+    if (!key || key->n < nm) return n;
+    for (size_t i = 0; i < n;) {
+        if (n - i >= key->n && !memcmp(s + i, key->s, key->n)) {
+            memcpy(s + to, mark, nm);
+            to += nm;
+            i += key->n;
+        } else {
+            s[to++] = s[i++];
+        }
+    }
+    s[to] = 0;
+    return to;
+}
+
 static int ai__http_line(ai__http_io *io, const char *s, size_t n) {
+    char *clean = NULL;
     if (n && s[n - 1] == '\r') n--;
+    /* a shorter one, as a test server may take, could be a word of an answer */
+    if (io->q->key && io->q->key->n >= AI__HTTP_KEY && ai__http_has(s, n, io->q->key)) {
+        if (!(clean = malloc(n + 1))) return io->end = -2;
+        memcpy(clean, s, n);
+        n = ai__http_redact(clean, n, io->q->key);
+        s = clean;
+    }
     io->end = io->q->line(io->q->arg, s, n);
+    free(clean);
     if (io->end == 1) io->ended = ai__cloud_now();
     return io->end;
 }
@@ -688,10 +731,14 @@ static size_t ai__http_header(char *s, size_t size, size_t count, void *arg) {
     if (n > 5 && !strncmp(s, "HTTP/", 5)) { /* another reply starts: a proxy's came before */
         io->r->retry_after = -1;
         io->r->should_retry = -1;
+        io->r->ahead = 0;
     } else if (ai__http_header_is(s, n, "retry-after", v, sizeof v)) {
         char *stop;
         double d = strtod(v, &stop);
         if (stop != v && !*stop && isfinite(d) && d >= 0) io->r->retry_after = d; /* not a date */
+    } else if (ai__http_header_is(s, n, "date", v, sizeof v)) {
+        time_t t = curl_getdate(v, NULL);
+        if (t != (time_t)-1) io->r->ahead = (int64_t)time(NULL) - (int64_t)t;
     } else if (io->q->retry_header && ai__http_header_is(s, n, io->q->retry_header, v, sizeof v)) {
         if (!strcmp(v, "true")) io->r->should_retry = 1;
         if (!strcmp(v, "false")) io->r->should_retry = 0;
@@ -707,24 +754,6 @@ static int ai__http_progress(void *arg, curl_off_t a, curl_off_t b, curl_off_t c
     return io->end == 1 && ai__cloud_now() - io->ended > 1;
 }
 
-/* Put "[key]" in place of the key wherever it is in s, n bytes. */
-static size_t ai__http_redact(char *s, size_t n, const ai__secret *key) {
-    static const char mark[] = "[key]";
-    size_t nm = sizeof mark - 1, to = 0;
-    if (!key || key->n < nm) return n;
-    for (size_t i = 0; i < n;) {
-        if (n - i >= key->n && !memcmp(s + i, key->s, key->n)) {
-            memcpy(s + to, mark, nm);
-            to += nm;
-            i += key->n;
-        } else {
-            s[to++] = s[i++];
-        }
-    }
-    s[to] = 0;
-    return to;
-}
-
 /* The headers of q, or NULL without memory. The last one holds the key. */
 static struct curl_slist *ai__http_headers(const ai__http_req *q) {
     struct curl_slist *l = NULL, *m;
@@ -733,6 +762,8 @@ static struct curl_slist *ai__http_headers(const ai__http_req *q) {
     if (!(l = curl_slist_append(NULL, type))) return NULL;
     if (!(m = curl_slist_append(l, "Expect:"))) goto fail; /* a large body goes out at once */
     for (const char *const *h = q->headers; h && *h; h++)
+        if (!(m = curl_slist_append(l, *h))) goto fail;
+    for (const char *const *h = q->more; h && *h; h++)
         if (!(m = curl_slist_append(l, *h))) goto fail;
     if (q->key) {
         size_t n = strlen(q->auth_header) + strlen(q->auth_prefix) + q->key->n + 3;
@@ -928,20 +959,38 @@ static int ai__sse_line(void *arg, const char *s, size_t n) {
 #define AI__KEYS 8           /* providers with a key at the same time */
 
 static pthread_mutex_t ai__key_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ai__key_cv = PTHREAD_COND_INITIALIZER; /* a reader is done */
 static struct {
     const char *name;        /* the provider's; static */
     ai__secret key;
+    pid_t reader;            /* the process of the thread that reads it now, or 0 */
     unsigned failed;         /* ai__key_reads after the last failure */
     char why[200];           /* the last failure, "" after a success */
 } ai__keys[AI__KEYS];
 static atomic_uint ai__key_reads;    /* attempts to read a key that are over */
+static unsigned ai__key_forgets;     /* calls of ai_cloud_forget_keys */
 static pthread_once_t ai__key_once = PTHREAD_ONCE_INIT;
-static void ai__key_init(void) { atexit(ai_cloud_forget_keys); }
 
 void ai_cloud_forget_keys(void) {
     pthread_mutex_lock(&ai__key_mu);
+    ai__key_forgets++;
     for (int i = 0; i < AI__KEYS; i++) ai__secret_wipe(&ai__keys[i].key);
     pthread_mutex_unlock(&ai__key_mu);
+}
+
+/* At exit. In a child process the mutex can be locked for ever, by a thread that only its parent has. */
+static pid_t ai__key_pid;
+static void ai__key_shutdown(void) {
+    if (ai__key_pid == getpid()) {
+        ai_cloud_forget_keys();
+    } else if (!pthread_mutex_trylock(&ai__key_mu)) {
+        for (int i = 0; i < AI__KEYS; i++) ai__secret_wipe(&ai__keys[i].key);
+        pthread_mutex_unlock(&ai__key_mu);
+    }
+}
+static void ai__key_init(void) {
+    ai__key_pid = getpid();
+    atexit(ai__key_shutdown);
 }
 
 /* Start /bin/sh -c cmd with TLD_AI_KEY_FOR=name, its output in the pipe *fd. 0 or an errno. */
@@ -1050,41 +1099,62 @@ static int ai__key_valid(const ai__secret *k) {
     return k->n > 0;
 }
 
+/* The key of the provider name from the variable env or the command, in *key, or none and the reason in why. */
+static void ai__key_read(const char *name, const char *env, double end, ai__secret *key, char *why, size_t nwhy) {
+    const char *v = getenv(env), *cmd = getenv(AI__KEY_CMD), *from = env;
+    if (v && *v) {
+        if (ai__secret_copy(key, v, strlen(v))) snprintf(why, nwhy, "out of memory");
+    } else if (cmd && *cmd) {
+        from = "the output of " AI__KEY_CMD;
+        ai__key_run(cmd, name, TLD_MIN(end, ai__cloud_now() + AI__KEY_WAIT), key, why, nwhy);
+    } else {
+        snprintf(why, nwhy, "no key: set %s, or " AI__KEY_CMD " to a command that prints it", env);
+    }
+    if (key->s && !ai__key_valid(key)) {
+        ai__secret_wipe(key);
+        snprintf(why, nwhy, "%s is not a key: it has a space, a line end or another character that no key has", from);
+    }
+}
+
 /* A copy of the key of the provider name, whose variable is env, in *out, which the caller
- * wipes. end bounds the command. TLD_OK, or TLD_FAIL with AI_EAUTH. */
+ * wipes. end bounds the command. TLD_OK, or TLD_FAIL with AI_EAUTH. The mutex is not held while the
+ * command runs, which may take a minute: the program can end meanwhile, or forget its keys. */
 static int ai__key_get(const char *name, const char *env, double end, ai__secret *out, ai__err *e) {
-    int i = 0, rc = TLD_FAIL;
+    int i = 0, nomem = 0;
+    ai__secret key = {0};
+    char why[sizeof ai__keys[0].why] = "";
     unsigned seen = atomic_load(&ai__key_reads);
     pthread_once(&ai__key_once, ai__key_init);
     pthread_mutex_lock(&ai__key_mu);
     while (i < AI__KEYS - 1 && ai__keys[i].name && strcmp(ai__keys[i].name, name)) i++;
     ai__keys[i].name = name;
+    /* in a child process nobody reads what a thread of its parent was reading */
+    while (ai__keys[i].reader && ai__keys[i].reader == getpid()) pthread_cond_wait(&ai__key_cv, &ai__key_mu);
     /* threads that waited while another one ran the command share its failure */
     if (!ai__keys[i].key.s && !(ai__keys[i].why[0] && (int)(ai__keys[i].failed - seen) > 0)) {
-        const char *v = getenv(env), *cmd = getenv(AI__KEY_CMD), *from = env;
-        char *why = ai__keys[i].why;
-        size_t nwhy = sizeof ai__keys[i].why;
-        why[0] = 0;
-        if (v && *v) {
-            if (ai__secret_copy(&ai__keys[i].key, v, strlen(v))) snprintf(why, nwhy, "out of memory");
-        } else if (cmd && *cmd) {
-            from = "the output of " AI__KEY_CMD;
-            ai__key_run(cmd, name, TLD_MIN(end, ai__cloud_now() + AI__KEY_WAIT), &ai__keys[i].key, why, nwhy);
-        } else {
-            snprintf(why, nwhy, "no key: set %s, or " AI__KEY_CMD " to a command that prints it", env);
-        }
-        if (ai__keys[i].key.s && !ai__key_valid(&ai__keys[i].key)) {
-            ai__secret_wipe(&ai__keys[i].key);
-            snprintf(why, nwhy, "%s is not a key: it has a space, a line end or another character that no key has",
-                     from);
-        }
+        unsigned forgets = ai__key_forgets;
+        ai__keys[i].reader = getpid();
+        pthread_mutex_unlock(&ai__key_mu);
+        ai__key_read(name, env, end, &key, why, sizeof why);
+        pthread_mutex_lock(&ai__key_mu);
+        ai__keys[i].reader = 0;
         ai__keys[i].failed = atomic_fetch_add(&ai__key_reads, 1) + 1;
+        memcpy(ai__keys[i].why, why, sizeof why);
+        /* one that was to be forgotten meanwhile is for this request only */
+        if (key.s && forgets == ai__key_forgets) nomem = ai__secret_copy(&ai__keys[i].key, key.s, key.n);
+        pthread_cond_broadcast(&ai__key_cv);
+    } else if (ai__keys[i].key.s) {
+        nomem = ai__secret_copy(&key, ai__keys[i].key.s, ai__keys[i].key.n);
+    } else {
+        memcpy(why, ai__keys[i].why, sizeof why);
     }
-    if (!ai__keys[i].key.s) ai__err_set(e, AI_EAUTH, "%s", ai__keys[i].why);
-    else if (ai__secret_copy(out, ai__keys[i].key.s, ai__keys[i].key.n)) ai__err_mem(e);
-    else rc = TLD_OK;
     pthread_mutex_unlock(&ai__key_mu);
-    return rc;
+    if (nomem || !key.s) {
+        ai__secret_wipe(&key);
+        return nomem ? ai__err_mem(e) : ai__err_set(e, AI_EAUTH, "%s", why);
+    }
+    *out = key;
+    return TLD_OK;
 }
 
 /* The provider refused key: read it again for the next request. */
@@ -1181,16 +1251,26 @@ static int ai__price_row(const ai_price *t, int n, const char *model, size_t nm,
     return known;
 }
 
+/* The length of the name without its date when model, n bytes, is NAME-YYYYMMDD or NAME-YYYY-MM-DD, else 0. */
+static size_t ai__price_dated(const char *model, size_t n) {
+    static const char *const how[] = {"-dddddddd", "-dddd-dd-dd"};
+    for (size_t k = 0; k < sizeof how / sizeof how[0]; k++) {
+        size_t m = strlen(how[k]), i = 0;
+        if (n <= m) continue;
+        while (i < m && (how[k][i] == 'd' ? isdigit((unsigned char)model[n - m + i]) : model[n - m + i] == '-')) i++;
+        if (i == m) return n - m;
+    }
+    return 0;
+}
+
 /* The cost of *u for model, its full name, in dollars by the program's rows or else the nt built-in
  * ones at t. Not set when it has no price. */
 static ai_f ai__price(const ai_price *t, int nt, const char *model, const ai__used *u) {
     const ai_f unknown = {0, 0};
     long prompt = u->input + u->cache_read + u->cache_write + u->cache_write_long;
-    size_t n = strlen(model), d = 0;
+    size_t n = strlen(model), dated = ai__price_dated(model, n);
     ai_price r = {0};
     if (u->cost.set) return u->cost;
-    while (d < n && isdigit((unsigned char)model[n - 1 - d])) d++;
-    size_t dated = d == 8 && n > 9 && model[n - 9] == '-' ? n - 9 : 0; /* NAME-YYYYMMDD */
     pthread_mutex_lock(&ai__price_mu);
     int got = ai__price_row(ai__price_own, ai__price_nown, model, n, prompt, &r);
     if (got < 0) got = ai__price_row(t, nt, model, n, prompt, &r);
@@ -1242,12 +1322,16 @@ typedef struct {
     int (*state)(const ai__cloud *c, const char *id, ai__batch_state *s, ai__err *e);
     /* Hand each result to fn, in any order. What cannot be read is left out. */
     int (*results)(const ai__cloud *c, const char *id, ai__batch_result_fn fn, void *arg, ai__err *e);
-    /* Look for the batch of n requests whose ids start with nonce, made between from and to (seconds as
-     * of time()): 1 and its id, 0 the provider has none, 2 it cannot be told yet, -1 with *e */
+    /* Look for the batch of n requests whose ids start with nonce, made between from and to (as of
+     * time() here; what the provider's clock differs is for find to know): 1 and its id, 0 the provider has
+     * none, 2 it cannot be told yet, -1 with *e */
     int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128], ai__err *e);
     int (*cancel)(const ai__cloud *c, const char *id, ai__err *e);
 } ai__batch_ops;
 #define AI__BATCH_ITEM 128           /* more than an id and the text around a request */
+
+#define AI__ENV_HEADERS 2
+typedef struct { const char *env, *name; } ai__env_header; /* the value of the variable env as the header name */
 
 /* A provider. Neutral is the format of ai_send_fn in tld.h, native the provider's own. */
 struct ai__provider {
@@ -1256,6 +1340,8 @@ struct ai__provider {
     const char *key_env;             /* the variable that holds the key */
     const char *auth_header, *auth_prefix;
     const char *const *headers;      /* sent with every request; NULL at the end */
+    const ai__env_header *env_headers; /* sent when their variable is set; at most AI__ENV_HEADERS, or NULL */
+    int nenv_headers;
     const char *retry_header;        /* of a reply, "true" or "false"; or NULL */
     const char *chat_path;
     const ai_price *prices;          /* with full model names */
@@ -1297,6 +1383,23 @@ static void ai__cloud_why(const ai__cloud *c, const ai__http_req *q, const ai__h
     }
 }
 
+/* The headers of p that come from variables, as lines in text and a list of them in more. */
+static int ai__cloud_env(const ai__provider *p, char text[AI__ENV_HEADERS][256], const char *more[AI__ENV_HEADERS + 1], ai__err *e) {
+    int n = 0;
+    for (int i = 0; i < p->nenv_headers && n < AI__ENV_HEADERS; i++) {
+        const char *v = getenv(p->env_headers[i].env);
+        if (!v || !*v) continue;
+        int len = snprintf(text[n], 256, "%s: %s", p->env_headers[i].name, v);
+        for (const char *c = v; *c; c++) len = *c <= ' ' || *c > '~' ? 256 : len; /* nor may it end the line */
+        if (len < 0 || len >= 256)
+            return ai__err_set(e, AI_EARG, "%s is too long, or has a space, a line end or another character that it cannot have", p->env_headers[i].env);
+        more[n] = text[n];
+        n++;
+    }
+    more[n] = NULL;
+    return TLD_OK;
+}
+
 /* Make the request q to path of the provider, with its headers and its key. What certainly was
  * not processed is tried again, at most twice and within q->deadline. TLD_OK when a reply of
  * status 200 came, or a line function that stopped it; else TLD_FAIL with *e. The caller frees r->body. */
@@ -1306,13 +1409,17 @@ static int ai__cloud_http(const ai__cloud *c, const char *path, ai__http_req *q,
     double t0 = ai__cloud_now();
     size_t nu = strlen(c->base) + strlen(path) + 1;
     char *url = malloc(nu);
+    char text[AI__ENV_HEADERS][256];
+    const char *more[AI__ENV_HEADERS + 1];
     int rc = TLD_FAIL;
     *r = (ai__http_res){0};
     if (!url) return ai__err_mem(e);
     snprintf(url, nu, "%s%s", c->base, path);
+    if (ai__cloud_env(p, text, more, e) != TLD_OK) goto done;
     if (ai__key_get(p->name, p->key_env, q->deadline, &key, e) != TLD_OK) goto done;
     q->url = url;
     q->headers = p->headers;
+    q->more = more;
     q->auth_header = p->auth_header;
     q->auth_prefix = p->auth_prefix;
     q->retry_header = p->retry_header;
@@ -1344,6 +1451,7 @@ done:
     ai__secret_wipe(&key);
     free(url);
     q->url = NULL;
+    q->more = NULL;
     q->key = NULL;
     return rc;
 }
@@ -1439,6 +1547,9 @@ static const char *ai__image_type(const char *b64) {
 #define AI__AN_MAX_TOKENS 16000
 
 static const char *const ai__an_headers[] = {"anthropic-version: 2026-10-21", NULL};
+/* a key that is scoped to the organization works in several workspaces, and each request names one */
+#define AI__AN_WORKSPACE "ANTHROPIC_WORKSPACE_ID"
+static const ai__env_header ai__an_env_headers[] = {{AI__AN_WORKSPACE, "anthropic-workspace-id"}};
 
 /* List prices of 2027-01-02, https://platform.claude.com/docs/en/about-claude/pricing. Storing a
  * prompt costs 1.25 times its input price for 5 minutes and twice for an hour. */
@@ -1743,6 +1854,8 @@ static int ai__an_request(const tld_json_obj *in, const ai__ask_info *q, int str
     if (rc == TLD_OK) rc = ai__an_messages(msgs, cache != NULL, hour, &out, e);
     if (rc == TLD_OK && tools) rc = ai__an_tools(tools, &out, e);
     if (rc != TLD_OK) goto fail;
+    /* https://platform.claude.com/docs/en/build-with-claude/effort: the one model with effort and without adaptive thinking */
+    if (effort && !strncmp(q->model, "claude-opus-4-5", 15)) thinks = -1;
     if (thinks >= 0) {
         bad = ai__cj_put(&think, TLD_JSTR("type", thinks ? "adaptive" : "disabled")) ||
               (thinks && ai__cj_put(&think, TLD_JSTR("display", "summarized")));
@@ -1918,12 +2031,19 @@ static void ai__an_error(int status, const char *body, ai__err *e) {
     int st = AI_EHTTP;
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
         if (status ? status == map[i].http : !strcmp(type, map[i].type)) st = map[i].st;
+    /* two kinds that only the message tells from a mistake in the request:
+     * https://platform.claude.com/docs/en/api/rate-limits and .../docs/en/manage-claude/api-keys */
+    int spent = msg && !strcmp(type, "invalid_request_error") && !strncmp(msg, "You have reached your specified ", 32) && strstr(msg, "usage limits");
+    int where = msg && (!strncmp(msg, "This API key is not scoped to a workspace", 41) || !strncmp(msg, "anthropic-workspace-id header", 29) ||
+                        !strncmp(msg, "Workspace `", 11));
+    if (spent) st = AI_ELIMIT;
+    if (where) st = AI_EAUTH;
     if (status) snprintf(http, sizeof http, "HTTP %d%s", status, *type ? " " : "");
     if (c) snprintf(code, sizeof code, ", %.80s", c);
     if (req) snprintf(id, sizeof id, " (request %.80s)", req);
-    ai__err_set(e, st, "%s%.60s%s: %.200s%s", http, type, code, msg ? msg : body, id);
+    ai__err_set(e, st, "%s%.60s%s: %.200s%s%s", http, type, code, msg ? msg : body, where ? "; the workspace comes from " AI__AN_WORKSPACE : "", id);
     /* a spending limit stays one, and a request that timed out there was worked on */
-    if ((c && !strcmp(c, "enforced_spend_limit_reached")) || !strcmp(type, "timeout_error")) e->retry = -1;
+    if (spent || (c && !strcmp(c, "enforced_spend_limit_reached")) || !strcmp(type, "timeout_error")) e->retry = -1;
     tld_json_obj_free(o);
 }
 
@@ -2113,17 +2233,19 @@ static int ai__an_batch_submit(const ai__cloud *c, const ai__batch_item *it, int
 
 /* After a failed request about the batch of path: what asking again does not change. */
 static void ai__an_batch_lost(int status, const char *path, ai__err *e) {
-    if (status == 404)
+    if (status == 404 && e->status != AI_EAUTH)
         ai__err_set(e, AI_EHTTP, "the provider does not know the batch (%.60s): it was deleted there, or the key is one of "
                                  "another workspace", path + sizeof AI__AN_BATCHES);
     if (status == 404 || e->status == AI_EAUTH || e->status == AI_EARG) e->retry = -1;
 }
 
-/* A request without a body to path, and the object it is answered with in *o. */
-static int ai__an_batch_ask(const ai__cloud *c, const char *method, const char *path, tld_json_obj **o, ai__err *e) {
+/* A request without a body to path, and the object it is answered with in *o. *ahead (may be NULL): what
+ * the clock here is ahead of the provider's. */
+static int ai__an_batch_ask(const ai__cloud *c, const char *method, const char *path, tld_json_obj **o, int64_t *ahead, ai__err *e) {
     ai__http_req h = {.method = method, .deadline = ai__cloud_now() + c->timeout};
     ai__http_res r;
     int rc = ai__cloud_http(c, path, &h, &r, e);
+    if (ahead) *ahead = r.ahead;
     if (rc == TLD_OK) {
         int bad = r.body ? ai__cj_parse(TLD_STR(r.body), (size_t)r.body->len, o) : 1;
         if (bad) rc = bad < 0 ? ai__err_mem(e) : ai__err_set(e, AI_EHTTP, "the reply about a batch is not a JSON object");
@@ -2149,7 +2271,7 @@ static int ai__an_batch_state(const ai__cloud *c, const char *id, ai__batch_stat
     char path[200];
     tld_json_obj *o = NULL;
     snprintf(path, sizeof path, AI__AN_BATCHES "/%.127s", id);
-    int rc = ai__an_batch_ask(c, "GET", path, &o, e);
+    int rc = ai__an_batch_ask(c, "GET", path, &o, NULL, e);
     if (rc == TLD_OK) *s = ai__an_batch_read(o, NULL);
     tld_json_obj_free(o);
     return rc;
@@ -2159,7 +2281,7 @@ static int ai__an_batch_cancel(const ai__cloud *c, const char *id, ai__err *e) {
     char path[200];
     tld_json_obj *o = NULL;
     snprintf(path, sizeof path, AI__AN_BATCHES "/%.127s/cancel", id);
-    int rc = ai__an_batch_ask(c, "POST", path, &o, e);
+    int rc = ai__an_batch_ask(c, "POST", path, &o, NULL, e);
     tld_json_obj_free(o);
     return rc;
 }
@@ -2230,25 +2352,26 @@ static int ai__an_batch_first(void *arg, const char *id, int kind, const tld_jso
 static int ai__an_batch_find(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128],
                             ai__err *e) {
     char after[128] = "", path[256];
+    int64_t ahead = 0;
     int found = 0;
     for (int more = 1; more && found != 1;) {
         tld_json_obj *o = NULL;
         snprintf(path, sizeof path, AI__AN_BATCHES "?limit=1000%s%s", *after ? "&after_id=" : "", after);
-        if (ai__an_batch_ask(c, "GET", path, &o, e) != TLD_OK) return -1;
+        if (ai__an_batch_ask(c, "GET", path, &o, &ahead, e) != TLD_OK) return -1;
         const tld_json_arr *l = ai__cj_arr(o, "data");
         const tld_json_val *m = ai__cj_find(o, "has_more");
         more = m && m->type == TLD_JSON_BOOL_TRUE;
         for (int i = 0; l && i < l->n && found != 1; i++) { /* the newest first */
             const tld_json_obj *b = ai__cj_isobj(l->v[i]);
             const char *bid = ai__cj_str(b, "id");
-            int64_t made = ai__an_time(ai__cj_str(b, "created_at"));
+            int64_t made = ai__an_time(ai__cj_str(b, "created_at")), here = made + ahead; /* by the clock here */
             double total = 0;
             ai__batch_state s = ai__an_batch_read(b, &total);
-            if (made >= 0 && made < from) {
+            if (made >= 0 && here < from) {
                 more = 0;
                 break;
             }
-            if (made > to || total != n || !ai__batch_id_ok(bid)) continue;
+            if ((made >= 0 && here > to) || total != n || !ai__batch_id_ok(bid)) continue;
             ai__an_peek p = {.nonce = nonce};
             if (s.ended && !s.gone && ai__an_batch_results(c, bid, ai__an_batch_first, &p, e) != TLD_OK) found = -1;
             if (found < 0) break;
@@ -2296,6 +2419,8 @@ static const ai__provider ai__anthropic = {
     .auth_header = "x-api-key",
     .auth_prefix = "",
     .headers = ai__an_headers,
+    .env_headers = ai__an_env_headers,
+    .nenv_headers = sizeof ai__an_env_headers / sizeof ai__an_env_headers[0],
     .retry_header = "x-should-retry",
     .chat_path = "/v1/messages",
     .prices = ai__an_prices,
@@ -2308,6 +2433,7 @@ static const ai__provider ai__anthropic = {
 };
 
 #undef AI__AN_MAX_TOKENS
+#undef AI__AN_WORKSPACE
 #undef AI__AN_BATCHES
 #undef AI__AN_BATCH_BYTES
 #undef AI__AN_BATCH_REQUESTS
@@ -3184,7 +3310,7 @@ static int ai__batch_settle(ai_batch *b, int k, ai__err *e) {
     if ((double)age > c.p->batch->keep)
         return ai__batch_finish(b, k, "the submission was interrupted, and it is too late to find out whether the provider has "
                                       "the request; it may have been charged for", e);
-    int rc = c.p->batch->find(&c, b->c[k].nonce, b->c[k].n, b->c[k].at - 86400, b->c[k].until + 86400, id, e); /* a day for clocks that differ */
+    int rc = c.p->batch->find(&c, b->c[k].nonce, b->c[k].n, b->c[k].at - 86400, b->c[k].until + 86400, id, e); /* a day for a clock that was set right meanwhile */
     if (rc < 0) return ai__batch_says(&c, e);
     if (rc == 1) return ai__batch_settled(b, k, id, NULL, e);
     if (rc == 0 && (int64_t)time(NULL) >= b->c[k].until + AI__BATCH_SETTLED) return ai__batch_settled(b, k, NULL, "the provider does not list it", e);
@@ -3488,7 +3614,9 @@ int ai_batch_cancel(ai_batch *b) {
 #undef AI__BATCH_ITEM
 #undef AI__BATCH_LINE
 #undef AI__BATCH_SETTLED
+#undef AI__ENV_HEADERS
 #undef AI__HTTP_IDLE
+#undef AI__HTTP_KEY
 #undef AI__HTTP_MAX
 #undef AI__HTTP_MAX_ERROR
 #undef AI__KEYS

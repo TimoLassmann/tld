@@ -33,11 +33,17 @@ fi
 [ -n "$PY" ] || { echo "FAIL  no python for the mock server"; exit 1; }
 
 # No real key, server or proxy of whoever runs this reaches a program below.
-unset ANTHROPIC_API_KEY TLD_AI_KEY_CMD TLD_AI_LLM TLD_AI_DECIDER TLD_AI_EMBEDDER TLD_AI_NUM_CTX TLD_AI_TIMEOUT TLD_AI_FRESH
+unset ANTHROPIC_API_KEY ANTHROPIC_WORKSPACE_ID TLD_AI_KEY_CMD TLD_AI_LLM TLD_AI_DECIDER TLD_AI_EMBEDDER TLD_AI_NUM_CTX TLD_AI_TIMEOUT TLD_AI_FRESH
 unset http_proxy https_proxy HTTPS_PROXY all_proxy ALL_PROXY
 free_port() { "$PY" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 CLOUD_CLOSED=$(free_port)
 export CLOUD_CLOSED TLD_AI_HOST=http://127.0.0.1:$CLOUD_CLOSED TLD_AI_DB=off TLD_AI_REVIEWS=$T/reviews
+
+# The batch groups fork step after step from a process that may have threads, of the system's libraries: ThreadSanitizer, and
+# under it macOS, would end the children for that alone.
+if grep -q -a __tsan_init "$B/cloud-test$X"; then
+    export TSAN_OPTIONS="${TSAN_OPTIONS:+$TSAN_OPTIONS:}die_after_fork=0" OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+fi
 
 # start NAME SCRIPT [ARGS...]: run SCRIPT PORT ARGS, wait until it listens; sets PORT
 start() {
@@ -97,7 +103,7 @@ batch_mock() {
 }
 group_batch() { # submit, collect, results of every kind, splitting
     batch_mock
-    run "batches: run again, collect, replay" batch batch-mixed batch-cancel batch-io
+    run "batches: run again, collect, replay" batch batch-mixed batch-cancel batch-io batch-secret batch-workspace
     : >"$T/b.log"
     "$B/cloud-test-small" batch-split >"$T/out" 2>"$T/err"; rc=$?
     check "batches of limited size ($(grep -c '^ok' "$T/out") checks)" $rc "rc=$rc $(grep -v '^ok' "$T/out"; cat "$T/err")"
@@ -116,6 +122,7 @@ group_batch() { # submit, collect, results of every kind, splitting
 }
 group_batch_crash() { # never two batches for one
     batch_mock
+    run "a clock that is wrong" batch-clock # first: the next group leaves batches that run
     run "interrupted submissions" batch-lost
     start_mock k # another: batches of the same size that still run there could be the ones looked for
     run "a program killed at any point" batch-killed

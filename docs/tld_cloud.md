@@ -74,7 +74,8 @@ Options for Claude models:
                 reaches it is AI_ELENGTH, and is paid for
 .think          the effort: "low", "medium", "high", "xhigh" or "max", where the model has
                 it; "true": think at the model's default effort; "false": do not, which
-                recent models refuse. ai_last()->thinking is then a summary
+                recent models refuse. ai_last()->thinking is then a summary. For Claude
+                Opus 4.5 a level is the effort alone, without thinking
 .stop           stop sequences
 .prompt_cache   see COSTS
 ```
@@ -101,12 +102,17 @@ keychain:
 
 ```text
 security add-generic-password -s anthropic -a "$USER" -w     (asks for the key, once)
-export TLD_AI_KEY_CMD='security find-generic-password -s anthropic -w'
+export TLD_AI_KEY_CMD='security find-generic-password -s "$TLD_AI_KEY_FOR" -w'
 ```
 
-The command finds the provider's name in TLD_AI_KEY_FOR, so one command can serve
-several. It has 60 s. No key, or one that the provider refuses, is AI_EAUTH. There is no
-function that takes a key, so that none ends up in source code.
+The command finds the provider's name, "anthropic", in TLD_AI_KEY_FOR. It is asked for the key of
+every provider that has no variable set, so let it use that name: one that always prints the
+same key gives it to all of them. It has 60 s. No key, or one that the provider refuses, is
+AI_EAUTH. There is no function that takes a key, so that none ends up in source code.
+
+An Anthropic key that is scoped to the organization, not to one workspace, needs the workspace
+to use in ANTHROPIC_WORKSPACE_ID ("wrkspc_..."), which goes with every request. Without it, or
+with a wrong one, a request is AI_EAUTH. Leave it unset for other keys.
 
 The key is read at the first request and kept in memory until the end, a refusal, or
 ai_cloud_forget_keys(). It is sent to the provider's own host only, over HTTPS with the
@@ -194,7 +200,8 @@ attempt would have ended by TLD_AI_TIMEOUT.
 
 Limits. There is a second payment if the batch file is deleted before its answers are
 collected, if two files have the same request, or if the key meanwhile changes to one of another
-workspace, which cannot see the batch. The answers can be fetched for 29 days. The batch
+workspace, which cannot see the batch, or if the clock of this machine is moved by more than a day after
+an interrupted submission. The answers can be fetched for 29 days. The batch
 file holds prompts and answers, and no key; only its owner can read it. It belongs on a local disk, and
 while one process has it open no other can. It is read into memory whole. Conversations
 and .on_text are not for batches. Prompts that share a long .system are cheaper still with
@@ -225,7 +232,7 @@ AI_EARG       an option or a request that the provider does not take
 AI_ENOMODEL   the provider does not know the model
 AI_ENOSERVER  no connection
 AI_EAUTH      no key, a key refused, no permission, a billing problem
-AI_ELIMIT     a rate or spending limit, or the provider is overloaded
+AI_ELIMIT     a rate or spending limit, also one you set yourself, or the provider is overloaded
 AI_EREFUSED   the model declined
 AI_ELENGTH    the reply was cut off
 AI_EHTTP      timeout, broken connection, any other HTTP error
@@ -310,7 +317,8 @@ Overwrite and forget the keys held in memory. The next request reads them again.
 ```c
 typedef struct {
     const char *model;      /* "anthropic/claude-opus-5-6"; holds for a name with a date, as in
-                               "...-20261021", too, unless that has rows of its own */
+                               "...-20261021" or "...-2026-10-21", too, unless that has rows
+                               of its own */
     long   above;
     double input, output;
     double cache_read;      /* prompt tokens read from the provider's cache */

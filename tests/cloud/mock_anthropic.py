@@ -27,9 +27,12 @@ What it answers is decided by marks in the last user text, "[mark]" or "[mark va
     [split N] [crlf] [pings]            the stream in pieces of N bytes; CRLF lines; more events
     [cut N]                             the connection ends after N bytes of the stream
     [nostop]                            no message_stop
+    [tell-key]                          the error event, or the errored result of a batch, repeats the key
+    [org-key]                           the key belongs to no workspace: the request has to name one
     [linger]                            the connection stays open after message_stop, silent
     [delta]                             a delta of an unknown type
     [hang] [stall]                      no reply; no more after the first event
+    [spent] [spent workspace]           a spending limit that the user set is reached
     [redirect] [echo-key] [html]        a 302; an error that repeats the key; an error that is no JSON
 
 It has the Message Batches too. Results come in another order than the requests, are made when the
@@ -50,7 +53,7 @@ and about the request itself: [errored TYPE] [expired] [canceled], [begun] (a ca
 result, as its documentation says.
 
 LOG gets a line of JSON per request: {"method","path","key","version","body","status"}, where "key"
-says whether it was the right one, and "made" with its id when it made a batch. The key itself is not
+says whether it was the right one, "workspace" when a header names one, and "made" with its id when it made a batch. The key itself is not
 written anywhere.
 """
 import base64, datetime, hashlib, json, os, re, socket, ssl, sys, threading, time, urllib.parse
@@ -61,7 +64,8 @@ VERSION = "2026-10-21"
 ADAPTIVE = ["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5", "claude-sonnet-5-6", "claude-haiku-5-5",
             "claude-opus-4-6", "claude-sonnet-4-6"]
 ALWAYS = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"]      # thinking cannot be turned off
-MODELS = ADAPTIVE + ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-unpriced-9"]
+EFFORT = ADAPTIVE + ["claude-opus-4-5"]                                   # has effort, and no adaptive thinking
+MODELS = EFFORT + ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-unpriced-9"]
 lock = threading.Lock()
 written = {}      # call id -> the whole content it was part of
 prefixes = {}     # hash of a prefix -> its tokens: the simulated prompt cache
@@ -222,6 +226,7 @@ def check(body):
         only(oc, "output_config", "effort", "format")
         need(oc.get("effort", "low") in ("low", "medium", "high", "xhigh", "max"),
              "output_config.effort: Input should be 'low', 'medium', 'high', 'xhigh' or 'max'")
+        need("effort" not in oc or body["model"] in EFFORT, "This model does not support the effort parameter.")
         if "format" in oc:
             only(oc["format"], "output_config.format", "type", "schema")
             need(oc["format"].get("type") == "json_schema", "output_config.format.type: Input should be 'json_schema'")
@@ -396,6 +401,10 @@ def shape(type, msg):
     return {"type": "error", "error": {"type": type, "message": msg}, "request_id": None}
 
 
+def told(marks):
+    return ": x-api-key: " + KEY if "tell-key" in marks else ""
+
+
 class Batch:
     def __init__(self, body):
         only(body, "", "requests")
@@ -421,7 +430,7 @@ class Batch:
             except Bad as e:
                 res = {"type": "errored", "error": shape(e.type, e.msg)}
             if "errored" in marks:
-                res = {"type": "errored", "error": shape(marks["errored"] or "api_error", "It went wrong")}
+                res = {"type": "errored", "error": shape(marks["errored"] or "api_error", "It went wrong" + told(marks))}
             for k in ("expired", "canceled"):
                 if k in marks:
                     res = {"type": k}
@@ -501,7 +510,7 @@ def events(msg, marks):
             yield "later_event", {"type": "later_event", "x": [1]}
         yield "content_block_stop", {"type": "content_block_stop", "index": i}
     if "error" in marks:
-        yield "error", {"type": "error", "error": {"type": marks["error"], "message": "Overloaded"}}
+        yield "error", {"type": "error", "error": {"type": marks["error"], "message": "Overloaded" + told(marks)}}
         return
     u = msg["usage"]
     yield "message_delta", {"type": "message_delta", "delta": {"stop_reason": msg["stop_reason"], "stop_sequence": None, "stop_details": msg["stop_details"]},
@@ -517,6 +526,8 @@ class H(BaseHTTPRequestHandler):
         pass
 
     def note(self, body, status, **more):
+        if self.headers.get("anthropic-workspace-id"):
+            more["workspace"] = self.headers["anthropic-workspace-id"]
         with lock, open(log_path, "a") as f:
             f.write(json.dumps({"method": self.command, "path": self.path, "key": self.headers.get("x-api-key") == KEY,
                                 "version": self.headers.get("anthropic-version"), "body": body, "status": status, **more}) + "\n")
@@ -526,10 +537,15 @@ class H(BaseHTTPRequestHandler):
         need(self.headers.get("x-api-key") == KEY, "invalid x-api-key", status=401, type="authentication_error")
         need(self.headers.get("anthropic-version"), "anthropic-version: header is required")
         need(self.headers.get("anthropic-version") == VERSION, "anthropic-version: not a version this mock has")
+        w = self.headers.get("anthropic-workspace-id")
+        if w is not None:
+            need(re.fullmatch(r"wrkspc_[a-zA-Z0-9]+", w), "anthropic-workspace-id header must be a valid workspace ID.")
+            need(w != "wrkspc_elsewhere", "Workspace `0f0e0d0c-0000-4000-8000-000000000000` not found.", status=404, type="not_found_error")
 
     def send(self, status, data, headers=(), type="application/json"):
         raw = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response_only(status)
+        self.send_header("Date", self.date_time_string())
         self.send_header("Content-Type", type)
         self.send_header("Content-Length", str(len(raw)))
         for k, v in headers:
@@ -644,6 +660,12 @@ class H(BaseHTTPRequestHandler):
         except Bad as e:
             return self.fail(e, raw)
         marks, text = marks_of(body)
+        if "org-key" in marks and not self.headers.get("anthropic-workspace-id"):
+            return self.fail(Bad("This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID "
+                                 "of the workspace to use. Add the header, or use an API key that is scoped to a workspace."), raw)
+        if "spent" in marks:
+            return self.fail(Bad("You have reached your specified %sAPI usage limits. You will regain access on 2027-02-01 at 00:00 UTC."
+                                 % ("workspace " if marks["spent"] else "")), raw)
         if "fail" in marks:
             status, n = (marks["fail"].split() + ["1000000"])[:2]
             with lock:

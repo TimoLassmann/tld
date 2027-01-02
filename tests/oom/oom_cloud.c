@@ -69,6 +69,11 @@ static int sc_error(void)
         const char *s = ai_text_with(AI_OPTS(OPUS), "Hi [fail 529 1000000] [should-retry false] [code busy]");
         return done(!s && ai_status() == AI_ELIMIT && strstr(ai_error(), "HTTP 529 overloaded_error, busy: It went wrong (request req_mock529)"));
 }
+static int sc_tell_key(void) /* the key is taken out of a line of the reply */
+{
+        const char *s = ai_text_with(AI_OPTS(OPUS), "Hi [error api_error] [tell-key]");
+        return done(!s && ai_status() == AI_EHTTP && strstr(ai_error(), "x-api-key: [key]"));
+}
 static int sc_refusal(void)
 {
         const char *s = ai_text_with(AI_OPTS(OPUS), "Hi [stop refusal] [category bio]");
@@ -139,6 +144,7 @@ static const struct oom_scenario scenarios[] = {
         {"history", sc_history, "a conversation with a reply of another model", NULL, 0},
         {"stream", sc_stream, "a streamed reply, cancelled at its third piece", NULL, 0},
         {"error", sc_error, "an error reply", NULL, 0},
+        {"tell-key", sc_tell_key, "an error that repeats the key", NULL, 0},
         {"refusal", sc_refusal, "a refusal", NULL, 0},
         {"key", sc_key, "a key from a command", NULL, 0},
         {"batch", sc_batch, "a batch: results of every kind, read again, sent again", NULL, 17},
