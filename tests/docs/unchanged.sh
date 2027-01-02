@@ -1,15 +1,15 @@
 #!/bin/sh
 # tests/docs/unchanged.sh TLDDOC SRC_DIR WORK_DIR
 # A docs run that changes nothing writes nothing, and one that changes a file replaces it
-# whole. tlddoc reads ROOT/tld.h and ROOT/tld_doc.h and writes ROOT/docs/tld.md,
-# ROOT/docs/tld_card.md, ROOT/docs/tld_doc.md and the corpus block in
-# ROOT/tld_doc.h. This test copies the two headers to WORK_DIR/root and runs tlddoc
+# whole. tlddoc reads ROOT/tld.h, ROOT/tld_cloud.h and ROOT/tld_doc.h and writes
+# ROOT/docs/tld.md, ROOT/docs/tld_card.md, ROOT/docs/tld_cloud.md, ROOT/docs/tld_doc.md and the corpus block in
+# ROOT/tld_doc.h. This test copies the three headers to WORK_DIR/root and runs tlddoc
 # there only (never on SRC_DIR):
-#   1. a second run reports each of the four outputs as unchanged and touches no file or
+#   1. a second run reports each of the five outputs as unchanged and touches no file or
 #      directory (cmp against a copy, and find -newer a marker file);
 #   2. after a doc comment in the copy's tld.h and one in its tld_doc.h are edited, the
-#      run rewrites tld.md, tld_doc.md and tld_doc.h (tld_card.md stays: the edit is
-#      not in a section of the card) (keeping its mode, set to 0640 for
+#      run rewrites tld.md, tld_doc.md and tld_doc.h (tld_card.md and tld_cloud.md
+#      stay: they hold neither comment) (keeping its mode, set to 0640 for
 #      the test), the edits show in them, --check passes and no temporary file is left;
 #   3. when the manuals' directory cannot be written (skipped for root, who can write
 #      anything), the run fails with an ERROR line, leaves the manual as it was and
@@ -19,17 +19,17 @@ TLDDOC=$1
 SRC=$2
 W=$3
 R=$W/root
-OUTS="tld_doc.h docs/tld.md docs/tld_card.md docs/tld_doc.md"
+OUTS="tld_doc.h docs/tld.md docs/tld_card.md docs/tld_cloud.md docs/tld_doc.md"
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail + 1)); }
 
-# The files under the copy, which must be the two headers, the two manuals and the card only.
+# The files under the copy, which must be the three headers, the three manuals and the card only.
 files() { (cd "$R" && find . -type f | LC_ALL=C sort | tr '\n' ' '); }
-EXPECT="./docs/tld.md ./docs/tld_card.md ./docs/tld_doc.md ./tld.h ./tld_doc.h "
+EXPECT="./docs/tld.md ./docs/tld_card.md ./docs/tld_cloud.md ./docs/tld_doc.md ./tld.h ./tld_cloud.h ./tld_doc.h "
 
 rm -rf "$W"
 mkdir -p "$R" "$W/snap/docs" || exit 1
-for f in tld.h tld_doc.h; do
+for f in tld.h tld_cloud.h tld_doc.h; do
         cp "$SRC/$f" "$R/$f" || exit 1
 done
 
@@ -93,4 +93,4 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 [ "$fail" = 0 ] || { echo "docs-unchanged: $fail checks failed (outputs in $W)"; exit 1; }
-echo "docs-unchanged: a second run leaves all four outputs unchanged; an edit rewrites them whole"
+echo "docs-unchanged: a second run leaves all five outputs unchanged; an edit rewrites them whole"

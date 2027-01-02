@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/names/check.sh CC SRC_DIR [NM]: every name tld.h gives a program follows the
+# tests/names/check.sh CC SRC_DIR [NM [CURL_INCLUDE_DIR]]: every name tld.h gives a program follows the
 # naming rules, so it cannot collide with the program's own names. The ai module has its
 # own prefix, ai_ / AI_ (internals ai__ / AI__), wherever tld_ / TLD_ is written below:
 #   global symbols                     tld_...   (internals tld__...)
@@ -13,12 +13,14 @@
 #   types, constants and variables     tld_... / TLD_... (from the index of docs/tld.md)
 # the same rules for what tld_doc.h adds to tld.h, with the prefixes
 # tld_doc_ / tld__doc_ / TLD_DOC_ / TLD__DOC_ (index of docs/tld_doc.md),
-# and a program that defines common names (next, search, Parser, NODE_ROOT, AT, ...)
+# for what tld_cloud.h adds (ai_cloud_ / ai_price / ai__, TLD_CLOUD_ / TLD__CLOUD_; skipped
+# without the headers of libcurl), and a program that defines common names (next, search, Parser, NODE_ROOT, AT, ...)
 # after the implementation compiles (tests/names/clash.c).
 set -u
 CC=$1
 SRC=$2
 NM=${3:-nm}
+CURL=${4:-}
 T=$(mktemp -d "${TMPDIR:-/tmp}/tld-names.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 fail=0
@@ -142,6 +144,36 @@ if [ -f "$SRC/tld_doc.h" ]; then
                 elif [ -s "$T/dbadidx" ]; then bad "tld_doc.h documented names outside the rules:"; sed 's/^/        /' "$T/dbadidx"
                 else echo "ok    tld_doc.h: $(wc -l < "$T/dindex" | tr -d ' ') documented names: tld_doc_ / TLD_DOC_"; fi
         fi
+fi
+
+# tld_cloud.h: an optional part of the ai module, so its functions and types are
+# ai_cloud_... and ai_price..., its internals ai__ and its macros TLD_CLOUD_. A file that
+# only includes it gets nothing of libcurl.
+if [ -f "$SRC/tld_cloud.h" ] && printf '#include <curl/curl.h>\n' > "$T/curl.c" && $CC ${CURL:+-idirafter "$CURL"} -fsyntax-only "$T/curl.c" 2>/dev/null; then
+        cc11() { $CC -std=c11 -I"$SRC" ${CURL:+-idirafter "$CURL"} "$@"; }
+        cmacros() { cc11 -dM -E "$1" | awk '$1 == "#define" {sub(/\(.*/, "", $2); print $2}' | sort -u; }
+        printf '#define TLD_CLOUD_IMPLEMENTATION\n#include "tld_cloud.h"\n' > "$T/cloud_impl.c"
+        printf '#include "tld_cloud.h"\n' > "$T/cloud_use.c"
+        printf '#include "tld.h"\n' > "$T/cloud_base.c"
+        printf '#define TLD_IMPLEMENTATION\n#include "tld.h"\n' > "$T/cloud_base_impl.c"
+        grep -h '^#include <' "$SRC/tld_cloud.h" >> "$T/cloud_base_impl.c"
+        printf '#define TLD_IMPLEMENTATION\n#define TLD_CLOUD_IMPLEMENTATION\n#include "tld_cloud.h"\n' > "$T/cloud_all.c"
+        if cc11 -c "$T/cloud_impl.c" -o "$T/cloud_impl.o"; then
+                $NM "$T/cloud_impl.o" | awk 'NF == 3 && $2 ~ /^[TDBSRCtdbsrc]$/ {print $2, $3}' | sed 's/ _/ /' > "$T/csyms"
+                awk '$1 ~ /^[TDBSRC]$/ && $2 !~ /^ai_(cloud_|price_)/ {print "global " $2}
+                     $1 ~ /^[tdbsrc]$/ && $2 !~ /^ai__/ && $2 !~ /[.$]/ && $2 !~ /^(l_|ltmp|L|_)/ {print "static " $2}' "$T/csyms" > "$T/cbadsym"
+                if [ -s "$T/cbadsym" ]; then bad "tld_cloud.h symbols outside ai_cloud_ / ai_price_ / ai__:"; sed 's/^/        /' "$T/cbadsym"
+                else echo "ok    tld_cloud.h: $(wc -l < "$T/csyms" | tr -d ' ') symbols: globals ai_cloud_ or ai_price_, statics ai__"; fi
+        else
+                bad "tld_cloud.h implementation does not compile"
+        fi
+        for v in base use base_impl all; do cmacros "$T/cloud_$v.c" > "$T/cm_$v"; done
+        { comm -13 "$T/cm_base" "$T/cm_use"; comm -13 "$T/cm_base_impl" "$T/cm_all"; } | sort -u > "$T/cm_new"
+        grep -vE '^(TLD_CLOUD_[A-Z]+|TLD__CLOUD_IMPLEMENTED)$' "$T/cm_new" > "$T/cbadmac"
+        if [ -s "$T/cbadmac" ]; then bad "tld_cloud.h macros outside TLD_CLOUD_, or not #undef'd:"; sed 's/^/        /' "$T/cbadmac"
+        else echo "ok    tld_cloud.h: $(wc -l < "$T/cm_new" | tr -d ' ') macros: TLD_CLOUD_, the others are #undef'd"; fi
+else
+        echo "SKIP  tld_cloud.h: no headers of libcurl"
 fi
 
 # a program reusing common names

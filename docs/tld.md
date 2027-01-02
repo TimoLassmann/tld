@@ -435,7 +435,8 @@ prompt for 5 minutes, which makes the next turn cheaper; .prompt_cache changes t
 
 Opt-in only. A cloud model is one whose /api/tags entry has "remote_host"; it is
 reached through the local server like any other (tld.h does no HTTPS). A backend that the
-program registers (ai_backend) may reach one in its own way. The defaults
+program registers (ai_backend) may reach one in its own way: tld_cloud.h, a header of
+its own that needs libcurl, does so for Claude models. The defaults
 are local models, so prompts leave the machine only when such a model is named in
 TLD_AI_LLM, TLD_AI_DECIDER, TLD_AI_EMBEDDER or .model. A server that is not signed in answers
 with an HTTP error, which comes back as AI_EHTTP with the server's message.

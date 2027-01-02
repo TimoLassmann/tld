@@ -56,6 +56,18 @@ add_library(tld-dev STATIC ${CMAKE_CURRENT_BINARY_DIR}/tld_impl.c)
 target_include_directories(tld-dev PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(tld-dev PRIVATE m Threads::Threads)
 
+# tld-cloud: tld_cloud.h compiled once in the same way, for programs that use cloud models.
+# It needs libcurl; without it everything else is built as usual.
+find_package(CURL 7.68 QUIET)
+if(CURL_FOUND)
+  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tld_cloud_impl.c
+    CONTENT "#define TLD_CLOUD_IMPLEMENTATION\n#include \"tld_cloud.h\"\n" @ONLY)
+  add_library(tld-cloud STATIC ${CMAKE_CURRENT_BINARY_DIR}/tld_cloud_impl.c)
+  target_link_libraries(tld-cloud PUBLIC tld-dev PRIVATE CURL::libcurl m Threads::Threads)
+else()
+  message(STATUS "libcurl 7.68 or later not found: tld_cloud.h, its tests and its example are not built")
+endif()
+
 # Only build tests when tld is the main project, not a subproject
 if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
   include(CTest)

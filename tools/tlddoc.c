@@ -1,14 +1,14 @@
-/* tlddoc - write the tld manuals, docs/tld.md and docs/tld_doc.md, from the comments in
- * tld.h and tld_doc.h, so the manuals follow the headers; the card docs/tld_card.md, the
+/* tlddoc - write the tld manuals, docs/tld.md, docs/tld_cloud.md and docs/tld_doc.md, from the
+ * comments in tld.h, tld_cloud.h and tld_doc.h, so the manuals follow the headers; the card docs/tld_card.md, the
  * rules of tld.h on one page, from the top comment of tld.h; and the corpus block in
  * tld_doc.h from the entries of docs/tld.md.
  *
  *   tlddoc [--check] [--out DIR] ROOT
  *   tlddoc --examples DIR ROOT
  *
- * ROOT is the repository root (it holds the two headers); DIR defaults to ROOT/docs
+ * ROOT is the repository root (it holds the three headers); DIR defaults to ROOT/docs
  * and holds the manuals (the corpus block is always written into ROOT/tld_doc.h).
- * Without --check the four outputs are made in one run; one whose file already holds
+ * Without --check the five outputs are made in one run; one whose file already holds
  * that text is left alone (not even its modification time changes, so a docs run that
  * changes nothing rebuilds nothing) and reported as unchanged, the others are written to
  * a temporary file beside them and renamed over them, so a failed run never leaves a
@@ -29,13 +29,13 @@
  *   TLD_VERSION of tld.h. The block is not documented in docs/tld_doc.md.
  *
  * --examples writes no manual and no corpus block. Each block the manual shows as C (a
- * code example in a doc comment of tld.h or tld_doc.h) becomes its own
- * program, DIR/tld-NN.c or DIR/tld_doc-NN.c: #define lines, top-level
+ * code example in a doc comment of one of the headers) becomes its own
+ * program, DIR/tld-NN.c, DIR/tld_cloud-NN.c or DIR/tld_doc-NN.c: #define lines, top-level
  * macro invocations and whole function definitions at file scope, the other lines in a
  * function returning int (0 at its end, so an example leaves with return 1 when a call
  * fails), and a main that returns its result.
  * Blocks with an #include (the USAGE lines) are skipped. tests/docs/examples.sh
- * compiles and runs them (the doc-examples and doc-examples-doc tests).
+ * compiles and runs them (the doc-examples, doc-examples-cloud and doc-examples-doc tests).
  *
  * Build: cc -std=c11 tools/tlddoc.c -o tlddoc -lm -lpthread (or the CMake target).
  *
@@ -59,8 +59,8 @@
  *   that is indented further, or aligned with runs of spaces, is shown verbatim.
  *
  * WHAT IS PUBLIC
- *   Everything outside TLD_IMPLEMENTATION / TLD_DOC_IMPLEMENTATION,
- *   split into modules (tld.h) or sections (tld_doc.h) at the "---- name ----"
+ *   Everything outside TLD_IMPLEMENTATION / TLD_CLOUD_IMPLEMENTATION /
+ *   TLD_DOC_IMPLEMENTATION, split into modules (tld.h) or sections (the others) at the "---- name ----"
  *   banner lines.
  *   Skipped: anything inside #if/#ifdef ..._IMPLEMENTATION, static declarations, names
  *   that start with '_' or contain "__", include guards, macros #undef'd in the same
@@ -2759,14 +2759,14 @@ static int count_lines(tld_strbuf *b)
 static void usage(void)
 {
         fprintf(stderr, "usage: tlddoc [--check] [--out DIR] [--examples DIR] ROOT\n"
-                "  Writes DIR/tld.md and DIR/tld_doc.md (DIR defaults to ROOT/docs) from the\n"
-                "  comments in ROOT/tld.h and ROOT/tld_doc.h, DIR/tld_card.md (the rules of\n"
+                "  Writes DIR/tld.md, DIR/tld_cloud.md and DIR/tld_doc.md (DIR defaults to ROOT/docs)\n"
+                "  from the comments in ROOT/tld.h, tld_cloud.h and tld_doc.h, DIR/tld_card.md (the rules of\n"
                 "  tld.h on one page) from the top comment of ROOT/tld.h, and the corpus block\n"
                 "  in ROOT/tld_doc.h from the entries of DIR/tld.md.\n"
                 "  --check writes nothing and exits 1 if a file is out of date or a public\n"
                 "  symbol has no doc comment.\n"
                 "  --examples DIR writes no manual: each code example of the doc comments of\n"
-                "  tld.h and tld_doc.h goes to DIR/tld-NN.c or DIR/tld_doc-NN.c, a program\n"
+                "  the headers goes to DIR/tld-NN.c, tld_cloud-NN.c or tld_doc-NN.c, a program\n"
                 "  that compiles on its own.\n");
 }
 
@@ -2801,15 +2801,15 @@ int main(int argc, char *argv[])
 {
         /* the corpus covers the first N_CORPUS headers; tld_doc.h comes last because its
          * corpus block is written from them */
-        enum { N_FILES = 2, N_CORPUS = 1, LIB = 0, DOC = 1 };
-        static const char *files[N_FILES] = {"tld.h", "tld_doc.h"};
-        static const char *outs[N_FILES] = {"tld.md", "tld_doc.md"};
-        static const char *impl[N_FILES] = {"TLD_IMPLEMENTATION", "TLD_DOC_IMPLEMENTATION"};
+        enum { N_FILES = 3, N_CORPUS = 1, LIB = 0, DOC = 2 };
+        static const char *files[N_FILES] = {"tld.h", "tld_cloud.h", "tld_doc.h"};
+        static const char *outs[N_FILES] = {"tld.md", "tld_cloud.md", "tld_doc.md"};
+        static const char *impl[N_FILES] = {"TLD_IMPLEMENTATION", "TLD_CLOUD_IMPLEMENTATION", "TLD_DOC_IMPLEMENTATION"};
         const char *root = NULL;
         const char *outdir = NULL;
         int check = 0;
         int problems = 0;
-        header *hs[N_FILES] = {NULL, NULL};
+        header *hs[N_FILES] = {NULL, NULL, NULL};
         tld_strbuf *o = NULL;
         tld_strbuf *path = NULL;
         tld_strbuf *src = NULL;
