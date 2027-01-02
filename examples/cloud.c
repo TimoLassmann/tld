@@ -44,12 +44,15 @@ int main(int argc, char **argv) {
     if (ai_cloud_use("anthropic", &config) != TLD_OK) return failed("anthropic");
 
     /* the default model of tld.h, on this machine */
-    const char *wish = ai_text("Say in one sentence, without names or numbers, what this letter asks for:\n\n%s",
+    fprintf(stderr, "cloud: waiting for the local model\n");
+    const char *wish = ai_text_with(AI_OPTS(.think = "false"), /* one sentence needs no long thinking */
+                               "Say in one sentence, without names or numbers, what this letter asks for:\n\n%s",
                                TLD_STR(letter));
     tld_strbuf_free(letter);
     if (!wish) return failed("the local model");
     if (verbose) fprintf(stderr, "%s: %s\n", ai_last()->model, wish);
 
+    fprintf(stderr, "cloud: waiting for %s\n", name);
     struct answer a;
     const ai_opts *claude = AI_OPTS(.model = ai_fmt("anthropic/%s", name), .num_predict = AI_I(4000));
     if (ai_fill_with(claude, &a, answer, "Draft the answer to a letter. What it asks for: %s", wish) != TLD_OK) return failed(name);
