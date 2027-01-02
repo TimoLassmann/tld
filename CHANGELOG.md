@@ -18,10 +18,13 @@ A new optional header. A program names a Claude model where it names a local one
 - The cost of each call in `ai_last()->cost`, from a built-in table of list prices that
   `ai_price_set` changes. Prompts are kept in the provider's cache: in conversations by
   default, elsewhere with `.prompt_cache`.
-- `examples/cloud.c`, and the CMake library `tld-cloud`. Without libcurl 7.68 or later CMake
-  leaves out the header's library, tests and example, and says so.
-
-Batches are not there yet.
+- Batches at half the price: `ai_batch_open`, `ai_batch_text`, `ai_batch_fill`, `ai_batch_submit`,
+  `ai_batch_collect`, `ai_batch_wait`, `ai_batch_get`, `ai_batch_get_fill`, `ai_batch_again`,
+  `ai_batch_cancel`, `ai_batch_close`. A batch file keeps requests and answers, so a program can
+  end and be run again, and an interrupted submission is looked up at the provider before
+  anything is sent again. Answers go into `TLD_AI_DB` under the key of the ordinary call.
+- `examples/cloud.c`, `examples/batch.c`, and the CMake library `tld-cloud`. Without libcurl 7.68 or later CMake
+  leaves out the header's library, tests and examples, and says so.
 
 ### Tests
 
@@ -30,6 +33,9 @@ Batches are not there yet.
   No test contacts the provider. `cloud-layers` checks that only the provider's own layer
   names its fields and models. `fuzz-cloud`, `oom-cloud`, `cloud-tsan`, `single-header-cloud`,
   `doc-examples-cloud`.
+- `cloud-batch`, `cloud-batch-crash`, `cloud-batch-threads` (`tests/cloud/batch.h`): a program run again
+  in new processes, killed at each write and request, results in another order and of every kind.
+  The mock counts the batches it makes: never two for one.
 
 ## Models of a backend, beside the local ones (unreleased)
 

@@ -270,7 +270,23 @@ the provider's prompt cache by default; for other calls ask for it with `.prompt
 Claude has no `.temperature`, `.seed` or `.num_ctx`, no embeddings and no decision models: such a
 call fails with `AI_EARG` and a message that names the option. The
 [manual](docs/tld_cloud.md) has the options, the errors, what is tried again and what the
-protection of the key does not cover. Batches at half price are not there yet.
+protection of the key does not cover.
+
+**Batches.** Work that can wait costs half: many text and struct requests sent at once, and
+answered within 24 hours, most within one.
+
+```c
+ai_batch *b = ai_batch_open("reviews.batch");      /* remembers what was sent, and the answers */
+int id = ai_batch_text(b, AI_OPTS(.model = "anthropic/claude-opus-5-6"), "Summarise: %s", text);
+ai_batch_counts c;
+if (ai_batch_submit(b) == TLD_OK && ai_batch_wait(b, 3600, &c) == TLD_OK) puts(ai_batch_get(b, id));
+ai_batch_close(b);
+```
+
+The program may end while it waits. Run again, it finds its requests in the batch file, sends
+none of them twice and collects the answers, also after a crash. They go into `TLD_AI_DB` too, where
+the ordinary calls find them. `examples/batch.c` is a complete program; the manual says what
+happens to requests that fail or expire, and when something can still be paid for twice.
 
 ## Using tld_doc.h
 

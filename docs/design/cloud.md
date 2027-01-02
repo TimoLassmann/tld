@@ -1,8 +1,6 @@
 # Design: paid cloud models for the ai module (tld_cloud.h)
 
-Status: 2027-01-02, branch `feature/anthropic`. Built: the `tld.h` part and `tld_cloud.h`
-(steps A to C and E of section 14). Not built: batches (section 11, step D), for which
-`ai__batch_ops` and the hooks in `tld.h` are there. API facts
+Status: 2027-01-02, branch `feature/anthropic`. Built: all steps of section 14. API facts
 are from the Claude API documentation read on that day (version `2026-10-21`); section 15
 lists what could not be checked.
 
@@ -467,7 +465,7 @@ TLD_API ai_batch *ai_batch_open(const char *path);    /* the batch file; created
 TLD_API void ai_batch_close(ai_batch *b);             /* the work goes on at the provider */
 
 /* Queue what ai_text_with / ai_fill_with would send. Returns the entry's number, from 0, or -1.
- * A request the file already has gives that entry's number and queues nothing. */
+ * A request the file had when it was opened gives that entry's number and queues nothing. */
 TLD_API int ai_batch_text(ai_batch *b, const ai_opts *o, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));            /* and a macro that wants a literal fmt */
 TLD_API int ai__batch_fill(ai_batch *b, const ai_opts *o, const ai_type *t, const char *fmt, ...)
@@ -489,13 +487,16 @@ TLD_API int ai_batch_cancel(ai_batch *b);
 A program run again from the start does the right thing: `open`, the same `text`/`fill` calls,
 `submit`, `wait`, `get`. Nothing is paid twice, and the numbers are the same.
 
-- The model must be routed to a cloud provider with `batch` operations, else `AI_EARG`. So are
-  `.on_text` and conversations. Entries of several providers may share a file.
-- The n-th identical request *since this open* is key `#n`. If an `add` line of the file has that key: that entry. Else
-  if `TLD_AI_DB` has it (and not `.fresh`): an entry that is done at cost 0. Else queued.
-- `submit` splits by the provider's limits (Anthropic: 100,000 requests, 256 MB) into *chunks*.
+- The model must be routed to a cloud provider with `batch` operations, and `ai_cloud_use` must have been
+  called for it, else `AI_EARG`. `.on_text` is `AI_EARG` too; there is no function for conversations. Entries
+  of several providers may share a file.
+- A request is translated when it is queued, so an option the provider does not take fails at once.
+- The n-th identical request *since this open* is the n-th entry of the file with that key. After the last one a new
+  entry gets the next free `#n`. If `TLD_AI_DB` has that (and not `.fresh`) it is done at cost 0, else queued.
+- `submit` first settles chunks that are unknown (see Crash safety), then sends. It splits by the provider's limits (Anthropic: 100,000 requests, 256 MB) into *chunks*.
 - `wait` polls after 1 s, doubling to 60 s. TLD_OK when nothing is queued, sent or unknown;
-  at the time limit TLD_FAIL with `AI_EHTTP`, and the work goes on.
+  at the time limit TLD_FAIL with `AI_EHTTP`, and the work goes on. No connection, a rate limit and
+  `AI_EHTTP` are waited out; a refused key, a full disk, or entries that are only queued end it at once.
 - `get` before the answer is there is `AI_EARG`. It sets `ai_last()` with tokens and the batch cost.
 - Use a handle from one thread at a time.
 
@@ -503,8 +504,9 @@ A program run again from the start does the right thing: `open`, the same `text`
 |---|---|
 | answer | Stored in `TLD_AI_DB` (when on) under the key an ordinary call uses, and in the loaded cache, so a later call in this process replays it too. |
 | answer that does not fit the struct | Stored too, as ordinary misfits are. `get_fill` is `AI_ESCHEMA` or `AI_EPARSE`. A later `ai_fill` replays it, then asks live as attempt 2. `again` uses the next `#n` that neither the file nor the cache has. |
-| refused, cut off | Paid, no answer: entry failed, not in the cache. |
-| errored, expired, cancelled | Not billed. Entry failed, not in the cache. `again` keeps the key. |
+| refused, cut off | Paid, no answer: entry failed, not in the cache. `again` keeps the key. |
+| errored, expired, cancelled | Not billed. Entry failed (expired `AI_EHTTP`, cancelled `AI_ECANCEL`, errored by its type), not in the cache. `again` keeps the key. |
+| no result, or one that cannot be read | Entry failed with `AI_EHTTP`; the cost of the file is then not set. |
 | results gone (29 days) | Entry failed, and the message says it was paid. |
 
 Nothing is ever resubmitted without `ai_batch_again`. Collected answers are added to `ai_total()` once.
@@ -512,16 +514,18 @@ Nothing is ever resubmitted without `ai_batch_again`. Collected answers are adde
 ### Batch file
 
 JSON lines, only appended, mode 0600 (it holds prompts and answers, never a key). Locked with
-`flock(LOCK_EX | LOCK_NB)` while open; a second open is `AI_EIO`. A cut-off last line is ignored.
+`flock(LOCK_EX | LOCK_NB)` while open, and not usable in a forked child; a second open is `AI_EIO`. A cut-off last
+line is removed. A damaged line elsewhere is `AI_EPARSE`, as to go on without it could pay twice.
 
 ```
 {"t":"open","v":1}
-{"t":"add","i":0,"kind":"fill","type":"fix","key":"0123456789abcdef#1","digest":"backend:anthropic",
- "model":"anthropic/claude-opus-5-6","endpoint":"/api/chat","request":{},"prompt_cache":{}}
-{"t":"sending","chunk":"NONCE","provider":"anthropic","base":"https://...","at":1798912345,"i":[0,1]}
+{"t":"add","i":0,"type":"fix","key":"0123456789abcdef#1","digest":"backend:anthropic",
+ "model":"anthropic/claude-opus-5-6","endpoint":"/api/chat","request":{},"prompt_cache":{}}    (no "type": text; "reply" when the cache had it)
+{"t":"sending","chunk":"NONCE","provider":"anthropic","base":"https://...","at":1798912345,"until":1798912646,"i":[0,1]}
 {"t":"sent","chunk":"NONCE","id":"msgbatch_..."}
 {"t":"notsent","chunk":"NONCE","why":"..."}
-{"t":"result","i":0,"reply":{}}                       (neutral, success or failure)
+{"t":"result","i":0,"reply":{}}                       (neutral, success or failure; "unpriced":true when
+                                                       it may have been paid and nobody knows)
 {"t":"ended","chunk":"NONCE"}
 {"t":"again","i":0,"key":"0123456789abcdef#2"}
 ```
@@ -534,33 +538,42 @@ JSON lines, only appended, mode 0600 (it holds prompts and answers, never a key)
 2. A success writes `sent`. A complete error reply of 4xx (not 408) or 529, or `sent == 0`, writes `notsent`, and
    the entries are queued again. Creation is retried automatically only after 429 or 529.
 3. Anything else (timeout, broken connection, 5xx, crash, a cut-off `sent` line) leaves the chunk
-   **unknown**. Its entries are never sent again until the next `collect` has settled it with `find`:
+   **unknown**. Its entries are never sent again until the next `collect`, `wait` or `submit` has settled it with `find`:
    - It lists the provider's batches back to 24 h before `at`. Candidates have as many
      requests as the chunk. An ended one is checked by the custom ids in its results: ours gives `sent`.
    - A candidate still running cannot be told apart, so the chunk stays unknown until it ends.
-   - No candidate left and at least 10 minutes since `at`: `notsent`.
+   - No candidate left and at least 10 minutes since `until`, when the attempt was over by its time limit: `notsent`.
+   - More than 29 days since `at`: the entries fail, "may have been charged for".
 4. Answers go to the cache first, then `result` to the file. A crash between them fetches them again
    and writes the same cache key twice, which is harmless.
 
 The API has no idempotency key for creation, which is why this is needed. Left over: deleting the batch
-file, or putting the same request in two files, pays twice. The manual says so.
+file, or putting the same request in two files, or a key of another
+workspace (which does not list the batch) pays twice. The manual says so. `base` in the file is only
+compared with the one in use: the key never goes to an address that a file names.
 
 ### Provider operations and core hooks
 
 ```c
-typedef struct { const char *id; const tld_json_obj *native; } ai__batch_item;
-typedef struct { int ended; int total; } ai__batch_state;
-/* kind: 0 native reply, 1 error body, 2 expired, 3 cancelled */
+typedef struct { const char *id; const char *native; size_t n; } ai__batch_item; /* JSON text, n bytes */
+typedef struct {
+    int ended;                       /* the results are there */
+    int gone;                        /* they were, and are not any more */
+} ai__batch_state;
+/* kind: 0 a native reply, 1 an error body, 2 expired, 3 cancelled. Non-zero: stop. */
 typedef int (*ai__batch_result_fn)(void *arg, const char *id, int kind, const tld_json_obj *native);
 typedef struct {
-    int max_requests; size_t max_bytes;
-    /* sent: 1 when *e leaves open whether the batch was created */
-    int (*submit)(const ai__cloud *c, const ai__batch_item *it, int n, const char *nonce,
-                  char id[128], int *sent, ai__err *e);
+    int max_requests;
+    size_t max_bytes;                /* of the native requests, with AI__BATCH_ITEM bytes for each */
+    double keep;                     /* seconds for which results can be fetched */
+    /* Make a batch, within so many seconds. On failure *sent is 1 when it may have been made all the same. */
+    int (*submit)(const ai__cloud *c, const ai__batch_item *it, int n, double seconds, char id[128], int *sent, ai__err *e);
     int (*state)(const ai__cloud *c, const char *id, ai__batch_state *s, ai__err *e);
+    /* Hand each result to fn, in any order. What cannot be read is left out. */
     int (*results)(const ai__cloud *c, const char *id, ai__batch_result_fn fn, void *arg, ai__err *e);
-    int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t since,
-                char id[128], ai__err *e);            /* 1 found, 0 absent, 2 undecided, -1 */
+    /* Look for the batch of n requests whose ids start with nonce, made between from and to (seconds as
+     * of time()): 1 and its id, 0 the provider has none, 2 it cannot be told yet, -1 with *e */
+    int (*find)(const ai__cloud *c, const char *nonce, int n, int64_t from, int64_t to, char id[128], ai__err *e);
     int (*cancel)(const ai__cloud *c, const char *id, ai__err *e);
 } ai__batch_ops;
 ```
