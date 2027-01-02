@@ -6,7 +6,7 @@
 # machine, or runs without the first and fails. Run from the repository root (ctest does).
 # SUFFIX: of the programs of another build, as -tsan.
 #
-# GROUP: mock cache secret tls example live threads batch batch-crash batch-threads oom
+# GROUP: mock cache secret tls example real-api-on-mock threads batch batch-crash batch-threads oom
 set -u
 GROUP=$1
 B=$2
@@ -182,18 +182,18 @@ group_example() { # examples/cloud.c: a Claude model and a local one
     check "without a key it says so" $? "rc=$rc $(cat "$T/out" "$T/err")"
 }
 
-group_live() { # cloud/live.c, which is made for the real provider: that it runs, and what it says of a failure
+group_real_api_on_mock() { # cloud/claude_real_api_test.c, which is made for the real API: that it runs, and what it says of a failure
     start_mock l
     key=$KEY; unset KEY
-    ANTHROPIC_API_KEY=$key "$B/cloud-live" -u "$CLOUD_MOCK" >"$T/out" 2>"$T/err"; rc=$?
+    ANTHROPIC_API_KEY=$key "$B/claude-real-api-test" -u "$CLOUD_MOCK" >"$T/out" 2>"$T/err"; rc=$?
     n=$(grep -c '^ok' "$T/out")
     [ $rc = 0 ] && grep -q '^0 failed, 0 open' "$T/out"
-    check "every part of the live test ($n checks)" $? "rc=$rc $(cat "$T/out" "$T/err")"
+    check "every part of the real-API test, on the mock ($n checks)" $? "rc=$rc $(cat "$T/out" "$T/err")"
     for want in 3 0; do # sent by one process, fetched by the next
-        ANTHROPIC_API_KEY=$key "$B/cloud-live" -u "$CLOUD_MOCK" -b "$T/live.batch" >"$T/out" 2>"$T/err"; rc=$?
+        ANTHROPIC_API_KEY=$key "$B/claude-real-api-test" -u "$CLOUD_MOCK" -b "$T/live.batch" >"$T/out" 2>"$T/err"; rc=$?
         [ $rc = $want ]; check "its batch, exit code $want" $? "rc=$rc $(cat "$T/out" "$T/err")"
     done
-    "$B/cloud-live" -u "$CLOUD_MOCK" >"$T/out" 2>"$T/err"; rc=$?
+    "$B/claude-real-api-test" -u "$CLOUD_MOCK" >"$T/out" 2>"$T/err"; rc=$?
     [ $rc = 1 ] && [ "$(grep -c '^FAIL' "$T/out")" = 1 ]
     check "without a key it fails once and ends" $? "rc=$rc $(cat "$T/out" "$T/err")"
 }
@@ -209,8 +209,9 @@ $(for f in "$T"/oom/oom-*.err; do [ -f "$f" ] && head -60 "$f"; done)"
 }
 
 case $GROUP in
-mock | cache | secret | tls | example | live | threads | batch | oom) group_$GROUP ;;
+mock | cache | secret | tls | example | threads | batch | oom) group_$GROUP ;;
 batch-crash) group_batch_crash ;;
+real-api-on-mock) group_real_api_on_mock ;;
 batch-threads) group_batch_threads ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac

@@ -1,18 +1,19 @@
-/* tests/cloud/live.c [live, by hand, costs money] - does tld_cloud.h work with the real provider?
+/* tests/cloud/claude_real_api_test.c [by hand, costs money] - does tld_cloud.h work with the real Claude API?
  *
  * The other tests ask a mock that was written from the provider's documentation: what was misread
  * there is wrong in both. This asks the real one, a few cents' worth, so ctest never does:
  * it only runs this program against the mock, to see that the program itself works.
  *
  *   export TLD_AI_KEY_CMD='security find-generic-password -s "$TLD_AI_KEY_FOR" -w'   # see tld_cloud.h
- *   build/tests/cloud-live                          # Haiku 5.5, then Opus 5.6: about 12 requests
- *   build/tests/cloud-live claude-sonnet-5-6        # other models
- *   build/tests/cloud-live -b live.batch            # two requests in a batch: sends them and ends
- *   build/tests/cloud-live -b live.batch            # the same, later: fetches and checks the answers
+ *   build/tests/claude-real-api-test                     # Haiku 5.5, then Opus 5.6: about 20 requests
+ *   build/tests/claude-real-api-test claude-sonnet-5-6   # other models
+ *   build/tests/claude-real-api-test -b live.batch            # two requests in a batch: sends them and ends
+ *   build/tests/claude-real-api-test -b live.batch            # the same, later: fetches and checks the answers
  *
  * For each model: text in pieces; a struct with lists; a conversation of two questions that needs
  * tools, one after the other, where the model's thinking has to go back unchanged and the prompt is
- * read from the provider's cache; the cost, worked out here a second time; a model that does not exist.
+ * read from the provider's cache; several tool calls in one reply, one of which fails; the cost, worked
+ * out here a second time; a model that does not exist.
  * For a batch: answers fetched by another process, half the price, a replay that sends nothing.
  * FILE.cache, next to the batch file, is its TLD_AI_DB. The user's own TLD_AI_DB is not touched.
  *
@@ -168,17 +169,24 @@ static int answer_call(ai_chat *c, int i) {
     return ai_chat_result(c, i, "error: %s", ai_error());
 }
 
-/* One question, with as many replies as it takes; *sent is the number of requests whose history
- * held thinking, *nread the tokens that the provider read from its cache. */
-static const char *ask(ai_chat *c, const char *q, int *sent, long *nread, long *stored) {
+/* What happened in a conversation. */
+typedef struct {
+    int sent;           /* requests whose history held thinking */
+    int most;           /* the most calls in one reply */
+    long nread, stored; /* tokens read from the provider's cache, and written to it */
+} seen;
+
+/* One question, with as many replies as it takes. */
+static const char *ask(ai_chat *c, const char *q, seen *w) {
     if (ai_chat_user(c, "%s", q) != TLD_OK) return NULL;
     for (int turn = 0; turn < 8; turn++) {
         int held = thoughts(c);
         const char *s = ai_chat_run(c);
         if (!s) return NULL;
-        *sent += held > 0;
-        *nread += ai_last()->cache_read_tokens;
-        *stored += ai_last()->cache_write_tokens;
+        w->sent += held > 0;
+        w->most = TLD_MAX(w->most, ai_chat_calls(c));
+        w->nread += ai_last()->cache_read_tokens;
+        w->stored += ai_last()->cache_write_tokens;
         cost("  a reply", 1);
         if (ai_chat_calls(c) == 0) return s;
         for (int i = 0; i < ai_chat_calls(c); i++) {
@@ -209,21 +217,45 @@ static void test_chat(const char *model) {
         ai_chat_free(c);
         return;
     }
-    int sent = 0;
-    long nread = 0, stored = 0;
+    seen w = {0};
     const char *s = ask(c, "How many crates of cobalt hinges are there? A van takes 5 crates, and one van has left with 4 of them. "
-                           "How many more vans do the rest need? Think it through, then answer in one sentence.", &sent, &nread, &stored);
+                           "How many more vans do the rest need? Think it through, then answer in one sentence.", &w);
     if (ok(s != NULL, "a conversation with tools", s ? s : ai_error())) {
         says(strstr(s, "7") || strstr(s, "seven"), "the answer is 7 vans", NULL);
-        s = ask(c, "And for brass hooks, when no van has left yet?", &sent, &nread, &stored);
+        s = ask(c, "And for brass hooks, when no van has left yet?", &w);
         if (ok(s != NULL, "a second question in it", s ? s : ai_error()))
             says(strstr(s, "4") || strstr(s, "four"), "the answer is 4 vans", NULL);
     }
-    if (sent) ok(s != NULL, "earlier thinking went back and was accepted", NULL);
+    if (w.sent) ok(s != NULL, "earlier thinking went back and was accepted", NULL);
     else open_end("thinking that goes back: the model did not think");
     char d[100];
-    snprintf(d, sizeof d, "%ld tokens stored, %ld read", stored, nread);
-    ok(stored > 0 && nread > 0, "the provider's cache was used", d);
+    snprintf(d, sizeof d, "%ld tokens stored, %ld read", w.stored, w.nread);
+    ok(w.stored > 0 && w.nread > 0, "the provider's cache was used", d);
+    ai_chat_free(c);
+}
+
+/* Several calls in one reply: their results go back together, each to its own call, and one of them
+ * is an error. The form of the answer shows a result that went to the wrong call. */
+static void test_calls_at_once(const char *model) {
+    ai_chat *c = ai_chat_new(AI_OPTS(.model = model, .num_predict = AI_I(8000)));
+    if (!c || ai_chat_tool(c, "find", "The number of a product, by its name", find) != TLD_OK) {
+        ok(0, "several calls at once", ai_error());
+        ai_chat_free(c);
+        return;
+    }
+    seen w = {0};
+    char q[400], d[60];
+    snprintf(q, sizeof q, "Find the numbers of three products: cobalt hinges, brass hooks and velvet ropes. Make all three calls at once, "
+             "in one reply, and make none of them again. Then answer in exactly this form, with none for a product that does not "
+             "exist: hinges=NUMBER hooks=NUMBER ropes=NUMBER%s", mock ? " [calls 3]" : "");
+    const char *s = ask(c, q, &w);
+    snprintf(d, sizeof d, "%d calls in one reply", w.most);
+    if (ok(s != NULL, "a conversation with several calls at once, one of them failing", s ? s : ai_error())) {
+        if (w.most > 1) ok(1, "their results went back together and were accepted", d);
+        else open_end("several calls at once: the model made them one by one");
+        says(strstr(s, "hinges=4471") && strstr(s, "hooks=5082"), "each result went to its own call", NULL);
+        says(strstr(s, "ropes=none") != NULL, "the model was told of the failed call", NULL);
+    }
     ai_chat_free(c);
 }
 
@@ -235,6 +267,7 @@ static void test_model(const char *name) {
     if (ai_status() == AI_EAUTH) return; /* each further request would fail in the same way */
     test_struct(model);
     test_chat(model);
+    test_calls_at_once(model);
 }
 
 /* ---- a batch --------------------------------------------------------------------------------- */
@@ -288,7 +321,7 @@ done:
 }
 
 int main(int argc, char **argv) {
-    static const char usage[] = "usage: cloud-live [-u URL] [MODEL...]\n       cloud-live [-u URL] -b BATCH_FILE\n";
+    static const char usage[] = "usage: claude-real-api-test [-u URL] [MODEL...]\n       claude-real-api-test [-u URL] -b BATCH_FILE\n";
     const char *batch = NULL;
     ai_cloud_config config = {0};
     int c;

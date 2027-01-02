@@ -23,8 +23,8 @@ target_compile_definitions(cloud-test-small PRIVATE AI__AN_BATCH_REQUESTS=3 AI__
 cloud_program(cloud-example ${CMAKE_SOURCE_DIR}/examples/cloud.c)
 cloud_program(cloud-example-batch ${CMAKE_SOURCE_DIR}/examples/batch.c)
 cloud_program(oom-cloud oom/oom_cloud.c)
-# by hand, with a real key and at a cost of cents; here only against the mock (cloud-live)
-cloud_program(cloud-live cloud/live.c)
+# by hand, with a real key and at a cost of cents; ctest runs it against the mock only (cloud-real-api-on-mock)
+cloud_program(claude-real-api-test cloud/claude_real_api_test.c)
 
 # two translation units: with the build's flags, run, and in strict ISO C with warnings as errors
 cloud_program(single-header-cloud integration/single_cloud_impl.c integration/single_cloud_use.c)
@@ -52,7 +52,7 @@ endif()
 add_test(NAME cloud-local COMMAND cloud-test)
 set_tests_properties(cloud-local PROPERTIES TIMEOUT 300)
 set(CLOUD_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/cloud/run.sh)
-foreach(group mock cache secret tls example live threads batch batch-crash batch-threads oom)
+foreach(group mock cache secret tls example real-api-on-mock threads batch batch-crash batch-threads oom)
   add_test(NAME cloud-${group}
     COMMAND ${CLOUD_RUN} ${group} $<TARGET_FILE_DIR:cloud-test>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
