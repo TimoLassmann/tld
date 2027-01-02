@@ -7,7 +7,7 @@
 # Ollama: every program gets TLD_AI_HOST pointing at a mock on a random free port, or at a
 # closed port.
 #
-# GROUP: plumbing noserver http json cache defaults toolcalls optional send streamed sanitize tsan oom all
+# GROUP: plumbing noserver http json cache defaults toolcalls optional send streamed backend sanitize tsan oom all
 set -u
 GROUP=${1:-all}
 B=${2:-build/tests}
@@ -468,6 +468,9 @@ group_tsan() {
         threads threads-cache >"$T/tsan6.txt" 2>&1; r6=$?
     [ $r6 = 0 ] && ! grep -q 'WARNING: ThreadSanitizer' "$T/tsan6.txt"
     check "ThreadSanitizer: streamed replies" $? "rc=$r6 $(grep -v '^ok' "$T/tsan6.txt" | head -80)"
+    limit 300 "$B/ai-backend-tsan" route replay stream threads threads-cache ask >"$T/tsan7.txt" 2>&1; r7=$?
+    [ $r7 = 0 ] && ! grep -q 'WARNING: ThreadSanitizer' "$T/tsan7.txt"
+    check "ThreadSanitizer: models of a backend" $? "rc=$r7 $(grep -v '^ok' "$T/tsan7.txt" | head -80)"
     [ "$n" -eq 0 ] || head -80 "$T/tsan.txt" "$T/tsan2.txt" "$T/tsan3.txt" "$T/tsan4.txt" "$T/tsan5.txt"
 }
 
@@ -634,6 +637,15 @@ EOF
     [ -z "$r" ]; check "send: the cache replays an answer, but not for another digest" $? "$r"
 }
 
+group_backend() { # ai_backend beside a server; tests/ai/backend.c has the rest
+    start_mock be 0.93 --gen 0
+    for m in first replay; do
+        TLD_AI_HOST=$HOST TLD_AI_DB=$T/be.cache limit 120 "$B/ai-backend" mix $m >"$T/be.txt" 2>&1; rc=$?
+        [ $rc = 0 ] && [ "$(reqs be)" = 44 ]
+        check "backend: local models and a backend's in one program, $m run" $? "rc=$rc posts=$(reqs be) $(cat "$T/be.txt")"
+    done
+}
+
 group_streamed() { # the conversation of toolcalls, streamed; tests/ai/stream.c has the rest
     for m in mock mock-stream; do
         start_mock st-$m 0.93 --raw "$T/$m.raw"
@@ -667,7 +679,7 @@ EOF
 
 case $GROUP in
 all) for g in plumbing noserver http json cache defaults toolcalls optional send streamed; do group_$g; done ;;
-plumbing | noserver | http | json | cache | defaults | toolcalls | optional | send | streamed | sanitize | tsan | oom) group_$GROUP ;;
+plumbing | noserver | http | json | cache | defaults | toolcalls | optional | send | streamed | backend | sanitize | tsan | oom) group_$GROUP ;;
 *) echo "unknown group $GROUP"; exit 2 ;;
 esac
 

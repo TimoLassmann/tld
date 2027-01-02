@@ -119,7 +119,8 @@
  *   or a group is freed when no other thread uses it any more; free every group of a pool
  *   before the pool. tld_progress and the TLD_START_TIMER timer keep global state.
  *   Every ai_* function may be called from any thread. Call ai_reset() only when no
- *   thread still uses returned values. Error text, status and ai_last() are per thread.
+ *   thread still uses returned values. Error text, status and ai_last() are per thread;
+ *   ai_total() is of the whole process.
  *
  * ENVIRONMENT
  *   TLD_VERBOSE  0 errors only, 1 normal (default), 2 also tld_debug lines
@@ -135,7 +136,8 @@
  *   TLD_AI_DECIDER   default decision model               default autotrust-jev:latest
  *   TLD_AI_EMBEDDER  default embedding model              default embeddinggemma-2:latest
  *   TLD_AI_NUM_CTX   context length sent with every LLM and embedding call that does not
- *                    set .num_ctx                         default: not sent (server decides)
+ *                    set .num_ctx                         default: not sent (server decides).
+ *                    Never sent to a backend (ai_backend)
  *   TLD_AI_TIMEOUT   seconds per HTTP request             default 300
  *   TLD_AI_FRESH     1 = ignore the cache                 default 0
  *   TLD_AI_DB        cache file (JSON lines)              default: no cache; "off" turns
@@ -286,10 +288,32 @@
  *   .send follows the rules above, but there is no environment variable for it;
  *   ai_defaults(NULL) goes back to the server.
  *
+ * LOCAL AND OTHER MODELS IN ONE PROGRAM
+ *   ai_backend("mine", fn, arg) makes fn, an ai_send_fn too, answer for the models named
+ *   "mine/...", in .model or in any model setting. All other models stay where they were, so
+ *   one program can draft with a local model and check with another one:
+ *
+ *     const char *draft = ai_text("Summarise:\n%s", "The app crashes on start.");
+ *     if (!draft) return 1;
+ *     const char *better = ai_text_with(AI_OPTS(.model = "mine/large"), "Improve:\n%s", draft);
+ *
+ *   It needs no Ollama server for its models. Text, structs, conversations with tools,
+ *   streaming, the cache and ai_parallel work alike. ai_backend says what fn gets and returns.
+ *   A backend may have the codes AI_EAUTH, AI_ELIMIT, AI_EREFUSED and AI_ELENGTH too.
+ *
+ *   Requests to a backend can cost money. ai_last() has the tokens, the part of them that came
+ *   from the provider's prompt cache, and the cost of the last request in dollars, unset when it
+ *   is not known; ai_total() sums up all requests of the process, with the attempts that failed
+ *   or did not fit. A replay from TLD_AI_DB costs 0. ai_fill and ai_chat_run make up to three
+ *   attempts at a reply that fits, each of them paid for (.max_retries sets the number); a
+ *   request that failed is not made again. Conversations ask the provider to keep their
+ *   prompt for 5 minutes, which makes the next turn cheaper; .prompt_cache changes that.
+ *
  * CLOUD MODELS
  *   Opt-in only. A cloud model is one whose /api/tags entry has "remote_host"; it is
- *   reached through the local server like any other (tld.h does no HTTPS). The defaults
- *   are local models, so prompts leave the machine only when a cloud model is named in
+ *   reached through the local server like any other (tld.h does no HTTPS). A backend that the
+ *   program registers (ai_backend) may reach one in its own way. The defaults
+ *   are local models, so prompts leave the machine only when such a model is named in
  *   TLD_AI_LLM, TLD_AI_DECIDER, TLD_AI_EMBEDDER or .model. A server that is not signed in answers
  *   with an HTTP error, which comes back as AI_EHTTP with the server's message.
  *
@@ -301,7 +325,8 @@
  *   in the process; a rerun therefore replays finished calls in order, and a retry is
  *   a new call. n advances only when an answer is obtained, so a transient failure
  *   does not shift the replay. The digest stops an updated model from replaying old
- *   answers. TLD_AI_FRESH=1 or .fresh = 1 skips the lookup (the answer is still stored).
+ *   answers; for a model of a backend it is "backend:" and the backend's name.
+ *   TLD_AI_FRESH=1 or .fresh = 1 skips the lookup (the answer is still stored).
  *
  * HUMAN REVIEW
  *   ai_review(what, payload) writes TLD_AI_REVIEWS/<key>.json =
@@ -1167,16 +1192,23 @@ TLD_API int tld_template_vars(tld_strbuf *txt, tld_hash **hash);
 /* Status codes: ai_status() returns the one for this thread's last call. */
 enum {
     AI_OK = 0,
-    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST                       */
+    AI_ENOSERVER, /* no Ollama server answers at TLD_AI_HOST, or a backend
+                     could not connect                                          */
     AI_EHTTP,     /* https host, timeout, truncated reply, HTTP error status,
                      or ai_config.send gave no answer                           */
     AI_EPARSE,    /* the reply is not valid JSON or lacks the expected fields   */
     AI_ESCHEMA,   /* JSON that does not fit the struct, labels, range or tools    */
-    AI_ENOMODEL,  /* the model is not installed on the server                   */
+    AI_ENOMODEL,  /* the model is not installed on the server, or a backend
+                     does not know it                                           */
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
     AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
-    AI_ECANCEL    /* ai_opts.on_text returned non-zero                          */
+    AI_ECANCEL,   /* ai_opts.on_text returned non-zero                          */
+    /* from a backend only (ai_backend) */
+    AI_EAUTH,     /* no key, or the provider refuses it or the account          */
+    AI_ELIMIT,    /* a rate or spending limit, or the provider is overloaded    */
+    AI_EREFUSED,  /* the model declined to answer                               */
+    AI_ELENGTH    /* the reply was cut off at the output or context limit       */
 };
 
 /* ---- ai: options ------------------------------------------------------------------- */
@@ -1201,14 +1233,18 @@ typedef int (*ai_text_fn)(void *arg, const char *piece);
  * fresh and the "options" fields (temperature .. num_predict, stop, extra_options),
  * think and keep_alive. retries and max_retries apply to ai_fill and ai_chat_run. A
  * conversation (ai_chat_new) uses the fields of text calls except images. on_text works in
- * ai_text_with and ai_chat_run only (see STREAMING at the top). */
+ * ai_text_with and ai_chat_run only (see STREAMING at the top). prompt_cache is for the
+ * models of a backend: a local server and .send keep prompts by themselves,
+ * charge nothing and are not told. A backend fails a call that sets an option its models
+ * do not have; it never drops one silently. */
 typedef struct {
     const char *model;            /* overrides TLD_AI_LLM / TLD_AI_DECIDER / TLD_AI_EMBEDDER */
     const char *system;           /* system prompt (LLM calls) */
     ai_f temperature, top_p, min_p;
     ai_i top_k, seed, num_ctx, num_predict;
     const char *const *stop;      /* NULL-terminated stop sequences */
-    const char *think;            /* "true", "false", "low", "medium", "high" */
+    const char *think;            /* "true", "false", "low", "medium", "high", or another
+                                     level the model has */
     const char *keep_alive;       /* "10m", "0", ... */
     const char *const *images;    /* NULL-terminated image file paths */
     const char *extra_options;    /* raw JSON object merged into "options" */
@@ -1219,6 +1255,9 @@ typedef struct {
     ai_i max_retries;             /* extra attempts, 0 allowed; overrides .retries */
     ai_text_fn on_text;           /* gets the reply's text in pieces; ignored in ai_defaults */
     void *on_text_arg;            /* passed to on_text, not copied                 */
+    const char *prompt_cache;     /* models of a backend only: keep the prompt at the provider
+                                     for "5m" or "1h"; "off": do not. NULL: "5m" in a
+                                     conversation, "off" in text and struct calls */
 } ai_opts;
 
 /* AI_OPTS(.temperature = AI_F(0), .seed = AI_I(7)) -> const ai_opts *, pointing to a
@@ -1322,7 +1361,8 @@ typedef struct {
                               stop, think, keep_alive, retries, ...); decisions take only
                               .fresh from it, embeddings .dimensions, .no_truncate, .fresh */
     ai_send_fn send;       /* answers every request in place of the server; NULL: the server
-                              at host. Wins over TLD_AI_HOST; no environment variable */
+                              at host. Wins over TLD_AI_HOST; no environment variable. The
+                              models of a backend (ai_backend) are not its business */
     void *send_arg;        /* passed to send, not copied                                    */
 } ai_config;
 #define AI_CONFIG(...) (&(const ai_config){__VA_ARGS__})
@@ -1332,6 +1372,73 @@ typedef struct {
  * copied, .send_arg is not. TLD_OK on success, TLD_FAIL with ai_status()/ai_error(); an invalid call (host not
  * http://, empty name, number <= 0) changes nothing. Calls in flight keep their settings. */
 TLD_API int ai_defaults(const ai_config *c);
+
+/* ---- ai: backends ------------------------------------------------------------------ */
+
+/* Let send answer the requests for every model called "name/...", beside the local models: the
+ * part of a model's name up to the first '/' chooses who answers. A model whose prefix is not
+ * registered goes where it always went, to .send or the server.
+ *
+ *   static char *copy(const char *s) {
+ *       char *c = malloc(strlen(s) + 1);
+ *       return c ? strcpy(c, s) : NULL;
+ *   }
+ *   static int mine(void *arg, const char *method, const char *path, const char *body,
+ *                   double timeout, ai_text_fn emit, void *emit_arg, int *status, char **reply) {
+ *       (void)arg, (void)method, (void)path, (void)body, (void)timeout, (void)emit, (void)emit_arg;
+ *       *status = 200;
+ *       *reply = copy("{\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},"
+ *                     "\"usage\":{\"cost_usd\":0.01}}");
+ *       return *reply ? 0 : 1;
+ *   }
+ *   static void two_models(void) {
+ *       if (ai_backend("mine", mine, NULL) != TLD_OK) return;
+ *       const char *a = ai_text("Say hello");                              // the local server
+ *       const char *b = ai_text_with(AI_OPTS(.model = "mine/large"), "Say hello");    // mine()
+ *       if (a && b && ai_last()->cost.set) printf("%s %s $%.4f\n", a, b, ai_last()->cost.v);
+ *   }
+ *
+ * name has 1 to 31 characters a-z, 0-9, '_' and '-', and is copied; arg is not. Registering a
+ * name again replaces its function, send NULL removes it, and there can be 16. TLD_OK, or
+ * TLD_FAIL with AI_EARG. A request under way keeps the function and arg it started with, so arg
+ * must stay valid until nothing uses it. ai_defaults neither sets nor clears backends, and the
+ * prefix also counts in TLD_AI_LLM and the other model settings. No Ollama server is needed.
+ *
+ * send is an ai_send_fn and its rules hold, with these differences. It gets only POST requests,
+ * never GET /api/tags, and "model" is the whole name, prefix included. The cache key holds the
+ * backend's name in place of a digest. num_ctx and keep_alive are in a request only when the
+ * call itself sets them: as a program's or the environment's default they are about the memory
+ * of the local server. A request to /api/chat may end in
+ *
+ *   "prompt_cache":{"ttl":"5m","upto":"end"}   (a member of the request)
+ *
+ * to keep the prompt at the provider for that time: all of it, or with "system" the system
+ * prompt only (ai_opts.prompt_cache). A failure may give a "reason" next to its "error":
+ *
+ *   {"error":"too many requests","reason":"limit"}   (reply)
+ *
+ *   argument     AI_EARG, a request the provider cannot take
+ *   no_model     AI_ENOMODEL
+ *   unreachable  AI_ENOSERVER, no connection was made
+ *   auth         AI_EAUTH
+ *   limit        AI_ELIMIT
+ *   refused      AI_EREFUSED
+ *   length       AI_ELENGTH
+ *
+ * Without one it is AI_EHTTP. ai_error() is then the name and the text. Every reply, also a
+ * failed or cancelled one (any status but 200), may say what it used: "prompt_eval_count", the
+ * whole prompt, "eval_count", and "usage" with the parts of the prompt read from and written to
+ * the provider's cache and the price in dollars. Leave cost_usd out when it is not known:
+ *
+ *   "usage":{"cache_read_tokens":1800,"cache_write_tokens":248,"cost_usd":0.0123}   (of a reply)
+ *
+ * The message of a reply may have "carry":{"by":NAME,"data":...} with the name of the backend
+ * and any data. In a conversation it comes back unchanged, in the same message, in every later
+ * request to that backend, and is left out of requests to any other model.
+ *
+ * ai_fill and ai_chat_run ask a backend again when a reply does not fit, as they ask a local
+ * model, but not when the request itself failed: each attempt may cost money. */
+TLD_API int ai_backend(const char *name, ai_send_fn send, void *arg);
 
 /* ---- ai: plain calls --------------------------------------------------------------- */
 
@@ -1928,11 +2035,36 @@ typedef struct {
     double seconds;               /* wall time of the request, 0 if cached */
     int    from_cache;
     const char *model;            /* model that answered */
-    const char *host;             /* server that was asked, "in-process" with ai_config.send */
+    const char *host;             /* server that was asked, "in-process" with ai_config.send,
+                                     a backend's name for its models */
+    long   cache_read_tokens;     /* of prompt_tokens: read from the provider's prompt cache */
+    long   cache_write_tokens;    /* of prompt_tokens: written to it */
+    ai_f   cost;                  /* US dollars, as the backend estimates them. Not set:
+                                     unknown, or a local model. 0 when from_cache */
 } ai_info;
 
-/* Details of the last request this thread sent (or tried to send) to the server. */
+/* Details of the last request this thread sent (or tried to send) to the server. After
+ * ai_fill and ai_chat_run that is the last attempt; ai_total() has them all. */
 TLD_API const ai_info *ai_last(void);
+
+/* What the process has used, from ai_total(). */
+typedef struct {
+    long requests, failed;        /* requests made; of these, the ones that got no reply:
+                                     an error, a timeout, cancelled */
+    long replays;                 /* answered from TLD_AI_DB, in no other number here */
+    int64_t prompt_tokens, output_tokens, cache_read_tokens, cache_write_tokens;
+    double cost;                  /* US dollars, of the requests whose cost is known */
+    long unpriced;                /* requests to a backend that used tokens and whose cost is
+                                     not known: with any, cost is too low */
+} ai_totals;
+
+/* The requests of all threads since the start or the last ai_total_reset(). Every attempt of
+ * ai_fill and ai_chat_run counts, also those whose reply did not fit, since each was paid for.
+ * A failed request counts with the tokens and the cost it reported, if any. */
+TLD_API ai_totals ai_total(void);
+
+/* Start the totals at 0 again. */
+TLD_API void ai_total_reset(void);
 
 /* ---- ai: library memory ------------------------------------------------------------ */
 
@@ -1967,6 +2099,34 @@ TLD_API int ai__choose(const ai_labels *c, const char *state, const ai_opts *o, 
 TLD_API int ai__rate(const ai_labels *c, const char *state, const ai_opts *o, double *score,
              double *confidence);
 TLD_API int ai__chat_args(const ai_chat *c, int i, void *out, const ai_type *t);
+
+/* internals for a companion header that sends requests in another way (batches). An ai__ask is
+ * the request that ai_text_with (t NULL) or ai_fill_with would send for the finished prompt to
+ * a model of a backend, with its cache key: both build it with the same code. */
+typedef struct {
+    char base[24];        /* the key without the "#n" of the n-th identical request */
+    char *endpoint, *model, *digest, *body; /* malloc'd; body without prompt_cache */
+    char *prompt_cache;   /* malloc'd JSON for the body's "prompt_cache", or NULL */
+    int fresh;            /* the cache is not to be asked (.fresh, TLD_AI_FRESH) */
+} ai__ask;
+/* TLD_OK, or TLD_FAIL with the status set and *a zeroed. AI_EARG: not a model of a backend. */
+TLD_API int ai__ask_make(const ai_opts *o, const ai_type *t, const char *prompt, ai__ask *a);
+TLD_API void ai__ask_free(ai__ask *a);
+/* The stored reply under key base#n, whatever a->fresh says: 1 and *reply (malloc'd), 0 when
+ * there is none or no cache, -1 on failure. */
+TLD_API int ai__ask_cached(const ai__ask *a, int n, char **reply);
+/* Store reply, neutral JSON text, under base#n in TLD_AI_DB and in the loaded cache, so that
+ * the n-th such call replays it. TLD_OK, also without a cache; TLD_FAIL when it is not stored. */
+TLD_API int ai__ask_store(const ai__ask *a, int n, const char *reply);
+/* Read reply, a success or a failure as an ai_send_fn gives it, as the call would: into *text
+ * (library memory; t NULL), or into the struct out of type t. Sets ai_last(); replay: it is
+ * from the cache and cost nothing. TLD_OK or TLD_FAIL. */
+TLD_API int ai__ask_read(const ai__ask *a, const char *reply, int replay, const ai_type *t, void *out,
+                         const char **text);
+/* Add the request that gave reply to ai_total(). TLD_OK, or TLD_FAIL when it was not counted. */
+TLD_API int ai__ask_count(const char *reply);
+/* Set this thread's ai_status() and ai_error(); AI_OK and "" clear them. Returns -1. */
+TLD_API int ai__set_error(int status, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 /* ---- rng --------------------------------------------------------------------------- */
 /* rng: the xoshiro256** random number generator (seedable, and splittable for threads)
@@ -6190,6 +6350,15 @@ const char *ai_error(void) { return ai__t_err; }
 int ai_status(void) { return ai__t_st; }
 const ai_info *ai_last(void) { return &ai__t_last; }
 
+int ai__set_error(int status, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(ai__t_err, sizeof ai__t_err, fmt, ap);
+    va_end(ap);
+    ai__t_st = status;
+    return -1;
+}
+
 static double ai__now(void) {
 #ifdef CLOCK_MONOTONIC
     struct timespec ts;
@@ -6397,6 +6566,58 @@ static long ai__long(tld_json_obj *o, const char *path) {
     return tld_json_get_int(o, path, &v) == TLD_OK && v >= 0 && v <= 0x7fffffffL ? (long)v : 0;
 }
 
+/* ai: what requests use, for ai_last() and ai_total() */
+
+/* The token counts and the cost in r, a reply of ep, into *l. */
+static void ai__usage(const char *ep, tld_json_obj *r, ai_info *l) {
+    int decision = !strcmp(ep, "/v1/systemone");
+    double cost = ai__num(r, "usage.cost_usd", -1);
+    l->prompt_tokens = ai__long(r, decision ? "usage.input_tokens" : "prompt_eval_count");
+    if (strcmp(ep, "/api/embed"))
+        l->output_tokens = ai__long(r, decision ? "usage.output_tokens" : "eval_count");
+    l->cache_read_tokens = ai__long(r, "usage.cache_read_tokens");
+    l->cache_write_tokens = ai__long(r, "usage.cache_write_tokens");
+    l->cost = cost >= 0 && isfinite(cost) ? AI_F(cost) : (ai_f){0, 0};
+}
+
+static pthread_mutex_t ai__total_mu = PTHREAD_MUTEX_INITIALIZER;
+static ai_totals ai__totals;
+
+/* Count one request that used *l. ok: it got a reply; paid: it went to a backend, so that a
+ * cost that is not known is worth a note. */
+static void ai__count(const ai_info *l, int ok, int paid) {
+    pthread_mutex_lock(&ai__total_mu);
+    ai_totals *t = &ai__totals;
+    t->requests++;
+    t->failed += !ok;
+    t->prompt_tokens += l->prompt_tokens;
+    t->output_tokens += l->output_tokens;
+    t->cache_read_tokens += l->cache_read_tokens;
+    t->cache_write_tokens += l->cache_write_tokens;
+    if (l->cost.set) t->cost += l->cost.v;
+    else if (paid && (ok || l->prompt_tokens || l->output_tokens)) t->unpriced++;
+    pthread_mutex_unlock(&ai__total_mu);
+}
+
+static void ai__count_replay(void) {
+    pthread_mutex_lock(&ai__total_mu);
+    ai__totals.replays++;
+    pthread_mutex_unlock(&ai__total_mu);
+}
+
+ai_totals ai_total(void) {
+    pthread_mutex_lock(&ai__total_mu);
+    ai_totals t = ai__totals;
+    pthread_mutex_unlock(&ai__total_mu);
+    return t;
+}
+
+void ai_total_reset(void) {
+    pthread_mutex_lock(&ai__total_mu);
+    ai__totals = (ai_totals){0};
+    pthread_mutex_unlock(&ai__total_mu);
+}
+
 /* ai: configuration */
 /* Every setting is resolved in ai__resolve(), highest first: per-call options (merged
  * in ai__merge, at the call), the environment (read once, at first use), the values
@@ -6488,6 +6709,7 @@ static void ai__opts_free(ai_opts *o) {
     free((char *)o->think);
     free((char *)o->keep_alive);
     free((char *)o->extra_options);
+    free((char *)o->prompt_cache);
     ai__strv_free((char **)o->stop);
     ai__strv_free((char **)o->images);
     free(o);
@@ -6498,12 +6720,13 @@ static ai_opts *ai__opts_dup(const ai_opts *s) {
     ai_opts *o = calloc(1, sizeof *o);
     if (!o) return NULL;
     *o = *s;
-    o->model = o->system = o->think = o->keep_alive = o->extra_options = NULL;
+    o->model = o->system = o->think = o->keep_alive = o->extra_options = o->prompt_cache = NULL;
     o->stop = o->images = NULL;
     if ((s->system && !(o->system = strdup(s->system))) ||
         (s->think && !(o->think = strdup(s->think))) ||
         (s->keep_alive && !(o->keep_alive = strdup(s->keep_alive))) ||
         (s->extra_options && !(o->extra_options = strdup(s->extra_options))) ||
+        (s->prompt_cache && !(o->prompt_cache = strdup(s->prompt_cache))) ||
         ai__strv_dup(s->stop, &o->stop) || ai__strv_dup(s->images, &o->images)) {
         ai__opts_free(o);
         return NULL;
@@ -6522,7 +6745,7 @@ static void ai__merge(const ai_opts *hi, const ai_opts *lo, ai_opts *out) {
 #define AI__M(f) if (!hi->f) out->f = lo->f
 #define AI__MS(f) if (!hi->f.set) out->f = lo->f
     AI__M(system); AI__M(stop); AI__M(think); AI__M(keep_alive); AI__M(images);
-    AI__M(extra_options); AI__M(no_truncate); AI__M(retries); AI__M(fresh);
+    AI__M(extra_options); AI__M(prompt_cache); AI__M(no_truncate); AI__M(retries); AI__M(fresh);
     AI__MS(temperature); AI__MS(top_p); AI__MS(min_p); AI__MS(top_k); AI__MS(seed);
     AI__MS(num_predict); AI__MS(dimensions); AI__MS(max_retries);
 #undef AI__M
@@ -6780,6 +7003,68 @@ int ai_defaults(const ai_config *c) {
     pthread_mutex_unlock(&ai__cfg_mu);
     ai__layer_free(&l);
     return rc ? TLD_FAIL : TLD_OK;
+}
+
+/* ai: backends: who answers the requests for a model */
+
+/* Who answers the requests of one public call: looked up once, at its start, so that all its
+ * attempts go to the same function. */
+typedef struct {
+    char name[32];   /* a backend's name; "" for the server and .send */
+    ai_send_fn send; /* NULL: the server at host */
+    void *arg;
+    int failed;      /* the last request got no reply (set by ai__call) */
+} ai__backend;
+
+#define AI__NBACKENDS 16
+static ai__backend ai__backends[AI__NBACKENDS]; /* guarded by ai__cfg_mu */
+static int ai__nbackends;
+
+int ai_backend(const char *name, ai_send_fn send, void *arg) {
+    ai__begin();
+    size_t n = name ? strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") : 0;
+    if (!n || name[n] || n >= sizeof ai__backends[0].name) {
+        ai__fail(AI_EARG, "ai_backend: bad name '%.40s' (1 to 31 characters a-z, 0-9, '_', '-')",
+                 name ? name : "(null)");
+        return TLD_FAIL;
+    }
+    int rc = TLD_OK, i = 0;
+    pthread_mutex_lock(&ai__cfg_mu);
+    while (i < ai__nbackends && strcmp(ai__backends[i].name, name)) i++;
+    if (!send) {
+        if (i < ai__nbackends) ai__backends[i] = ai__backends[--ai__nbackends];
+    } else if (i == AI__NBACKENDS) {
+        ai__fail(AI_EARG, "ai_backend: %s is one too many (at most %d)", name, AI__NBACKENDS);
+        rc = TLD_FAIL;
+    } else {
+        ai__backends[i] = (ai__backend){.send = send, .arg = arg};
+        memcpy(ai__backends[i].name, name, n + 1);
+        if (i == ai__nbackends) ai__nbackends++;
+    }
+    pthread_mutex_unlock(&ai__cfg_mu);
+    return rc;
+}
+
+/* Who answers for model, into *be; 1 when it is a backend. Between ai__enter and ai__leave. */
+static int ai__route(const char *model, ai__backend *be) {
+    size_t n = strcspn(model, "/");
+    *be = (ai__backend){.send = ai__c->send, .arg = ai__c->send_arg};
+    if (!model[n]) return 0;
+    pthread_mutex_lock(&ai__cfg_mu);
+    for (int i = 0; i < ai__nbackends; i++)
+        if (strlen(ai__backends[i].name) == n && !memcmp(ai__backends[i].name, model, n)) *be = ai__backends[i];
+    pthread_mutex_unlock(&ai__cfg_mu);
+    return be->name[0] != 0;
+}
+
+/* The settings of one call to an LLM: the options call over the defaults' into *o, who answers
+ * into *be. Returns the model: model (a conversation's) or else o's or else the default. */
+static const char *ai__llm(const ai_opts *call, const char *model, ai_opts *o, ai__backend *be) {
+    ai__merge(call, ai__c->opts, o);
+    if (!model) model = o->model ? o->model : ai__c->str[AI__S_LLM];
+    /* as a default, keep_alive is for the local server only */
+    if (ai__route(model, be)) o->keep_alive = call ? call->keep_alive : NULL;
+    return model;
 }
 
 /* ai: cache state (guarded by ai__cache_mu) */
@@ -7376,26 +7661,47 @@ static void ai__http_error(const char *method, const char *path, int status,
     tld_json_obj_free(o);
 }
 
-/* ai__http when the program set .send: its function answers instead of the server. No
- * lock is held here. */
-static int ai__ask_program(const char *method, const char *path, const char *body, double timeout,
-                       ai__stream *st, tld_strbuf **out) {
-    ai_send_fn fn = ai__c->send;
+/* A failed reply of a backend, o (NULL when text is not JSON), as the status its "reason" says. */
+static void ai__backend_error(const char *name, int status, tld_json_obj *o, const char *text) {
+    static const struct { const char *reason; int st; } map[] = {
+        {"argument", AI_EARG}, {"no_model", AI_ENOMODEL}, {"unreachable", AI_ENOSERVER}, {"auth", AI_EAUTH},
+        {"limit", AI_ELIMIT}, {"refused", AI_EREFUSED}, {"length", AI_ELENGTH}};
+    const char *msg = o ? ai__str(o, "error") : NULL, *why = o ? ai__str(o, "reason") : NULL;
+    int st = AI_EHTTP;
+    for (size_t i = 0; why && i < sizeof map / sizeof map[0]; i++)
+        if (!strcmp(why, map[i].reason)) st = map[i].st;
+    if (msg) ai__fail(st, "%s: %.400s", name, msg);
+    else ai__fail(st, "%s: HTTP %d: %.300s", name, status, text ? text : "");
+}
+
+/* A function of the program, .send or a backend's, answers instead of the server. What a
+ * failed request to a backend used goes into ai_last(). No lock is held here. */
+static int ai__ask_program(const ai__backend *be, const char *method, const char *path, const char *body,
+                       double timeout, ai__stream *st, tld_strbuf **out) {
     tld_strbuf *res = NULL;
-    char *reply = NULL;
-    int status = 0, rc = -1;
-    int failed = fn(ai__c->send_arg, method, path, body, timeout, st ? ai__emit : NULL, st,
-                    &status, &reply);
+    tld_json_obj *o = NULL;
+    char *reply = NULL, who[64];
+    int status = 0, rc = -1, backend = be->name[0] != 0;
+    int failed = be->send(be->arg, method, path, body, timeout, st ? ai__emit : NULL, st, &status, &reply);
+    int cancelled = st && st->cancelled;
     size_t n = reply ? strlen(reply) : 0;
-    if (st && st->cancelled)
+    if (backend) snprintf(who, sizeof who, "%s", be->name);
+    else snprintf(who, sizeof who, "%s %s", method, path);
+    if (backend && n && (cancelled || failed || status != 200) && ai__parse(reply, &o) && ai__t_st == AI_ENOMEM)
+        goto done; /* why it failed is not known */
+    if (o) ai__usage(path, o, &ai__t_last);
+    if (cancelled)
         ai__cancelled();
     else if (failed)
-        ai__fail(AI_EHTTP, "%s %s: %.300s", method, path,
-                 n ? reply : "the program's send function gave no answer");
+        ai__fail(AI_EHTTP, "%s: %.300s", who,
+                 n ? reply
+                   : backend ? "the backend gave no answer" : "the program's send function gave no answer");
     else if (n > (size_t)AI__MAX_BODY)
-        ai__fail(AI_EHTTP, "%s %s: reply larger than %d bytes", method, path, AI__MAX_BODY);
+        ai__fail(AI_EHTTP, "%s: reply larger than %d bytes", who, AI__MAX_BODY);
     else if (!reply && status == 200)
-        ai__fail(AI_EHTTP, "%s %s: HTTP 200 without a reply", method, path);
+        ai__fail(AI_EHTTP, "%s: HTTP 200 without a reply", who);
+    else if (backend && status != 200)
+        ai__backend_error(who, status, o, reply);
     else if (tld_strbuf_alloc(&res, (int)n + 1) != TLD_OK ||
              (n && tld_strbuf_append_n(res, reply, n) != TLD_OK))
         ai__nomem();
@@ -7406,7 +7712,9 @@ static int ai__ask_program(const char *method, const char *path, const char *bod
         res = NULL;
         rc = 0;
     }
+done:
     free(reply);
+    tld_json_obj_free(o);
     tld_strbuf_free(res);
     return rc;
 }
@@ -7419,12 +7727,12 @@ static int ai__ask_program(const char *method, const char *path, const char *bod
  * body NULL = GET. With st the reply is streamed: its lines are read as they arrive, and on
  * success st->reply is the joined reply (from a server; .send's is in *out).
  * On HTTP 200 returns 0 and the body in *out (caller frees). Otherwise -1 with the status set:
- * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. With .send set
- * the program's function answers and no socket is opened. */
-static int ai__http(const char *method, const char *path, const char *body,
+ * AI_ENOSERVER when no connection could be made, AI_EHTTP for the rest. With a function in
+ * be that one answers and no socket is opened. */
+static int ai__http(const ai__backend *be, const char *method, const char *path, const char *body,
                     double timeout, ai__stream *st, tld_strbuf **out) {
     *out = NULL;
-    if (ai__c->send) return ai__ask_program(method, path, body, timeout, st, out);
+    if (be->send) return ai__ask_program(be, method, path, body, timeout, st, out);
     if (ai__host_ok()) return -1;
     double deadline = ai__now() + timeout;
     ai__conn *conn = ai__idle_take();
@@ -7594,9 +7902,10 @@ done:
 
 /* GET with a short deadline, for /api/tags. */
 static int ai__get(const char *path, tld_json_obj **out) {
+    const ai__backend local = {.send = ai__c->send, .arg = ai__c->send_arg};
     tld_strbuf *b = NULL;
     *out = NULL;
-    if (ai__http("GET", path, NULL, TLD_MIN(ai__c->timeout, 30.0), NULL, &b)) return -1;
+    if (ai__http(&local, "GET", path, NULL, TLD_MIN(ai__c->timeout, 30.0), NULL, &b)) return -1;
     int rc = ai__parse_buf(b, out);
     tld_strbuf_free(b);
     if (rc && ai__t_st != AI_ENOMEM)
@@ -7620,8 +7929,9 @@ static int ai__server_up(void) {
                         "no Ollama server at %s: %s (start it with `ollama serve`, or set "
                         "TLD_AI_HOST)",
                         AI__HOST(ai__c), why);
+    const ai__backend server = {.send = NULL};
     tld_strbuf *b = NULL;
-    if (ai__http("GET", "/api/version", NULL, TLD_MIN(ai__c->timeout, AI__CONNECT_MAX),
+    if (ai__http(&server, "GET", "/api/version", NULL, TLD_MIN(ai__c->timeout, AI__CONNECT_MAX),
                  NULL, &b)) {
         if (ai__t_st == AI_ENOSERVER) return -1;
         char msg[512];
@@ -7821,56 +8131,82 @@ static int ai__cache_entry(tld_strbuf **out, const char *key, const char *ep, co
     return 0;
 }
 
+/* Append an entry to the cache file, and with load add it to the loaded cache too. 0, or
+ * AI_ENOMEM or AI_EIO and the reason in why; ai_status() is not touched. */
+static int ai__cache_put(const char *key, const char *ep, const char *model, const char *digest,
+                         tld_json_obj *req, tld_json_obj *resp, double seconds, int load, char why[1200]) {
+    char created[64];
+    ai__iso_now(created);
+    tld_strbuf *line = NULL, *txt = NULL;
+    int st = ai__t_st, rc = 0;
+    char msg[512];
+    ai__setstr(msg, sizeof msg, ai__t_err);
+    if (ai__cache_entry(&line, key, ep, model, digest, req, resp, seconds, created) ||
+        (load && ai__dump(resp, &txt, 0))) {
+        snprintf(why, 1200, "cannot write a cache entry: out of memory");
+        rc = AI_ENOMEM;
+    } else {
+        pthread_mutex_lock(&ai__cache_mu);
+        if (ai__cache_file && ai__append_line(ai__cache_file, line)) {
+            snprintf(why, 1200, "cannot append to cache %.1023s: %s", ai__cache_file, strerror(errno));
+            rc = AI_EIO;
+        } else if (load && tld_hash_add(&ai__cache, key, TLD_STR(txt)) != TLD_OK) {
+            snprintf(why, 1200, "cannot load a cache entry: out of memory");
+            rc = AI_ENOMEM;
+        }
+        pthread_mutex_unlock(&ai__cache_mu);
+    }
+    tld_strbuf_free(line);
+    tld_strbuf_free(txt);
+    ai__t_st = st; /* the call itself succeeded */
+    ai__setstr(ai__t_err, sizeof ai__t_err, msg);
+    return rc;
+}
+
 static void ai__cache_store(const char *key, const char *ep, const char *model,
                             const char *digest, tld_json_obj *req, tld_json_obj *resp,
                             double seconds) {
-    char created[64];
-    ai__iso_now(created);
-    tld_strbuf *line = NULL;
-    int err = ai__t_st;
-    char msg[512];
-    ai__setstr(msg, sizeof msg, ai__t_err);
-    if (ai__cache_entry(&line, key, ep, model, digest, req, resp, seconds, created)) {
-        tld_warn("ai: cannot write a cache entry: out of memory");
-    } else {
-        char path[1024] = "";
-        int rc = 0, e = 0;
-        pthread_mutex_lock(&ai__cache_mu);
-        if (ai__cache_file) {
-            ai__setstr(path, sizeof path, ai__cache_file);
-            rc = ai__append_line(ai__cache_file, line);
-            e = errno;
-        }
-        pthread_mutex_unlock(&ai__cache_mu);
-        if (rc) tld_warn("ai: cannot append to cache %s: %s", path, strerror(e));
-    }
-    tld_strbuf_free(line);
-    ai__t_st = err; /* the call itself succeeded */
-    ai__setstr(ai__t_err, sizeof ai__t_err, msg);
+    char why[1200];
+    if (ai__cache_put(key, ep, model, digest, req, resp, seconds, 0, why)) tld_warn("ai: %s", why);
 }
 
-/* Send req to endpoint for model, or replay it from the cache. Returns the parsed
- * reply (caller frees) or NULL with the status set. req stays the caller's. With st the
- * reply's text is delivered to it; the cache key and entry are those of the request
- * without streaming, "stream": false. */
-static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *req,
-                              int fresh, ai__stream *st) {
+/* The cache key of a request without its "#n", and the digest of a backend's model. */
+static void ai__key(char base[24], const char *ep, const char *digest, const char *body) {
+    snprintf(base, 24, "%016llx",
+             (unsigned long long)ai__fnv(ai__fnv(ai__fnv(AI__FNV0, ep), digest), body));
+}
+static void ai__backend_digest(const ai__backend *be, char *digest, size_t dn) {
+    snprintf(digest, dn, "backend:%s", be->name);
+}
+
+/* Send req to endpoint for model, which be answers, or replay it from the cache. Returns the
+ * parsed reply (caller frees) or NULL with the status set and be->failed 1. Sets ai_last(),
+ * but for the thinking, and counts the request in ai_total(). req stays the caller's. With st
+ * the reply's text is delivered to it; the cache key and entry are those of the request
+ * without streaming, "stream": false. mark (NULL for none) is the "prompt_cache" of the body,
+ * JSON text: it changes the price of a request and not its answer, so key and entry are
+ * without it too. */
+static tld_json_obj *ai__call(ai__backend *be, const char *ep, const char *model, tld_json_obj *req,
+                              int fresh, ai__stream *st, const char *mark) {
+    int backend = be->name[0] != 0;
+    const char *where = backend ? be->name : AI__WHERE(ai__c);
+    be->failed = 1;
     memset(&ai__t_last, 0, sizeof ai__t_last);
     ai__t_last.model = ai__kdup(model);
-    ai__t_last.host = ai__kdup(AI__WHERE(ai__c));
+    ai__t_last.host = ai__kdup(where);
     if ((model && !ai__t_last.model) || !ai__t_last.host)
         return NULL; /* out of memory, status set */
-    tld_debug("ai: %s %s @ %s", ep, model, AI__WHERE(ai__c));
-    if (!ai__c->send && (ai__host_ok() || ai__server_up())) return NULL;
+    tld_debug("ai: %s %s @ %s", ep, model, where);
+    if (!be->send && (ai__host_ok() || ai__server_up())) return NULL;
     if (ai__c->cache_on && ai__cache_open()) return NULL;
     char dg[200];
-    if (ai__model_info(model, dg, sizeof dg)) return NULL;
+    if (backend) ai__backend_digest(be, dg, sizeof dg);
+    else if (ai__model_info(model, dg, sizeof dg)) return NULL;
     tld_strbuf *body = NULL;
     if (ai__dump(req, &body, 0)) return NULL;
 
     char base[24], key[48], *hit = NULL;
-    snprintf(base, sizeof base, "%016llx",
-             (unsigned long long)ai__fnv(ai__fnv(ai__fnv(AI__FNV0, ep), dg), TLD_STR(body)));
+    ai__key(base, ep, dg, TLD_STR(body));
     pthread_mutex_lock(&ai__cache_mu);
     int occ = ai__seen_next(base);
     if (occ > 0) {
@@ -7898,18 +8234,23 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
             return NULL;
         }
         ai__t_last.from_cache = 1;
+        ai__t_last.cost = AI_F(0);
+        ai__count_replay();
         tld_debug("ai: %s answered from the cache", ep);
         if (ai__emit_whole(st, resp)) {
             tld_json_obj_free(resp);
             ai__seen_release(base, occ);
             return NULL;
         }
+        ai__usage(ep, resp, &ai__t_last);
+        ai__t_last.cost = AI_F(0); /* whatever it cost when it was stored */
+        be->failed = 0;
         return resp;
     }
 
     double t0 = ai__now();
     tld_strbuf *rb = NULL;
-    int rc = 0, lines = st && !ai__c->send; /* a server streams lines */
+    int rc = 0, lines = st && !be->send; /* a server streams lines */
     if (lines) { /* the same body but for "stream", which keeps its place */
         tld_json_val on = {.type = TLD_JSON_BOOL_TRUE, .value.b_num = 1},
                      off = {.type = TLD_JSON_BOOL_FALSE, .value.b_num = 0};
@@ -7921,7 +8262,14 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
             rc = ai__dump(req, &body, 0);
         if (tld_json_set_val(req, "stream", &off) != TLD_OK) rc = ai__nomem();
     }
-    if (!rc) rc = ai__http("POST", ep, TLD_STR(body), ai__c->timeout, st, &rb);
+    if (mark) { /* body is {"model":...}: one more member before its last brace */
+        body->str[--body->len] = 0;
+        if (tld_strbuf_append(body, ",\"prompt_cache\":") != TLD_OK || tld_strbuf_append(body, mark) != TLD_OK ||
+            tld_strbuf_append(body, "}") != TLD_OK)
+            rc = ai__nomem();
+    }
+    int sent = !rc;
+    if (!rc) rc = ai__http(be, "POST", ep, TLD_STR(body), ai__c->timeout, st, &rb);
     ai__t_last.seconds = ai__now() - t0;
     if (lines) { /* the joined reply; after a failure it is dropped */
         if (rc) tld_json_obj_free(st->reply);
@@ -7932,11 +8280,14 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
                  ? -1
                  : ai__fail(AI_EPARSE, "POST %s: reply is not a JSON object", ep);
     }
+    if (!rc) ai__usage(ep, resp, &ai__t_last);
     if (!rc && ai__emit_whole(st, resp)) {
         tld_json_obj_free(resp);
         resp = NULL;
         rc = -1;
     }
+    if (sent) ai__count(&ai__t_last, !rc, backend);
+    if (rc && !backend) ai__t_last.prompt_tokens = ai__t_last.output_tokens = 0; /* said of a reply only */
     tld_strbuf_free(rb);
     tld_strbuf_free(body);
     if (rc) {
@@ -7947,6 +8298,7 @@ static tld_json_obj *ai__call(const char *ep, const char *model, tld_json_obj *r
     tld_debug("ai: %s answered in %.1f s", ep, ai__t_last.seconds);
     if (ai__c->cache_on) ai__cache_store(key, ep, model, dg, req, resp,
                                           ai__t_last.seconds);
+    be->failed = 0;
     return resp;
 }
 
@@ -8017,8 +8369,9 @@ static int ai__add_images(tld_json_obj **obj, const ai_opts *o) {
     return ai__put(obj, TLD_JARR("images", a));
 }
 
-/* Model options, plus TLD_AI_NUM_CTX when the caller did not set num_ctx. */
-static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
+/* Model options, plus TLD_AI_NUM_CTX when the caller did not set num_ctx and the model is not
+ * a backend's. */
+static int ai__add_options(tld_json_obj **req, const ai_opts *o, const ai__backend *be) {
     tld_json_obj *op = NULL;
     int rc = 0;
     if (o->temperature.set) rc = rc || ai__put(&op, TLD_JNUM("temperature", o->temperature.v));
@@ -8028,7 +8381,7 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
     if (o->seed.set) rc = rc || ai__put(&op, TLD_JINT("seed", o->seed.v));
     if (o->num_ctx.set)
         rc = rc || ai__put(&op, TLD_JINT("num_ctx", o->num_ctx.v));
-    else if (ai__c->num_ctx > 0)
+    else if (ai__c->num_ctx > 0 && !be->name[0])
         rc = rc || ai__put(&op, TLD_JINT("num_ctx", ai__c->num_ctx));
     if (o->num_predict.set) rc = rc || ai__put(&op, TLD_JINT("num_predict", o->num_predict.v));
     if (!rc && o->stop) {
@@ -8077,78 +8430,112 @@ static int ai__add_options(tld_json_obj **req, const ai_opts *o) {
     return rc;
 }
 
-/* One /api/chat request for model: messages msgs (owned), "stream": false, format (owned,
- * may be NULL), tools (owned, may be NULL), then the options of o (already merged), in
- * this key order, so a request without tools is byte for byte what it was and cached
- * replies still match. With st the reply is streamed (see ai__call). Returns the reply
- * (caller frees) or NULL with the status set; sets ai_last()'s tokens and thinking. */
-static tld_json_obj *ai__chat_send(const ai_opts *o, const char *model, tld_json_arr *msgs,
-                                   tld_json_obj *format, tld_json_arr *tools,
+/* The body of one /api/chat request in *req (the caller frees it, also on failure): messages
+ * msgs (owned), "stream": false, format (owned, may be NULL), tools (owned, may be NULL), then
+ * the options of o (already merged), in this key order, so a request without tools is byte for
+ * byte what it was and cached replies still match. */
+static int ai__chat_body(tld_json_obj **req, const ai_opts *o, const char *model, const ai__backend *be,
+                         tld_json_arr *msgs, tld_json_obj *format, tld_json_arr *tools) {
+    int rc = ai__put(req, TLD_JSTR("model", model));
+    if (!rc) rc = ai__put(req, TLD_JARR("messages", msgs));
+    else tld_json_arr_free(msgs);
+    if (!rc) rc = ai__put(req, TLD_JBOOL("stream", 0));
+    if (!rc && format) rc = ai__put(req, TLD_JOBJ("format", format));
+    else tld_json_obj_free(format);
+    if (!rc && tools) rc = ai__put(req, TLD_JARR("tools", tools));
+    else tld_json_arr_free(tools);
+    if (!rc) rc = ai__add_options(req, o, be);
+    return rc;
+}
+
+/* The "prompt_cache" of a request to a backend as JSON text in *out, NULL for none. What the
+ * requests of a conversation (talk) share is everything so far, and what text and struct
+ * calls share is the system prompt. */
+static int ai__prompt_cache(const ai_opts *o, int talk, tld_strbuf **out) {
+    const char *ttl = o->prompt_cache ? o->prompt_cache : talk ? "5m" : "off";
+    *out = NULL;
+    if (!strcmp(ttl, "off")) return 0;
+    tld_json_obj *p = NULL;
+    int rc = ai__put(&p, TLD_JSTR("ttl", ttl)) ||
+             ai__put(&p, TLD_JSTR("upto", !talk && o->system ? "system" : "end")) || ai__dump(p, out, 0);
+    tld_json_obj_free(p);
+    return rc ? -1 : 0;
+}
+
+/* One /api/chat request (see ai__chat_body) of a conversation (talk) or a single call. With st
+ * the reply is streamed (see ai__call). Returns the reply (caller frees) or NULL with the
+ * status set; sets ai_last(). */
+static tld_json_obj *ai__chat_send(const ai_opts *o, const char *model, ai__backend *be, int talk,
+                                   tld_json_arr *msgs, tld_json_obj *format, tld_json_arr *tools,
                                    ai__stream *st) {
     tld_json_obj *req = NULL, *r = NULL;
-    int rc = ai__put(&req, TLD_JSTR("model", model));
-    if (!rc) rc = ai__put(&req, TLD_JARR("messages", msgs));
-    else tld_json_arr_free(msgs);
-    if (!rc) rc = ai__put(&req, TLD_JBOOL("stream", 0));
-    if (!rc && format) rc = ai__put(&req, TLD_JOBJ("format", format));
-    else tld_json_obj_free(format);
-    if (!rc && tools) rc = ai__put(&req, TLD_JARR("tools", tools));
-    else tld_json_arr_free(tools);
-    if (!rc) rc = ai__add_options(&req, o);
-    if (!rc) {
-        r = ai__call("/api/chat", model, req, o->fresh, st);
+    tld_strbuf *mark = NULL;
+    be->failed = 1;
+    if (!ai__chat_body(&req, o, model, be, msgs, format, tools) &&
+        !(be->name[0] && ai__prompt_cache(o, talk, &mark))) {
+        r = ai__call(be, "/api/chat", model, req, o->fresh, st, mark ? TLD_STR(mark) : NULL);
         if (r) {
             const char *th = ai__str(r, "message.thinking");
-            ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
-            ai__t_last.output_tokens = ai__long(r, "eval_count");
             if (th && *th && !(ai__t_last.thinking = ai__kdup(th))) {
                 tld_json_obj_free(r);
                 r = NULL;
             }
         }
     }
+    tld_strbuf_free(mark);
     tld_json_obj_free(req);
     return r;
 }
 
-/* One chat turn. format (owned, may be NULL) is a JSON schema. Returns malloc'd
- * content or NULL. */
-static char *ai__chat(const ai_opts *call, const char *prompt, tld_json_obj *format) {
-    ai_opts merged; /* the call's options over the defaults' options */
-    ai__merge(call, ai__c->opts, &merged);
-    const ai_opts *o = &merged;
-    const char *model = o->model ? o->model : ai__c->str[AI__S_LLM];
+/* The messages of a single call in *msgs, new: o->system, if set, and prompt with o->images. */
+static int ai__chat_msgs(const ai_opts *o, const char *prompt, tld_json_arr **msgs) {
     tld_json_obj *sys = NULL, *user = NULL;
-    tld_json_arr *msgs = NULL;
-    char *out = NULL;
     int rc = 0;
+    *msgs = NULL;
     if (o->system) {
         rc = ai__put(&sys, TLD_JSTR("role", "system")) || ai__put(&sys, TLD_JSTR("content", o->system));
         if (rc && sys) tld_json_obj_free(sys);
-        if (!rc) rc = ai__push(&msgs, TLD_JOBJ(NULL, sys));
+        if (!rc) rc = ai__push(msgs, TLD_JOBJ(NULL, sys));
     }
     if (!rc) {
         rc = ai__put(&user, TLD_JSTR("role", "user")) || ai__put(&user, TLD_JSTR("content", prompt)) ||
              ai__add_images(&user, o);
         if (rc && user) tld_json_obj_free(user);
-        if (!rc) rc = ai__push(&msgs, TLD_JOBJ(NULL, user));
+        if (!rc) rc = ai__push(msgs, TLD_JOBJ(NULL, user));
     }
     if (rc) {
-        tld_json_arr_free(msgs);
+        tld_json_arr_free(*msgs);
+        *msgs = NULL;
+    }
+    return rc ? -1 : 0;
+}
+
+/* The text of a reply of /api/chat, malloc'd, or NULL with the status set. */
+static char *ai__content(tld_json_obj *r) {
+    char *out = NULL;
+    const char *c = ai__str(r, "message.content");
+    if (!c)
+        ai__fail(AI_EPARSE, "/api/chat: no message content in the reply");
+    else if (!(out = strdup(c)))
+        ai__nomem();
+    return out;
+}
+
+/* One chat turn with the settings of ai__llm. format (owned, may be NULL) is a JSON schema.
+ * Returns malloc'd content or NULL. */
+static char *ai__chat(const ai_opts *o, const char *model, ai__backend *be, const char *prompt,
+                      tld_json_obj *format) {
+    tld_json_arr *msgs = NULL;
+    be->failed = 1;
+    if (ai__chat_msgs(o, prompt, &msgs)) {
         tld_json_obj_free(format);
         return NULL;
     }
     ai__stream st = {.fn = o->on_text, .arg = o->on_text_arg};
     int streams = st.fn && !format; /* a struct is not streamed */
-    tld_json_obj *r = ai__chat_send(o, model, msgs, format, NULL, streams ? &st : NULL);
-    if (r) {
-        const char *c = ai__str(r, "message.content");
-        if (!c)
-            ai__fail(AI_EPARSE, "/api/chat: no message content in the reply");
-        else if (!(out = strdup(c)))
-            ai__nomem();
-        tld_json_obj_free(r);
-    }
+    tld_json_obj *r = ai__chat_send(o, model, be, 0, msgs, format, NULL, streams ? &st : NULL);
+    char *out = r ? ai__content(r) : NULL;
+    tld_json_obj_free(r);
     return out;
 }
 
@@ -8164,7 +8551,10 @@ static char *ai__text(const ai_opts *o, const char *fmt, va_list ap) {
         free(p);
         return NULL;
     }
-    char *r = ai__chat(o, p, NULL);
+    ai_opts m;
+    ai__backend be;
+    const char *model = ai__llm(o, NULL, &m, &be);
+    char *r = ai__chat(&m, model, &be, p, NULL);
     ai__leave();
     free(p);
     return ai__keep(r);
@@ -8520,6 +8910,25 @@ static int ai__tries(const ai_opts *o) {
                                    : (o->retries > 0 ? o->retries : 2));
 }
 
+/* A request to a backend that failed is not made again: each may cost money, and a refusal or
+ * a bad key stays one. A reply that does not fit is asked for again wherever it came from. */
+static int ai__give_up(const ai__backend *be) { return be->name[0] && be->failed; }
+
+/* The prompt that asks for a t, malloc'd, and t's schema in *sch (the caller frees both), or
+ * NULL with the status set. */
+static char *ai__fill_prompt(const ai_type *t, const char *task, tld_json_obj **sch) {
+    tld_strbuf *txt = NULL;
+    char *prompt = NULL;
+    if (!(*sch = ai__schema(t)) || ai__dump(*sch, &txt, 0)) return NULL;
+    size_t pn = strlen(task) + (size_t)txt->len + 64;
+    if ((prompt = malloc(pn)))
+        snprintf(prompt, pn, "%s\n\nRespond with JSON matching this schema:\n%s", task, TLD_STR(txt));
+    else
+        ai__nomem();
+    tld_strbuf_free(txt);
+    return prompt;
+}
+
 /* The work of ai_fill and ai_fill_dyn, between ai__enter and ai__leave: ask for t with
  * the prompt fmt/ap, retrying replies that do not fit. With out, fill the struct at out
  * (zeroed on failure); otherwise set *json to the checked reply as compact JSON text in
@@ -8527,23 +8936,21 @@ static int ai__tries(const ai_opts *o) {
 static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai_opts *o,
                         const char *fmt, va_list ap) {
     ai_opts merged; /* retries and max_retries may come from the defaults */
-    ai__merge(o, ai__c->opts, &merged);
+    ai__backend be;
+    const char *model = ai__llm(o, NULL, &merged, &be);
     o = &merged;
     char *task = ai__vfmt(fmt, ap);
-    tld_json_obj *sch = task ? ai__schema(t) : NULL, *jo = NULL;
-    tld_strbuf *sch_txt = NULL, *jtxt = NULL;
-    char *prompt = NULL;
+    tld_json_obj *sch = NULL, *jo = NULL;
+    char *prompt = task ? ai__fill_prompt(t, task, &sch) : NULL;
+    tld_strbuf *jtxt = NULL;
     void *tmp = NULL;
     ai__bag bag = {0};
     int rc = -1;
-    if (!sch || ai__dump(sch, &sch_txt, 0)) goto out;
-    size_t pn = strlen(task) + (size_t)sch_txt->len + 64;
-    if (!(prompt = malloc(pn)) || (out && !(tmp = calloc(1, t->size)))) {
+    if (!prompt) goto out;
+    if (out && !(tmp = calloc(1, t->size))) {
         ai__nomem();
         goto out;
     }
-    snprintf(prompt, pn, "%s\n\nRespond with JSON matching this schema:\n%s", task,
-             TLD_STR(sch_txt));
     int tries = ai__tries(o);
     for (int k = 0; k < tries && rc; k++) {
         tld_json_obj *fmt_copy = NULL;
@@ -8552,13 +8959,13 @@ static int ai__fill_run(void *out, const char **json, const ai_type *t, const ai
             break;
         }
         ai__begin();
-        char *r = ai__chat(o, prompt, fmt_copy);
+        char *r = ai__chat(o, model, &be, prompt, fmt_copy);
         if (r) {
             rc = ai__unpack(tmp, out ? NULL : &jo, t, r, &bag);
             if (rc) ai__bag_free(&bag);
         }
         free(r);
-        if (ai__t_st == AI_ENOMEM) break;
+        if (ai__t_st == AI_ENOMEM || ai__give_up(&be)) break;
     }
     if (!rc && out) { /* the struct is complete: its strings and lists go to the arena */
         rc = ai__bag_keep(&bag);
@@ -8574,7 +8981,6 @@ out:
     free(prompt);
     free(tmp);
     ai__bag_free(&bag);
-    tld_strbuf_free(sch_txt);
     tld_strbuf_free(jtxt);
     tld_json_obj_free(sch);
     tld_json_obj_free(jo);
@@ -8599,6 +9005,158 @@ int ai__fill(void *out, const ai_type *t, const ai_opts *o, const char *fmt, ...
     va_end(ap);
     ai__leave();
     return rc ? TLD_FAIL : TLD_OK;
+}
+
+/* ai: requests for a companion header that sends them itself (see ai__ask) */
+
+void ai__ask_free(ai__ask *a) {
+    if (!a) return;
+    free(a->endpoint);
+    free(a->model);
+    free(a->digest);
+    free(a->body);
+    free(a->prompt_cache);
+    *a = (ai__ask){0};
+}
+
+int ai__ask_make(const ai_opts *o, const ai_type *t, const char *prompt, ai__ask *a) {
+    ai__begin();
+    *a = (ai__ask){0};
+    if (!prompt) {
+        ai__fail(AI_EARG, "NULL prompt");
+        return TLD_FAIL;
+    }
+    if (ai__enter()) return TLD_FAIL;
+    ai_opts m;
+    ai__backend be;
+    const char *model = ai__llm(o, NULL, &m, &be);
+    tld_json_obj *req = NULL, *sch = NULL;
+    tld_json_arr *msgs = NULL;
+    tld_strbuf *body = NULL, *mark = NULL;
+    char *full = NULL, dg[200];
+    int rc = -1;
+    if (!be.name[0]) {
+        ai__fail(AI_EARG, "%.200s is not a model of a backend (see ai_backend)", model);
+        goto out;
+    }
+    if (t && !(full = ai__fill_prompt(t, prompt, &sch))) goto out;
+    if (ai__chat_msgs(&m, t ? full : prompt, &msgs)) goto out;
+    rc = ai__chat_body(&req, &m, model, &be, msgs, sch, NULL);
+    sch = NULL;
+    if (rc || (rc = ai__prompt_cache(&m, 0, &mark)) || (rc = ai__dump(req, &body, 0))) goto out;
+    ai__backend_digest(&be, dg, sizeof dg);
+    ai__key(a->base, "/api/chat", dg, TLD_STR(body));
+    a->fresh = m.fresh || ai__c->fresh;
+    if (!(a->endpoint = strdup("/api/chat")) || !(a->model = strdup(model)) || !(a->digest = strdup(dg)) ||
+        !(a->body = strdup(TLD_STR(body))) || (mark && !(a->prompt_cache = strdup(TLD_STR(mark)))))
+        rc = ai__nomem();
+out:
+    if (rc) ai__ask_free(a);
+    free(full);
+    tld_strbuf_free(body);
+    tld_strbuf_free(mark);
+    tld_json_obj_free(sch);
+    tld_json_obj_free(req);
+    ai__leave();
+    return rc ? TLD_FAIL : TLD_OK;
+}
+
+int ai__ask_cached(const ai__ask *a, int n, char **reply) {
+    ai__begin();
+    *reply = NULL;
+    if (ai__enter()) return -1;
+    int rc = ai__c->cache_on ? ai__cache_open() : 0;
+    if (!rc && ai__c->cache_on) {
+        char key[48];
+        const char *v = NULL;
+        snprintf(key, sizeof key, "%s#%d", a->base, n);
+        pthread_mutex_lock(&ai__cache_mu);
+        if (ai__cache && tld_hash_get(ai__cache, key, &v) == TLD_OK && v)
+            rc = (*reply = strdup(v)) ? 1 : ai__nomem();
+        pthread_mutex_unlock(&ai__cache_mu);
+    }
+    ai__leave();
+    return rc;
+}
+
+int ai__ask_store(const ai__ask *a, int n, const char *reply) {
+    ai__begin();
+    if (ai__enter()) return TLD_FAIL;
+    tld_json_obj *req = NULL, *resp = NULL;
+    int rc = 0;
+    if (ai__c->cache_on) {
+        char key[48], why[1200];
+        snprintf(key, sizeof key, "%s#%d", a->base, n);
+        rc = ai__cache_open();
+        if (!rc && (ai__parse(a->body, &req) || ai__parse(reply, &resp)))
+            rc = ai__t_st == AI_ENOMEM ? -1 : ai__fail(AI_EPARSE, "%s: reply is not a JSON object", a->endpoint);
+        if (!rc && (rc = ai__cache_put(key, a->endpoint, a->model, a->digest, req, resp, 0, 1, why)))
+            rc = ai__fail(rc, "%s", why);
+    }
+    tld_json_obj_free(req);
+    tld_json_obj_free(resp);
+    ai__leave();
+    return rc ? TLD_FAIL : TLD_OK;
+}
+
+int ai__ask_read(const ai__ask *a, const char *reply, int replay, const ai_type *t, void *out,
+                 const char **text) {
+    const char *colon = strchr(a->digest, ':'), *name = colon ? colon + 1 : a->digest; /* backend:NAME */
+    tld_json_obj *r = NULL;
+    ai__bag bag = {0};
+    void *tmp = NULL;
+    char *s = NULL;
+    int rc = -1;
+    ai__begin();
+    if (t) memset(out, 0, t->size);
+    else *text = NULL;
+    memset(&ai__t_last, 0, sizeof ai__t_last);
+    if (!(ai__t_last.model = ai__kdup(a->model)) || !(ai__t_last.host = ai__kdup(name))) return TLD_FAIL;
+    if (ai__parse(reply, &r)) {
+        if (ai__t_st != AI_ENOMEM) ai__fail(AI_EPARSE, "%s: reply is not a JSON object", a->endpoint);
+        return TLD_FAIL;
+    }
+    ai__usage(a->endpoint, r, &ai__t_last);
+    if (replay) {
+        ai__t_last.cost = AI_F(0);
+        ai__t_last.from_cache = 1;
+    }
+    if (ai__str(r, "error")) {
+        ai__backend_error(name, 0, r, NULL);
+        goto done;
+    }
+    const char *th = ai__str(r, "message.thinking");
+    if (th && *th && !(ai__t_last.thinking = ai__kdup(th))) goto done;
+    if (!(s = ai__content(r))) goto done;
+    if (!t) {
+        rc = (*text = ai__keep(s)) ? 0 : -1;
+        s = NULL;
+    } else if (!(tmp = calloc(1, t->size))) {
+        ai__nomem();
+    } else if (!ai__unpack(tmp, NULL, t, s, &bag) && !ai__bag_keep(&bag)) {
+        memcpy(out, tmp, t->size);
+        rc = 0;
+    }
+done:
+    ai__bag_free(&bag);
+    free(tmp);
+    free(s);
+    tld_json_obj_free(r);
+    return rc ? TLD_FAIL : TLD_OK;
+}
+
+int ai__ask_count(const char *reply) {
+    ai_info l = {0};
+    tld_json_obj *r = NULL;
+    ai__begin();
+    if (ai__parse(reply, &r)) {
+        if (ai__t_st != AI_ENOMEM) ai__fail(AI_EPARSE, "/api/chat: reply is not a JSON object");
+        return TLD_FAIL;
+    }
+    ai__usage("/api/chat", r, &l);
+    ai__count(&l, !ai__jfind(r, "error"), 1);
+    tld_json_obj_free(r);
+    return TLD_OK;
 }
 
 /* A name in a run-time description: non-empty; letters, digits, '_' and '-' (tld's JSON
@@ -8934,6 +9492,25 @@ static const char *ai__chat_accept(ai_chat *c, tld_json_obj *r) {
     return text;
 }
 
+/* Take the "carry" out of the message m (see ai_backend) unless it is from the backend be:
+ * one provider's data is not for another, nor for a local server. */
+static void ai__drop_carry(tld_json_obj *m, const ai__backend *be) {
+    tld_json_val *v = ai__jfind(m, "carry");
+    const char *by = v && v->type == TLD_JSON_OBJ ? ai__jstr(v->value.obj, "by") : NULL;
+    if (!by || !strcmp(by, be->name)) return;
+    int i = 0;
+    while (m->v[i] != v) i++;
+    tld_strbuf *k = m->key[i];
+    for (m->n--; i < m->n; i++) { /* its slot becomes the first free one */
+        m->key[i] = m->key[i + 1];
+        m->v[i] = m->v[i + 1];
+    }
+    m->key[i] = k;
+    m->v[i] = v;
+    tld_strbuf_clear(k);
+    tld__json_val_clear(v);
+}
+
 const char *ai_chat_run(ai_chat *c) {
     ai__begin();
     if (!c) {
@@ -8949,9 +9526,9 @@ const char *ai_chat_run(ai_chat *c) {
         return NULL;
     }
     if (ai__enter()) return NULL;
-    ai_opts m; /* images are never added: only ai__chat adds them */
-    ai__merge(c->o, ai__c->opts, &m);
-    const char *model = c->model ? c->model : ai__c->str[AI__S_LLM];
+    ai_opts m; /* images are never added: only ai__chat_msgs adds them */
+    ai__backend be;
+    const char *model = ai__llm(c->o, c->model, &m, &be);
     const char *out = NULL;
     int tries = ai__tries(&m);
     for (int k = 0; k < tries && !out; k++) {
@@ -8966,8 +9543,12 @@ const char *ai_chat_run(ai_chat *c) {
         }
         for (int i = 0; !rc && i < c->msgs->n; i++) {
             tld_json_obj *cp = NULL;
-            if (tld_json_obj_copy(&cp, c->msgs->v[i]->value.obj) != TLD_OK) rc = ai__nomem();
-            else rc = ai__push(&msgs, TLD_JOBJ(NULL, cp));
+            if (tld_json_obj_copy(&cp, c->msgs->v[i]->value.obj) != TLD_OK) {
+                rc = ai__nomem();
+            } else {
+                ai__drop_carry(cp, &be);
+                rc = ai__push(&msgs, TLD_JOBJ(NULL, cp));
+            }
         }
         if (!rc && c->tools && tld_json_arr_copy(&tools, c->tools) != TLD_OK) rc = ai__nomem();
         if (rc) {
@@ -8976,13 +9557,13 @@ const char *ai_chat_run(ai_chat *c) {
             break;
         }
         ai__stream st = {.fn = m.on_text, .arg = m.on_text_arg};
-        tld_json_obj *r = ai__chat_send(&m, model, msgs, NULL, tools, st.fn ? &st : NULL);
+        tld_json_obj *r = ai__chat_send(&m, model, &be, 1, msgs, NULL, tools, st.fn ? &st : NULL);
         if (r) {
             out = ai__chat_accept(c, r);
             tld_json_obj_free(r);
         }
         /* text the caller has seen is not asked for again */
-        if (ai__t_st == AI_ENOMEM || st.sent) break;
+        if (ai__t_st == AI_ENOMEM || st.sent || ai__give_up(&be)) break;
     }
     ai__leave();
     return out;
@@ -9231,10 +9812,10 @@ static tld_json_obj *ai__decide(const ai_opts *call, const char *name, const cha
     ai__drop(criteria);
     if (!rc) rc = ai__add_images(&req, o);
     if (!rc) {
-        r = ai__call("/v1/systemone", model, req, o->fresh, NULL);
+        ai__backend be;
+        ai__route(model, &be);
+        r = ai__call(&be, "/v1/systemone", model, req, o->fresh, NULL, NULL);
         if (r) {
-            ai__t_last.prompt_tokens = ai__long(r, "usage.input_tokens");
-            ai__t_last.output_tokens = ai__long(r, "usage.output_tokens");
             if (tld_json_get_obj(r, path, ans) != TLD_OK) {
                 ai__fail(AI_EPARSE, "/v1/systemone: no answer for %s", name);
                 tld_json_obj_free(r);
@@ -9435,6 +10016,8 @@ static ai_vecs ai__embed_impl(const ai_opts *call, const char *const *texts, int
         return out;
     }
     const char *model = o->model ? o->model : ai__c->str[AI__S_EMBEDDER];
+    ai__backend be;
+    ai__route(model, &be);
     tld_json_obj *req = NULL;
     tld_json_arr *in = NULL;
     int rc = ai__put(&req, TLD_JSTR("model", model));
@@ -9446,11 +10029,10 @@ static ai_vecs ai__embed_impl(const ai_opts *call, const char *const *texts, int
     if (!rc) rc = ai__put(&req, TLD_JARR("input", in));
     if (!rc && o->no_truncate) rc = ai__put(&req, TLD_JBOOL("truncate", 0));
     if (!rc && o->dimensions.set) rc = ai__put(&req, TLD_JINT("dimensions", o->dimensions.v));
-    if (!rc) rc = ai__add_options(&req, o);
-    tld_json_obj *r = rc ? NULL : ai__call("/api/embed", model, req, o->fresh, NULL);
+    if (!rc) rc = ai__add_options(&req, o, &be);
+    tld_json_obj *r = rc ? NULL : ai__call(&be, "/api/embed", model, req, o->fresh, NULL, NULL);
     tld_json_obj_free(req);
     if (!r) return out;
-    ai__t_last.prompt_tokens = ai__long(r, "prompt_eval_count");
     tld_json_arr *rows = NULL;
     int got = tld_json_get_arr(r, "embeddings", &rows) == TLD_OK ? rows->n : 0;
     int dim = got > 0 && rows->v[0]->type == TLD_JSON_ARR && rows->v[0]->value.arr
@@ -9729,6 +10311,7 @@ static void ai__shutdown(void) {
 #undef AI__IDLE_MAX
 #undef AI__KEEP_WARN
 #undef AI__MAX_BODY
+#undef AI__NBACKENDS
 #undef AI__NNUM
 #undef AI__NSTR
 #undef AI__REPROBE

@@ -25,6 +25,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
                 tld_json_obj *j = NULL;
                 if (ai__parse(s, &j) == 0) {
                         ai__str(j, "message.content"); ai__num(j, "prompt_eval_count", 0); ai__long(j, "eval_count");
+                        /* what a backend may say of its use, and its error */
+                        ai_info used = {0}; ai__usage("/api/chat", j, &used); ai__backend_error("fz", 500, j, s);
+                        ai__begin();
                         /* the tool calls of an untrusted reply */
                         static ai_chat *chat;
                         if (!chat) { chat = ai_chat_new(NULL); ai_chat_tool(chat, "fz", "", fz); }

@@ -51,13 +51,18 @@ if(NOT CMAKE_BUILD_TYPE MATCHES ASAN AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
 endif()
 # a C function in place of the server, ai_config.send (run.sh send)
 ai_program(ai-send ai/send.c)
+# models of a backend beside local ones, ai_backend, and ai_total, without a server (run.sh
+# backend has them beside the mock)
+ai_program(ai-backend ai/backend.c)
+add_test(NAME ai-backend-local COMMAND ai-backend)
+set_tests_properties(ai-backend-local PROPERTIES TIMEOUT 300)
 ai_program(oom-ai ${CMAKE_CURRENT_SOURCE_DIR}/oom/oom_ai.c)
 # by hand only, never in ctest: one request per model to a real server, to see which
 # models enforce maxLength (ai_field.max_len; see the top of ai/live_max_len.c)
 ai_program(ai-live-max-len ai/live_max_len.c)
 
 set(AI_RUN sh ${CMAKE_CURRENT_SOURCE_DIR}/ai/run.sh)
-foreach(group plumbing noserver http json cache defaults oom toolcalls optional send streamed)
+foreach(group plumbing noserver http json cache defaults oom toolcalls optional send streamed backend)
   add_test(NAME ai-${group}
     COMMAND ${AI_RUN} ${group} $<TARGET_FILE_DIR:ai-triage>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -85,7 +90,7 @@ else()
   unset(CMAKE_REQUIRED_FLAGS)
   unset(CMAKE_REQUIRED_LINK_OPTIONS)
   if(AI_HAVE_TSAN)
-    foreach(p par defaults send conn stream)
+    foreach(p par defaults send conn stream backend)
       if(p STREQUAL par)
         ai_program(ai-${p}-tsan ${CMAKE_SOURCE_DIR}/examples/par.c)
       else()

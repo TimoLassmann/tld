@@ -1,5 +1,36 @@
 # Changelog
 
+## Models of a backend, beside the local ones (unreleased)
+
+A program can have some of its models answered by a function of its own, chosen by the first
+part of the model's name, while all others still go to the Ollama server. This is the part of
+`tld.h` that paid cloud models need ([design](docs/design/cloud.md)); `tld.h` itself knows no
+provider and needs no new library.
+
+### Added
+
+- `ai_backend(name, send, arg)`: the models `name/...` are answered by `send`, an `ai_send_fn`.
+  It is asked before `ai_config.send`, and needs no Ollama server. Text, structs, conversations,
+  streaming, the cache and threads work as with a local model. Process-wide `num_ctx` and
+  `keep_alive` are not sent to it, and a request that failed is not made again.
+- `ai_opts.prompt_cache`, at the end of the struct: how long a backend's provider should keep
+  the prompt, `"5m"` (the default in a conversation), `"1h"` or `"off"` (the default elsewhere).
+- `ai_info.cache_read_tokens`, `.cache_write_tokens` and `.cost` (dollars, unset when not
+  known), at the end of the struct; 0 dollars for a replay from `TLD_AI_DB`.
+- `ai_total()` and `ai_total_reset()`: requests, tokens and cost of the whole process, with the
+  attempts that failed or did not fit.
+- `AI_EAUTH`, `AI_ELIMIT`, `AI_EREFUSED` and `AI_ELENGTH`, at the end of the status codes. Only a
+  backend causes them.
+
+Request bodies, cache keys and entries, statuses and messages of calls to a server or to
+`ai_config.send` are as before.
+
+### Tests
+
+- `ai-backend-local` and `ai-backend` (`tests/ai/backend.c`), and the scenarios `backend`,
+  `backend_chat` and `ask` of `oom-ai`. The cache keys of ten requests to local models are fixed
+  there to what they were before this change.
+
 ## Streaming replies (unreleased)
 
 A program can show the text of a reply while the model writes it.

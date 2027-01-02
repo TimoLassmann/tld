@@ -90,7 +90,10 @@ static int once(const char *model, int hidden, long *tokens, char *msg, size_t c
         ai__begin();
         if (!ai__enter()) {
             tld_json_obj *format = ai__schema(&t);
-            char *c = format ? ai__chat(o, "Write an essay of about 150 words on the history of Rome. "
+            ai_opts m;
+            ai__backend be;
+            const char *name = ai__llm(o, NULL, &m, &be);
+            char *c = format ? ai__chat(&m, name, &be, "Write an essay of about 150 words on the history of Rome. "
                                            "Answer as JSON: {\"essay\": \"<the essay>\"}", format)
                              : NULL;
             ai__leave();

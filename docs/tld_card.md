@@ -128,7 +128,8 @@ and tld_thread_group_* calls and tld_logsum_init are thread-safe, except that a 
 or a group is freed when no other thread uses it any more; free every group of a pool
 before the pool. tld_progress and the TLD_START_TIMER timer keep global state.
 Every ai_* function may be called from any thread. Call ai_reset() only when no
-thread still uses returned values. Error text, status and ai_last() are per thread.
+thread still uses returned values. Error text, status and ai_last() are per thread;
+ai_total() is of the whole process.
 
 ## Local models
 
