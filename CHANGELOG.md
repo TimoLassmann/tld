@@ -37,6 +37,9 @@ A new optional header. A program names a Claude model where it names a local one
 - `cloud-batch`, `cloud-batch-crash`, `cloud-batch-threads` (`tests/cloud/batch.h`): a program run again
   in new processes, killed at each write and request, results in another order and of every kind.
   The mock counts the batches it makes: never two for one.
+- `build/tests/cloud-live [MODEL ...]` and `cloud-live -b FILE` (by hand, with a real key, a few cents)
+  ask the real provider: streaming, structs, tools with thinking, the prompt cache, costs, a batch.
+  ctest runs it against the mock only.
 
 ## Models of a backend, beside the local ones (unreleased)
 
