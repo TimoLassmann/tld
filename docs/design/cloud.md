@@ -1,6 +1,7 @@
 # Design: paid cloud models for the ai module (tld_cloud.h)
 
-Status: design, 2027-01-02, branch `feature/anthropic`. Nothing here is built yet. API facts
+Status: design, 2027-01-02, branch `feature/anthropic`. Built so far: the
+`tld.h` part (step A of section 14; sections 2 to 5 and the hooks of section 11). API facts
 are from the Claude API documentation read on that day (version `2026-10-21`); section 15
 lists what could not be checked.
 
@@ -155,7 +156,8 @@ TLD_API void ai_total_reset(void);
 ```
 
 - Core adds to the totals once per request (`static void ai__count(...)`, own mutex), in
-  `ai__call`, for success, failure and cancellation. An `ai_fill` of three attempts counts three.
+  `ai__call`, for success, failure and cancellation. A call that ends before its request (no
+  server, a model that is not installed) does not count. An `ai_fill` of three attempts counts three.
   A reply that does not fit is a request that was answered; `failed` counts `ai__call` failures.
 - A failure without `usage` adds to `failed` only. With tokens and no `cost_usd` it also adds to
   `unpriced`.
@@ -571,9 +573,12 @@ TLD_API int  ai__ask_make(const ai_opts *o, const ai_type *t, const char *prompt
 TLD_API void ai__ask_free(ai__ask *a);
 TLD_API int  ai__ask_cached(const ai__ask *a, int n, char **reply);      /* 1 found, 0 not, -1 */
 TLD_API int  ai__ask_store(const ai__ask *a, int n, const char *reply);  /* file and loaded cache */
-TLD_API int  ai__ask_read(const ai__ask *a, const ai_type *t, void *out, const char **text,
-                          const char *reply);         /* neutral reply -> text or struct, ai_last() */
-TLD_API void ai__ask_count(const char *reply);        /* into the totals */
+TLD_API int  ai__ask_read(const ai__ask *a, const char *reply, int replay, const ai_type *t, void *out,
+                          const char **text);         /* neutral reply, also a failure -> text or
+                                                         struct, ai_last(); replay: cost 0 */
+TLD_API int  ai__ask_count(const char *reply);        /* into the totals */
+/* make, store, read, count: TLD_OK or TLD_FAIL. cached ignores .fresh: the caller looks at it.
+ * store fails when the entry cannot be written, where an ordinary call only warns. */
 TLD_API int  ai__set_error(int status, const char *fmt, ...);            /* -1; AI_OK clears */
 ```
 
