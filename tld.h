@@ -1204,7 +1204,7 @@ enum {
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
     AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
-    AI_ECANCEL,   /* ai_opts.on_text returned non-zero                          */
+    AI_ECANCEL,   /* ai_opts.on_text returned non-zero, or a batch was cancelled */
     /* from a backend only (ai_backend) */
     AI_EAUTH,     /* no key, or the provider refuses it or the account          */
     AI_ELIMIT,    /* a rate or spending limit, or the provider is overloaded    */
@@ -1425,6 +1425,7 @@ TLD_API int ai_defaults(const ai_config *c);
  *   limit        AI_ELIMIT
  *   refused      AI_EREFUSED
  *   length       AI_ELENGTH
+ *   cancelled    AI_ECANCEL
  *
  * Without one it is AI_EHTTP. ai_error() is then the name and the text. Every reply, also a
  * failed or cancelled one (any status but 200), may say what it used: "prompt_eval_count", the
@@ -2126,6 +2127,8 @@ TLD_API int ai__ask_read(const ai__ask *a, const char *reply, int replay, const 
                          const char **text);
 /* Add the request that gave reply to ai_total(). TLD_OK, or TLD_FAIL when it was not counted. */
 TLD_API int ai__ask_count(const char *reply);
+/* The seconds a request may take (TLD_AI_TIMEOUT), or -1 with the status set. */
+TLD_API double ai__ask_timeout(void);
 /* Set this thread's ai_status() and ai_error(); AI_OK and "" clear them. Returns -1. */
 TLD_API int ai__set_error(int status, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
@@ -7666,7 +7669,7 @@ static void ai__http_error(const char *method, const char *path, int status,
 static void ai__backend_error(const char *name, int status, tld_json_obj *o, const char *text) {
     static const struct { const char *reason; int st; } map[] = {
         {"argument", AI_EARG}, {"no_model", AI_ENOMODEL}, {"unreachable", AI_ENOSERVER}, {"auth", AI_EAUTH},
-        {"limit", AI_ELIMIT}, {"refused", AI_EREFUSED}, {"length", AI_ELENGTH}};
+        {"limit", AI_ELIMIT}, {"refused", AI_EREFUSED}, {"length", AI_ELENGTH}, {"cancelled", AI_ECANCEL}};
     const char *msg = o ? ai__str(o, "error") : NULL, *why = o ? ai__str(o, "reason") : NULL;
     int st = AI_EHTTP;
     for (size_t i = 0; why && i < sizeof map / sizeof map[0]; i++)
@@ -9158,6 +9161,14 @@ int ai__ask_count(const char *reply) {
     ai__count(&l, !ai__jfind(r, "error"), 1);
     tld_json_obj_free(r);
     return TLD_OK;
+}
+
+double ai__ask_timeout(void) {
+    ai__begin();
+    if (ai__enter()) return -1;
+    double s = ai__c->timeout;
+    ai__leave();
+    return s;
 }
 
 /* A name in a run-time description: non-empty; letters, digits, '_' and '-' (tld's JSON

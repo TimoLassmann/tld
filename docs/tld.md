@@ -1554,7 +1554,7 @@ enum {
     AI_EIO,       /* cache, review or image file could not be read or written   */
     AI_ENOMEM,    /* out of memory                                              */
     AI_EARG,      /* invalid argument (NULL format, n <= 0, ...)                */
-    AI_ECANCEL,   /* ai_opts.on_text returned non-zero                          */
+    AI_ECANCEL,   /* ai_opts.on_text returned non-zero, or a batch was cancelled */
     /* from a backend only (ai_backend) */
     AI_EAUTH,     /* no key, or the provider refuses it or the account          */
     AI_ELIMIT,    /* a rate or spending limit, or the provider is overloaded    */
@@ -1862,6 +1862,7 @@ auth         AI_EAUTH
 limit        AI_ELIMIT
 refused      AI_EREFUSED
 length       AI_ELENGTH
+cancelled    AI_ECANCEL
 ```
 
 Without one it is AI_EHTTP. ai_error() is then the name and the text. Every reply, also a

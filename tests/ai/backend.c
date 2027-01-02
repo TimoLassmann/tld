@@ -305,6 +305,7 @@ static void g_reasons(void) {
         {429, FAILED("limit"), AI_ELIMIT, "mine: it went wrong"},
         {422, FAILED("refused"), AI_EREFUSED, "mine: it went wrong"},
         {422, FAILED("length"), AI_ELENGTH, "mine: it went wrong"},
+        {500, FAILED("cancelled"), AI_ECANCEL, "mine: it went wrong"},
         {500, FAILED("other"), AI_EHTTP, "mine: it went wrong"},
         {404, "{\"error\":\"model not found\"}", AI_EHTTP, "mine: model not found"},
         {500, "{\"error\":7,\"reason\":7}", AI_EHTTP, "mine: HTTP 500: {\"error\":7,\"reason\":7}"},
@@ -589,6 +590,7 @@ static void g_ask(void) {
     ai__ask_free(&a);
     ai__ask_free(&b);
     ai__ask_free(NULL);
+    expect(ai__ask_timeout() == 300, "the timeout of a request: %g s", ai__ask_timeout());
     expect(ai__ask_make(AI_OPTS(.model = "mine/a", .fresh = 1), NULL, "Hi", &a) == TLD_OK && a.fresh && !a.prompt_cache, ".fresh, no prompt_cache");
     ai__ask_free(&a);
 }
