@@ -1,5 +1,36 @@
 # Changelog
 
+## tld_cloud.h: Claude models (unreleased)
+
+A new optional header. A program names a Claude model where it names a local one,
+`AI_OPTS(.model = "anthropic/claude-opus-5-6")`, and uses both side by side. It needs libcurl;
+`tld.h` and programs that do not include `tld_cloud.h` are as before.
+[Manual](docs/tld_cloud.md), [design](docs/design/cloud.md).
+
+### Added
+
+- `ai_cloud_use("anthropic", NULL)`: text, images, `ai_fill` (the schema is enforced by the
+  provider and the reply checked by `tld.h`), conversations with tools, `.on_text`, thinking,
+  `TLD_AI_DB` and `ai_parallel` work with Claude models. Embeddings, decisions and options that
+  Claude does not have (`.temperature`, `.seed`, `.num_ctx`, ...) are `AI_EARG`.
+- The key comes from `ANTHROPIC_API_KEY` or from the command in `TLD_AI_KEY_CMD`.
+  `ai_cloud_forget_keys()` overwrites the copies in memory.
+- The cost of each call in `ai_last()->cost`, from a built-in table of list prices that
+  `ai_price_set` changes. Prompts are kept in the provider's cache: in conversations by
+  default, elsewhere with `.prompt_cache`.
+- `examples/cloud.c`, and the CMake library `tld-cloud`. Without libcurl 7.68 or later CMake
+  leaves out the header's library, tests and example, and says so.
+
+Batches are not there yet.
+
+### Tests
+
+- `cloud-*`: `tests/cloud/cloud.c` against a strict mock of the Messages API
+  (`tests/cloud/mock_anthropic.py`), which refuses what the documentation says the API refuses.
+  No test contacts the provider. `cloud-layers` checks that only the provider's own layer
+  names its fields and models. `fuzz-cloud`, `oom-cloud`, `cloud-tsan`, `single-header-cloud`,
+  `doc-examples-cloud`.
+
 ## Models of a backend, beside the local ones (unreleased)
 
 A program can have some of its models answered by a function of its own, chosen by the first

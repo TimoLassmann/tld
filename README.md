@@ -3,8 +3,8 @@
 
 # tld
 
-A single-header C library by Timo Lassmann, and a second header that answers questions
-about it.
+A single-header C library by Timo Lassmann, and two optional headers beside it: paid cloud
+models, and a header that answers questions about the library.
 
 - **`tld.h`**: one file with two halves that are written the same way.
   A toolbox: typed arrays and matrices, terminal messages, strings, a hash map, strict
@@ -13,13 +13,16 @@ about it.
   And local AI models: LLMs, decision models and embeddings through the Ollama server on
   the same machine, called as ordinary C functions (`ai_text`, `ai_choose`, `ai_fill`,
   `ai_embed`, ...).
+- **`tld_cloud.h`**: Claude models for the same functions, next to the local ones in one
+  program: text, structs, conversations with tools, streaming, and what each call cost. Needs
+  libcurl and an API key; a program that does not include it needs neither.
 - **`tld_doc.h`**: live documentation. A program asks a question in plain language and
   gets back the manual entries of `tld.h` whose words match it, ranked and
   copied word for word, with the question's words that the manual does not contain. A
   deterministic lookup with no model. Its implementation builds on `tld.h`; its
   interface is plain C.
 
-Both need only C11, POSIX, libm and pthreads, and run on macOS and Linux. Ideas come from
+The others need only C11, POSIX, libm and pthreads. All run on macOS and Linux. Ideas come from
 [easel](https://github.com/EddyRivasLab/easel) (Eddy/Rivas laboratory),
 [klib](https://github.com/attractivechaos/klib) and
 [rayfork](https://github.com/SasLuca/rayfork).
@@ -225,6 +228,50 @@ only when a cloud model is named in `TLD_AI_LLM`, `TLD_AI_DECIDER`, `TLD_AI_EMBE
 `ai_defaults()` or `.model`. A server that is not signed in answers with an HTTP error,
 reported as `AI_EHTTP`.
 
+## Using tld_cloud.h
+
+`tld_cloud.h` answers the models named `anthropic/...` over Anthropic's Messages API. Every
+other model stays local, so a program can have a local model read a document and ask Claude
+only for the hard part.
+
+```c
+#define TLD_IMPLEMENTATION
+#define TLD_CLOUD_IMPLEMENTATION
+#include "tld_cloud.h"              /* includes tld.h */
+
+int main(void) {
+    if (ai_cloud_use("anthropic", NULL) != TLD_OK) return 1;
+    const char *draft = ai_text("Summarise: %s", "The app crashes on start.");   /* local */
+    if (!draft) return 1;
+    const char *better = ai_text_with(AI_OPTS(.model = "anthropic/claude-opus-5-6"),
+                                      "Improve this summary: %s", draft);        /* Claude */
+    if (!better) return fprintf(stderr, "%s\n", ai_error()), 1;
+    puts(better);
+    if (ai_last()->cost.set) printf("$%.4f\n", ai_last()->cost.v);
+    return 0;
+}
+```
+
+Build with `cc -std=c11 prog.c -lcurl -lpthread -lm` (`libcurl4-openssl-dev` on Debian and
+Ubuntu, `curl-dev` on Alpine, part of macOS). `examples/cloud.c` is a larger example.
+
+**The key** comes from `ANTHROPIC_API_KEY` or, better, from a command in `TLD_AI_KEY_CMD`
+that prints it, such as `security find-generic-password -s anthropic -w` for the macOS
+keychain. No function takes a key, so none ends up in source code. It goes only to the
+provider, over HTTPS with the certificate checked, and is in no message, log or cache file.
+An API key is billed by use, apart from a Claude subscription.
+
+**Cost.** `ai_last()->cost` is the cost of the last call in dollars and `ai_total()` adds up
+all of them, failed attempts included. They are estimates from a table of list prices of
+2027-01-02, which `ai_price_set` can change; the bill is the provider's. A model without a
+price has no cost, rather than 0, and a replay from `TLD_AI_DB` costs 0. Conversations use
+the provider's prompt cache by default; for other calls ask for it with `.prompt_cache = "5m"`.
+
+Claude has no `.temperature`, `.seed` or `.num_ctx`, no embeddings and no decision models: such a
+call fails with `AI_EARG` and a message that names the option. The
+[manual](docs/tld_cloud.md) has the options, the errors, what is tried again and what the
+protection of the key does not cover. Batches at half price are not there yet.
+
 ## Using tld_doc.h
 
 `tld_doc.h` holds a copy of every entry of the `tld.h` manual (the corpus).
@@ -279,7 +326,8 @@ The manuals are generated from the header comments by `tools/tlddoc.c`:
   text to put in a coding agent's context, or to read first.
 - [docs/tld.md](docs/tld.md): every public function, macro and type of `tld.h`, module by
   module, with an index.
-- [docs/tld_doc.md](docs/tld_doc.md): the same for `tld_doc.h`.
+- [docs/tld_cloud.md](docs/tld_cloud.md) and [docs/tld_doc.md](docs/tld_doc.md): the same for
+  `tld_cloud.h` and `tld_doc.h`.
 
 `CHANGELOG.md` lists what changed from the old tld, including every renamed function. To move a program from the old tld, run
 `uv run python tools/migrate.py --write src/` on it, then build it and fix what the
@@ -301,7 +349,9 @@ ctest --test-dir build -j 8
 The test `docs-current` fails while a manual or the corpus in `tld_doc.h` is out of date
 or a public symbol has no doc comment; the comment convention is in
 [docs/README.md](docs/README.md). The tests of the `ai_` calls run against
-`tests/ai/mock_ollama.py` and never contact a real server.
+`tests/ai/mock_ollama.py`, those of `tld_cloud.h` against `tests/cloud/mock_anthropic.py`;
+neither contacts a real server. Without libcurl, `tld_cloud.h`, its tests and its example are
+left out of the build.
 `tests/README.md` describes every test.
 
 A run against the real models is manual, with no other model loaded (`ollama ps` shows

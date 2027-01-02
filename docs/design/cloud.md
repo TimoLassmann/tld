@@ -1,7 +1,8 @@
 # Design: paid cloud models for the ai module (tld_cloud.h)
 
-Status: design, 2027-01-02, branch `feature/anthropic`. Built so far: the
-`tld.h` part (step A of section 14; sections 2 to 5 and the hooks of section 11). API facts
+Status: 2027-01-02, branch `feature/anthropic`. Built: the `tld.h` part and `tld_cloud.h`
+(steps A to C and E of section 14). Not built: batches (section 11, step D), for which
+`ai__batch_ops` and the hooks in `tld.h` are there. API facts
 are from the Claude API documentation read on that day (version `2026-10-21`); section 15
 lists what could not be checked.
 
@@ -222,20 +223,23 @@ typedef struct {
     const char *const *headers;                               /* "name: value", NULL at the end */
     const char *auth_header, *auth_prefix; const ai__secret *key;
     const char *content_type;
+    const char *retry_header;                                 /* of a reply: true or false, or NULL */
     double deadline;                                          /* ai__cloud_now() clock */
-    int fresh_connection;
+    int once;                                                 /* it makes something that must not exist twice */
     int (*line)(void *arg, const char *s, size_t n);          /* each line of a 200 body, or NULL */
     void *arg;
 } ai__http_req;
 typedef struct {
     int status;              /* 0: no reply */
     int sent;                /* 0: certainly nothing was sent; 1: it may have been processed */
+    int hopeless;            /* another attempt would end the same way (a bad certificate) */
+    int timeout, nomem;
     double retry_after;      /* seconds, -1 none */
     int should_retry;        /* of the header the provider names: 1, 0, -1 absent */
     tld_strbuf *body;        /* whole body; empty when line took it */
     char why[256];
 } ai__http_res;
-static int ai__cloud_http(const ai__cloud *c, const ai__http_req *q, ai__http_res *r);
+static void ai__http_once(const ai__http_req *q, ai__http_res *r);
 
 /* Lines -> events, per the SSE rules: "event:", "data:" (several joined by \n), ":" comments,
  * CRLF, a blank line ends the event. fn: 0 go on, 1 the stream is complete, -1 failed. */
@@ -243,7 +247,8 @@ typedef struct ai__sse ai__sse;
 static int ai__sse_line(void *sse, const char *s, size_t n);
 ```
 
-`ai__cloud_http` makes one attempt; `ai__cloud_try` above it holds the HTTP retries of section 5.
+`ai__http_once` makes one attempt and knows no provider; `ai__cloud_http` in the provider layer adds the
+headers, the key and the HTTP retries of section 5.
 
 - Easy handles come from a pool (mutex, per pid, at most 16 idle) to reuse connections;
   `curl_global_init` under `pthread_once`. `CURLOPT_NOSIGNAL` 1, `curl_easy_reset` before pooling.
@@ -255,13 +260,15 @@ static int ai__sse_line(void *sse, const char *s, size_t n);
   found as in section 8 is sent there, so tests must set a fake one.
 - `sent` is 0 for failures to resolve, connect or complete TLS, and when
   `CURLINFO_REQUEST_SIZE` is 0. Otherwise 1.
-- libcurl resends by itself when a reused connection was dead. `fresh_connection` prevents that
-  and is set for batch creation.
+- libcurl resends by itself when a reused connection was dead. A request with `once` gets a
+  fresh connection, and is tried again only after 429 and 529: for batch creation.
+- `http://` to any other than a loopback address is refused here too, whatever the caller did. A server
+  that stays silent on an open connection after the last event is waited for about 1 s.
 - Connecting: at most 10 s. A reply over 512 MB is refused, except when `line` takes it.
 
 ## 8. Keys
 
-`static int ai__key_get(const ai__provider *p, ai__secret *out)` copies the key for one request. Order:
+`static int ai__key_get(const char *name, const char *env, double end, ai__secret *out, ai__err *e)` copies the key for one request. Order:
 
 1. The provider's variable (`ANTHROPIC_API_KEY`), when set and not empty.
 2. `TLD_AI_KEY_CMD`, run by `/bin/sh -c` with `TLD_AI_KEY_FOR=anthropic` in its environment, so that
@@ -270,7 +277,8 @@ static int ai__sse_line(void *sse, const char *s, size_t n);
    It gets 60 s (a keychain may ask the user). Example for macOS:
    `security find-generic-password -s anthropic -w`.
 
-No key, a failed command, or a key with a byte outside `!`..`~` is `AI_EAUTH`. The message names the
+No key, a failed command, or a key with a byte outside `!`..`~`, or `"` or `\` (JSON would write them in another
+way, out of reach of the redaction below), is `AI_EAUTH`. Threads that wait while one runs the command share its failure. The message names the
 variable and the command's exit status, never its output. The key is read at the first live
 request and kept in memory; a 401 drops it, so that the next call reads it again. There is no
 function that takes a key.
@@ -292,8 +300,9 @@ typedef struct {
     int batch;
     double factor;          /* surcharge by the provider, normally 1 */
     ai_f cost;              /* dollars the provider reported: used as it is */
-} ai__usage;
-static ai_f ai__price(const char *model, const ai__usage *u);        /* not set: unknown */
+} ai__used;
+/* t: the nt built-in rows of the provider. Not set: unknown */
+static ai_f ai__price(const ai_price *t, int nt, const char *model, const ai__used *u);
 ```
 
 Prompt length = `input + cache_read + cache_write + cache_write_long`; it picks the row. Cost =
@@ -332,7 +341,7 @@ typedef struct {                     /* one request, as the translators see it *
 
 typedef struct {                     /* what a translator makes of a native reply */
     tld_json_obj *message;           /* neutral "message", with "carry" */
-    ai__usage usage; int has_usage;  /* also set when the translator fails */
+    ai__used usage; int has_usage;  /* also set when the translator fails */
 } ai__answer;
 
 typedef struct ai__provider {
@@ -616,7 +625,7 @@ provider table are exempt.
 ## 13. Build
 
 - `find_package(CURL)`. Found: `tld-cloud` (static library), the `cloud-*` tests and the example. Not found:
-  `message(STATUS "libcurl not found: tld_cloud.h, its tests and examples are not built")`.
+  a `message(STATUS ...)` that says so.
 - `.gitignore`: `!tld_cloud.h`. `tools/tlddoc.c` gets a third header and `docs/tld_cloud.md`; the corpus
   of `tld_doc.h` still covers `tld.h` only. CI images get the libcurl development package.
 - C11, `-Wall -Wextra -Werror -pedantic`; libcurl 7.68 or later (`CURLOPT_PROTOCOLS_STR` from 7.85, else
@@ -642,7 +651,7 @@ options, tool result ids, thinking blocks unchanged) and answers 400 otherwise.
 - update `status_name.h` and the last-member check in `stream.c`; `oom-ai` scenarios; `null`; `ai-tsan`
 
 **Step B, HTTP, keys, prices.**
-- SSE: split at every byte, CRLF, comments, several `data:`; a fuzz target `fuzz_sse.c`
+- SSE: split at every byte, CRLF, comments, several `data:`; a fuzz target (`fuzz_cloud.c`, with the translators)
 - retries: each status, `retry-after` obeyed and too long, retry header, count of requests seen by the
   mock; none after a timeout or a broken body
 - 302 not followed; `http://` to a non-loopback host and `localhost` refused; self-signed https refused
