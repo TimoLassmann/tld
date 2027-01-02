@@ -27,6 +27,9 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
+    - name: Install libcurl (for tld_cloud.h)
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev
+
     - name: Build and test
       run: sh tests/ci/job.sh asan
 
@@ -50,6 +53,9 @@ jobs:
     - name: Allow ThreadSanitizer on newer Linux kernels
       run: sudo sysctl vm.mmap_rnd_bits=28
 
+    - name: Install libcurl (for tld_cloud.h)
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev
+
     - name: Build and test
       run: sh tests/ci/job.sh tsan
 
@@ -59,6 +65,9 @@ jobs:
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
+
+    - name: Install libcurl (for tld_cloud.h)
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev
 
     - name: Fuzz 60 s per target
       run: sh tests/ci/job.sh fuzz

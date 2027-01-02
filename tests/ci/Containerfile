@@ -2,9 +2,9 @@
 ARG BASE
 FROM ${BASE}
 RUN if command -v apk >/dev/null; then \
-        apk add --no-cache build-base cmake python3 linux-headers; \
+        apk add --no-cache build-base cmake python3 linux-headers curl-dev openssl; \
     else \
         apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            gcc clang llvm libclang-rt-dev cmake make python3 >/dev/null && \
+            gcc clang llvm libclang-rt-dev cmake make python3 libcurl4-openssl-dev openssl >/dev/null && \
         rm -rf /var/lib/apt/lists/*; \
     fi

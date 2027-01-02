@@ -47,7 +47,7 @@ tsan)
     ;;
 fuzz)
     cmake -S "$SRC" -B "$B" -DTLD_FUZZ=ON -DCMAKE_C_COMPILER=clang
-    cmake --build "$B" --parallel 4 --target fuzz-json fuzz-template fuzz-ai fuzz-http fuzz-stream
+    cmake --build "$B" --parallel 4 --target fuzz-json fuzz-template fuzz-ai fuzz-http fuzz-stream fuzz-cloud
     sh "$SRC/tests/fuzz/run.sh" 60 "$B"
     ;;
 *)
